@@ -366,6 +366,16 @@ namespace Stateflows.Activities.Engine
         public StateflowsContext? GetActivitySessionContext(BehaviorId id)
             => activitySessions.TryGetValue(id, out var session) ? session.Context.Context : null;
 
+        public BehaviorInfo? GetActivitySessionDefinitionInfo(BehaviorId id)
+            => activitySessions.TryGetValue(id, out var session)
+                ? new BehaviorInfo
+                {
+                    Id = id,
+                    DefinitionVersion = session.Executor.Graph.Version,
+                    BehaviorStatus = session.Executor.BehaviorStatus
+                }
+                : null;
+
         public async Task<bool?> WaitForActivitySessionInitializationAsync(BehaviorId id)
         {
             if (!activitySessions.TryGetValue(id, out var session))

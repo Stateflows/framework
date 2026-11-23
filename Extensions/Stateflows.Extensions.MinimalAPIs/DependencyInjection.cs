@@ -2,6 +2,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.AspNetCore.OpenApi;
+using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.Routing.Matching;
 using Stateflows.Actions;
 using Stateflows.Common;
 using Stateflows.Common.Interfaces;
@@ -21,6 +25,19 @@ namespace Stateflows.Extensions.MinimalAPIs;
 /// <remarks>See <see href="https://github.com/Stateflows/framework/wiki/6.4.-Minimal-APIs"/>.</remarks>
 public static class DependencyInjection
 {
+    /// <summary>Enables version dispatch for behavior endpoints sharing an HTTP method and path, and combines their OpenAPI contracts.</summary>
+    /// <remarks>
+    /// Register before building the application. Each version retains its own binding, authorization, middleware metadata and endpoint filters.
+    /// Resolve the request's tenant before routing. OpenAPI uses oneOf for distinct version-specific contracts, which must be mutually exclusive.
+    /// </remarks>
+    public static IServiceCollection AddStateflowsMinimalAPIs(this IServiceCollection services)
+    {
+        services.TryAddSingleton<BehaviorVersionDispatchRegistration>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<MatcherPolicy, BehaviorVersionMatcherPolicy>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<OpenApiOptions>, BehaviorVersionDispatchOpenApiOptions>());
+        return services;
+    }
+
     internal sealed record CustomEndpointRegistration(BehaviorClass BehaviorClass, int Version, string? Scope,
         System.Action<IEndpointsBuilder> Configure);
 
@@ -124,10 +141,12 @@ public static class DependencyInjection
     /// The default prefix is <c>/stateflows</c>. Behavior definitions must be registered before mapping:
     /// mapping visits the registered definitions to discover events and custom endpoints.
     /// Endpoint conventions, including authorization, must be configured for the application's needs.
-    /// Compatible version-specific routes are shared; incompatible custom or entity endpoints sharing a route fail mapping.
+    /// Compatible version-specific routes are shared. With AddStateflowsMinimalAPIs service registration,
+    /// different pipelines on the same method/path dispatch by instance version before binding and middleware.
+    /// Overlapping definitions within one version still fail mapping. Instance-list routes cannot dispatch by instance version.
     /// Before executing a version-specific endpoint, the instance's definition version is checked and a
-    /// mismatch returns 404. Request binding may fail before the check, and the check is not atomic with
-    /// a concurrent reset of the instance. HATEOAS links are filtered by the instance's definition version.
+    /// mismatch returns 404. Non-dispatched routes use endpoint filters, so binding may fail before their check.
+    /// Version checks are not atomic with a concurrent reset. HATEOAS links are filtered by the instance's definition version.
     /// OpenAPI operations describe supported definition versions and document the optional
     /// <c>x-stateflows-behavior-version</c> header on instance endpoints.
     /// </remarks>

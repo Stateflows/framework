@@ -160,6 +160,42 @@ internal class StateflowsBehavior(
         }
     }
 
+    public Task<OrleansRequestResult> GetDefinitionInfoAsync(
+        OrleansEventHolder eventHolder, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var lifetime = executionWork.TryEnter();
+        if (lifetime == null)
+            return Task.FromResult<OrleansRequestResult>(new RequestResult(null, EventStatus.Overloaded, new EventValidation(true)));
+        ValidateCommittedVersion();
+        var request = (EventHolder)eventHolder;
+        if (!eventHolder.IsRequest || request.BoxedPayload is not BehaviorInfoRequest { DefinitionVersionOnly: true })
+            return Task.FromResult<OrleansRequestResult>(new RequestResult(null, EventStatus.Rejected, new EventValidation(true)));
+
+        var sessionInfo = Processors.GetValueOrDefault(BehaviorId.Type) is IActivityStreamSessionProcessor sessions
+            ? sessions.GetActivitySessionDefinitionInfo(BehaviorId)
+            : null;
+        var context = streamLiveContext ?? committedContext;
+        var version = sessionInfo?.DefinitionVersion ?? context?.Version ?? 0;
+        if (!BehaviorVersionSelection.TrySelect(request.Headers, version, out version) ||
+            !catalog.Supports(BehaviorId.BehaviorClass, version))
+            return Task.FromResult<OrleansRequestResult>(new RequestResult(null, EventStatus.Rejected, new EventValidation(true)));
+        if (version == 0)
+        {
+            if (!catalog.Versions.TryGetValue(BehaviorId.BehaviorClass, out var versions) || versions.Length == 0)
+                throw new InvalidOperationException($"Definition versions are not reported for '{BehaviorId.BehaviorClass}'.");
+            version = versions.Max();
+        }
+
+        var info = new BehaviorInfo
+        {
+            Id = BehaviorId,
+            DefinitionVersion = version,
+            BehaviorStatus = sessionInfo?.BehaviorStatus ?? context?.Status ?? BehaviorStatus.NotInitialized
+        };
+        return Task.FromResult<OrleansRequestResult>(new RequestResult(info.ToEventHolder(), EventStatus.Consumed, new EventValidation(true)));
+    }
+
     private async Task<OrleansRequestResult> ProcessEventCoreAsync(
         OrleansEventHolder orleansEventHolder, CancellationToken cancellationToken)
     {

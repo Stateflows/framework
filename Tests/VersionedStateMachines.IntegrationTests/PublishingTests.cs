@@ -54,6 +54,8 @@ public sealed class PublishingTests
         CollectionAssert.DoesNotContain(Links(snapshot), root + otherPolicy);
         Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync(root + ownPolicy)).StatusCode);
         Assert.AreEqual(HttpStatusCode.NotFound, (await http.GetAsync(root + otherPolicy)).StatusCode);
+        using (var policy = JsonDocument.Parse(await http.GetStringAsync(root + "/policy")))
+            Assert.AreEqual(version == 1 ? JsonValueKind.String : JsonValueKind.Object, policy.RootElement.ValueKind);
 
         if (version == 2)
         {
@@ -127,7 +129,7 @@ public sealed class PublishingTests
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, body);
         using var document = JsonDocument.Parse(body);
         var paths = document.RootElement.GetProperty("paths").EnumerateObject().Select(path => path.Name).ToArray();
-        foreach (var suffix in new[] { "/summary", "/direct-publishing", "/review-policy", "/review-checklist", "/submit", "/approve", "/publish" })
+        foreach (var suffix in new[] { "/summary", "/policy", "/direct-publishing", "/review-policy", "/review-checklist", "/submit", "/approve", "/publish" })
             Assert.AreEqual(1, paths.Count(path => path == Api + "/{instance}" + suffix), suffix);
 
         foreach (var path in document.RootElement.GetProperty("paths").EnumerateObject()
@@ -151,6 +153,9 @@ public sealed class PublishingTests
                     path.Name);
             }
         }
+        Assert.AreEqual(2, document.RootElement.GetProperty("paths").GetProperty(Api + "/{instance}/policy")
+            .GetProperty("get").GetProperty("responses").GetProperty("200").GetProperty("content")
+            .GetProperty("application/json").GetProperty("schema").GetProperty("oneOf").GetArrayLength());
     }
 
     private static StringContent EventBody() => new("{}", Encoding.UTF8, "application/json");

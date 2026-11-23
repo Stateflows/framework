@@ -269,6 +269,10 @@ public class GrainBehavior :
     {
         try
         {
+            if (envelope.IsRequest &&
+                ((EventHolder)envelope).BoxedPayload is BehaviorInfoRequest { DefinitionVersionOnly: true })
+                return await BehaviorGrain.GetDefinitionInfoAsync(envelope, CancellationToken.None);
+
             return stream
                 ? await BehaviorGrain.StreamEventAsync(envelope, CancellationToken.None)
                 : await BehaviorGrain.ProcessEventAsync(envelope, CancellationToken.None);

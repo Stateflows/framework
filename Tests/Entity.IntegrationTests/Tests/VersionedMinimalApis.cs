@@ -1,11 +1,18 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Stateflows.Actions;
 using Stateflows.Activities;
 using Stateflows.Common;
@@ -25,6 +32,30 @@ public sealed class VersionedOldEvent;
 public sealed class VersionedNewEvent;
 public sealed class VersionedSharedEvent;
 public sealed class VersionedRoleEvent;
+
+[Event("dispatch")]
+public sealed class DispatchContractV1
+{
+    public required int Value { get; set; }
+}
+
+[Event("dispatch")]
+public sealed class DispatchContractV2
+{
+    public required string Value { get; set; }
+}
+
+[Event("query")]
+public sealed class DispatchQueryV1 : IRequest<DispatchContractV1>
+{
+    public required int Value { get; set; }
+}
+
+[Event("query")]
+public sealed class DispatchQueryV2 : IRequest<DispatchContractV2>
+{
+    public required string Value { get; set; }
+}
 
 public sealed class VersionedOldAction : IActionEndpoints
 {
@@ -71,6 +102,246 @@ public interface IVersionRulesHiddenInitializer
 [TestClass]
 public class VersionedMinimalApis
 {
+    private sealed class DispatchAuthenticationHandler(
+        IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+            => Task.FromResult(Request.Headers.ContainsKey("x-test-user")
+                ? AuthenticateResult.Success(new AuthenticationTicket(
+                    new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "tester")], Scheme.Name)), Scheme.Name))
+                : AuthenticateResult.NoResult());
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task SharedVersionDispatchPreservesBindingAuthorizationFiltersAndOpenApi(bool registerBeforeOpenApi)
+    {
+        var received = new List<string>();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        if (registerBeforeOpenApi)
+            builder.Services.AddStateflowsMinimalAPIs();
+        builder.Services.AddOpenApi(options => options.AddOperationTransformer((operation, context, cancellationToken) =>
+        {
+            operation.Summary = "Transformed contract";
+            return Task.CompletedTask;
+        }));
+        builder.Services.AddStateflowsMinimalAPIs().AddStateflowsMinimalAPIs();
+        builder.Services.AddOpenApi("legacy", options => options.ShouldInclude = description =>
+            !description.ActionDescriptor.EndpointMetadata.OfType<string>().Contains("dispatch-v2"));
+        builder.Services.AddAuthentication("dispatch")
+            .AddScheme<AuthenticationSchemeOptions, DispatchAuthenticationHandler>("dispatch", _ => { });
+        builder.Services.AddAuthorization();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime()
+            .AddDefaultInstance(new StateMachineClass("dispatch"))
+            .AddStateMachines(m => m
+                .AddStateMachine("dispatch", 1, s => s
+                    .AddEndpoints(e =>
+                    {
+                        e.AddPost("/same", (DispatchContractV1 body) => TypedResults.Ok(body))
+                            .AddEndpointFilter(async (context, next) =>
+                            {
+                                context.HttpContext.Response.Headers["x-version-filter"] = "1";
+                                return await next(context);
+                            });
+                        e.AddPost("/media", () => TypedResults.Ok("one"))
+                            .WithMetadata(new AcceptsMetadata(["application/vnd.dispatch-v1+json"], typeof(DispatchContractV1), false));
+                        e.AddMethods("/methods", ["GET", "POST"], () => TypedResults.Ok("one"));
+                        e.AddPost("", (DispatchContractV1 body) => TypedResults.Ok(body));
+                    })
+                    .AddInitialState("start", state => state
+                        .AddInternalTransition<DispatchContractV1>(t =>
+                            t.AddEffect(context => received.Add("one:" + context.Event.Value)))
+                        .AddInternalTransition<DispatchQueryV1>(t => t.AddEffect(context =>
+                            context.Event.Respond(new DispatchContractV1 { Value = context.Event.Value })))))
+                .AddStateMachine("dispatch", 2, s => s
+                    .AddEndpoints(e =>
+                    {
+                        e.AddPost("/same", (DispatchContractV2 body) => TypedResults.Ok(body))
+                            .WithMetadata("dispatch-v2")
+                            .RequireAuthorization()
+                            .AddEndpointFilter(async (context, next) =>
+                            {
+                                context.HttpContext.Response.Headers["x-version-filter"] = "2";
+                                return await next(context);
+                            });
+                        e.AddPost("/media", () => TypedResults.Ok("two"))
+                            .WithMetadata(new AcceptsMetadata(["application/json"], typeof(DispatchContractV2), false));
+                        e.AddGet("/methods", () => TypedResults.Ok("two"));
+                        e.AddPost("", (DispatchContractV2 body) => TypedResults.Ok(body));
+                    })
+                    .AddInitialState("start", state => state
+                        .AddInternalTransition<DispatchContractV2>(t =>
+                            t.AddEffect(context => received.Add("two:" + context.Event.Value)))
+                        .AddInternalTransition<DispatchQueryV2>(t => t.AddEffect(context =>
+                            context.Event.Respond(new DispatchContractV2 { Value = context.Event.Value })))))));
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        app.MapOpenApi();
+        await app.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(15) };
+        const string root = "/stateflows/stateMachines/dispatch";
+        foreach (var (version, instance) in new[] { (1, "/old"), (2, "/new"), (2, "") })
+        {
+            http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, version.ToString());
+            var links = await GetLinkPaths(http, root + instance + "/status?implicitInitialization=true");
+            Assert.AreEqual(1, links.Count(link => link == root + instance + "/same"));
+            http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+        }
+        var old = await http.PostAsJsonAsync(root + "/old/same", new { value = 7 });
+        Assert.AreEqual(HttpStatusCode.OK, old.StatusCode);
+        Assert.AreEqual(7, (await old.Content.ReadFromJsonAsync<DispatchContractV1>())!.Value);
+        Assert.AreEqual("1", old.Headers.GetValues("x-version-filter").Single());
+        Assert.AreEqual(HttpStatusCode.UnsupportedMediaType,
+            (await http.PostAsJsonAsync(root + "/old/media", new { })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsync(root + "/old/media",
+            new StringContent("{}", Encoding.UTF8, "application/vnd.dispatch-v1+json"))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync(root + "/new/media", new { })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.MethodNotAllowed, (await http.GetAsync(root + "/old/same")).StatusCode);
+        Assert.AreEqual("\"one\"", await http.GetStringAsync(root + "/old/methods"));
+        Assert.AreEqual("\"two\"", await http.GetStringAsync(root + "/new/methods"));
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsync(root + "/old/methods", null)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await http.PostAsync(root + "/new/methods", null)).StatusCode);
+        http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "1");
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync(root)).StatusCode);
+        http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync(root, new { value = "default-root" })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync(root + "/old", new { value = 15 })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized,
+            (await http.PostAsync(root + "/new/same", new StringContent("{invalid", Encoding.UTF8, "application/json"))).StatusCode);
+        http.DefaultRequestHeaders.Add("x-test-user", "yes");
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync(root + "/same", new { value = "default" })).StatusCode);
+        var current = await http.PostAsJsonAsync(root + "/new/same", new { value = "new" });
+        Assert.AreEqual(HttpStatusCode.OK, current.StatusCode);
+        Assert.AreEqual("new", (await current.Content.ReadFromJsonAsync<DispatchContractV2>())!.Value);
+        Assert.AreEqual("2", current.Headers.GetValues("x-version-filter").Single());
+        Assert.AreEqual(HttpStatusCode.NotFound,
+            (await http.PostAsJsonAsync(root + "/uninitialized/same", new { value = "new" })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest,
+            (await http.PostAsJsonAsync(root + "/old/same", new { value = "wrong" })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await http.PostAsJsonAsync(root + "/old/dispatch", new { @event = new { value = 11 } })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await http.PostAsJsonAsync(root + "/new/dispatch", new { @event = new { value = "eleven" } })).StatusCode);
+        CollectionAssert.AreEqual(new[] { "one:11", "two:eleven" }, received);
+        foreach (var (instance, value) in new[] { ("old", (object)12), ("new", "twelve") })
+        {
+            using var reply = await http.PostAsJsonAsync(root + "/" + instance + "/query", new { @event = new { value } });
+            Assert.AreEqual(HttpStatusCode.OK, reply.StatusCode, await reply.Content.ReadAsStringAsync());
+            using var content = JsonDocument.Parse(await reply.Content.ReadAsStringAsync());
+            Assert.AreEqual(instance == "old" ? JsonValueKind.Number : JsonValueKind.String,
+                content.RootElement.GetProperty("response").GetProperty("value").ValueKind);
+        }
+        foreach (var header in new[] { "2", "invalid" })
+        {
+            http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, header);
+            Assert.AreEqual(HttpStatusCode.Conflict,
+                (await http.PostAsync(root + "/old/same", new StringContent("{invalid", Encoding.UTF8, "application/json"))).StatusCode);
+            Assert.AreEqual(HttpStatusCode.Conflict,
+                (await http.PostAsync(root + "/old/same", new StringContent("{invalid", Encoding.UTF8, "text/plain"))).StatusCode);
+            http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+        }
+
+        for (var repetition = 0; repetition < 2; repetition++)
+        {
+            using (var legacy = JsonDocument.Parse(await http.GetStringAsync("/openapi/legacy.json")))
+            {
+                var legacyOperation = legacy.RootElement.GetProperty("paths").GetProperty(root + "/{instance}/same").GetProperty("post");
+                Assert.IsFalse(legacyOperation.GetProperty("requestBody").GetProperty("content").GetProperty("application/json")
+                    .GetProperty("schema").TryGetProperty("oneOf", out _));
+                var legacyHeader = legacyOperation.GetProperty("parameters").EnumerateArray()
+                    .Single(parameter => parameter.GetProperty("name").GetString() == EventHeaderNames.BehaviorVersion);
+                CollectionAssert.AreEqual(new[] { 1 }, legacyHeader.GetProperty("schema").GetProperty("enum").EnumerateArray()
+                    .Select(version => version.GetInt32()).ToArray());
+            }
+            using var document = JsonDocument.Parse(await http.GetStringAsync("/openapi/v1.json"));
+            var paths = document.RootElement.GetProperty("paths");
+            foreach (var suffix in new[] { "/same", "/dispatch", "/query" })
+            {
+                var operation = paths.GetProperty(root + "/{instance}" + suffix).GetProperty("post");
+                var variants = operation.GetProperty("requestBody").GetProperty("content").GetProperty("application/json")
+                    .GetProperty("schema").GetProperty("oneOf");
+                Assert.AreEqual(2, variants.GetArrayLength());
+                CollectionAssert.AreEquivalent(new[] { 1, 2 }, variants.EnumerateArray()
+                    .SelectMany(variant => variant.GetProperty("x-stateflows-behavior-versions").EnumerateArray())
+                    .Select(version => version.GetInt32()).ToArray());
+                Assert.IsTrue(operation.GetProperty("x-stateflows-version-operations").EnumerateArray()
+                    .All(variant => variant.GetProperty("operation").GetProperty("summary").GetString() == "Transformed contract"));
+            }
+            Assert.AreEqual(2, paths.GetProperty(root + "/{instance}/same").GetProperty("post")
+                .GetProperty("responses").GetProperty("200").GetProperty("content").GetProperty("application/json")
+                .GetProperty("schema").GetProperty("oneOf").GetArrayLength());
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void SharedVersionDispatchStillRejectsSameVersionCollisions(bool sameRegistration)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddStateflowsMinimalAPIs();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(m =>
+            m.AddStateMachine("same-version", 1, s =>
+            {
+                s.AddEndpoints(e =>
+                {
+                    e.AddGet("/same", () => "one");
+                    if (sameRegistration)
+                        e.AddGet("/same", () => "two");
+                });
+                if (!sameRegistration)
+                    s.AddEndpoints(e => e.AddGet("/same", () => "two"));
+                s.AddInitialState("start");
+            })));
+        using var app = builder.Build();
+        var error = Assert.ThrowsExactly<InvalidOperationException>(() => app.MapStateflowsMinimalAPIsEndpoints());
+        StringAssert.Contains(error.Message, "same endpoint");
+    }
+
+    [TestMethod]
+    public async Task SharedVersionDispatchSupportsEntityContractsAndVersionSpecificConventions()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddStateflowsMinimalAPIs();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddEntities(e => e
+            .AddEntity<IVersionedEntityV1>("dispatch-fields", 1)
+            .AddEntity<IVersionedEntityConflict>("dispatch-fields", 2)));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints(api => api.ConfigureEntities(entities =>
+            entities.ConfigureEntity("dispatch-fields", behavior =>
+            {
+                foreach (var version in new[] { 1, 2 })
+                    behavior.ConfigureVersions([version], selected => selected.ConfigureEventEndpoint<EntityInfoRequest>(endpoint =>
+                        endpoint.ConfigureHandler(handler => handler.AddEndpointFilter(async (context, next) =>
+                        {
+                            context.HttpContext.Response.Headers["x-version-convention"] = version.ToString();
+                            return await next(context);
+                        }))));
+            })));
+        await app.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(15) };
+        foreach (var version in new[] { 1, 2 })
+        {
+            http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, version.ToString());
+            const string root = "/stateflows/entities/dispatch-fields/";
+            var status = await http.GetAsync(root + version + "/status?implicitInitialization=true");
+            Assert.AreEqual(HttpStatusCode.OK, status.StatusCode, await status.Content.ReadAsStringAsync());
+            Assert.AreEqual(version.ToString(), status.Headers.GetValues("x-version-convention").Single());
+            var response = await http.GetAsync(root + version + "/sharedValue");
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.AreEqual(version == 1 ? JsonValueKind.Number : JsonValueKind.Null,
+                body.RootElement.GetProperty("response").GetProperty("value").ValueKind);
+            http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+        }
+    }
+
     [TestMethod]
     public async Task VersionRulesSplitRoutesAndKeepLinksAndOpenApiVersionSpecific()
     {
@@ -289,7 +560,7 @@ public class VersionedMinimalApis
     [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
-    public async Task VersionRulesShareCompatibleConventionsAndRejectIncompatibleOnes(bool compatible)
+    public async Task VersionRulesShareCompatibleConventionsOrRequireDispatchRegistration(bool compatible)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(m => m
@@ -305,7 +576,7 @@ public class VersionedMinimalApis
         if (!compatible)
         {
             var error = Assert.ThrowsExactly<InvalidOperationException>(() => app.MapStateflowsMinimalAPIsEndpoints(configure));
-            StringAssert.Contains(error.Message, "incompatible handler conventions");
+            StringAssert.Contains(error.Message, "AddStateflowsMinimalAPIs");
             return;
         }
 
@@ -819,7 +1090,7 @@ public class VersionedMinimalApis
     }
 
     [TestMethod]
-    public void IncompatibleEntityFieldsFailMapping()
+    public void IncompatibleEntityFieldsRequireDispatchRegistration()
     {
         var builder = WebApplication.CreateBuilder();
         builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddEntities(e => e
@@ -831,7 +1102,7 @@ public class VersionedMinimalApis
     }
 
     [TestMethod]
-    public void ConflictingCustomRoutesFailMapping()
+    public void ConflictingCustomRoutesRequireDispatchRegistration()
     {
         var builder = WebApplication.CreateBuilder();
         builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(m => m
@@ -843,7 +1114,7 @@ public class VersionedMinimalApis
                 .AddInitialState("start"))));
         using var app = builder.Build();
         var exception = Assert.ThrowsExactly<InvalidOperationException>(() => app.MapStateflowsMinimalAPIsEndpoints());
-        StringAssert.Contains(exception.Message, "conflicts");
+        StringAssert.Contains(exception.Message, "AddStateflowsMinimalAPIs");
     }
 
     [TestMethod]

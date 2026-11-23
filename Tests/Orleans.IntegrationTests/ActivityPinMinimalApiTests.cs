@@ -75,6 +75,7 @@ public sealed class ActivityPinMinimalApiTests
             .AddScheme<AuthenticationSchemeOptions, PinAuthenticationHandler>("pin-test", _ => { });
         builder.Services.AddAuthorization();
         builder.Services.AddOpenApi();
+        builder.Services.AddStateflowsMinimalAPIs();
         builder.Host.UseOrleans(silo => silo
             .UseLocalhostClustering(ports[1], ports[2], null, cluster, cluster)
             .UseInMemoryReminderService()
@@ -124,6 +125,19 @@ public sealed class ActivityPinMinimalApiTests
                     .AddAction("wait", async _ => { started.TrySetResult(); await release.Task; }))
                 .AddActivity("pin-version-busy", 2, activity => activity
                     .AddInputPin<int>(_ => { }))
+                .AddActivity("pin-dispatch", 1, activity => activity
+                    .AddInputPin<int>(pin => pin.AddFlow("wait"))
+                    .AddAction("wait", async context =>
+                    {
+                        var values = context.GetTokensOfType<int>().ToArray();
+                        foreach (var value in values) received.Add(value);
+                        if (values.Contains(-1))
+                        {
+                            started.TrySetResult();
+                            await release.Task;
+                        }
+                    }, node => node.Reentrant()))
+                .AddActivity("pin-dispatch", 2, activity => activity.AddInputPin<string>(_ => { }))
                 .AddActivity("pin-version-failed", 1, activity => activity
                     .AddDefaultInitializer(_ => Task.FromResult(false))
                     .AddInputPin<int>(_ => { }))
@@ -148,7 +162,11 @@ public sealed class ActivityPinMinimalApiTests
         app.MapOpenApi();
         app.MapStateflowsMinimalAPIsEndpoints(api => api
             .AddEndpointDefinitionInterceptor<PayloadPinEndpointInterceptor>()
-            .ConfigureActivities(activities => activities.ConfigureActivity("pin-configured", activity => activity
+            .ConfigureActivities(activities => activities
+                .ConfigureActivity("pin-dispatch", activity => activity
+                    .ConfigureEventEndpoint<TokensInput<int>>(endpoint => endpoint.UpdateRoute(route => route.Replace("/input/int32", "/input/shared")))
+                    .ConfigureEventEndpoint<TokensInput<string>>(endpoint => endpoint.UpdateRoute(route => route.Replace("/input/string", "/input/shared"))))
+                .ConfigureActivity("pin-configured", activity => activity
                 .ConfigureStandardInstances(instances => instances
                     .ConfigureEventEndpoint<TokensInput<int>>(endpoint => endpoint.UpdateRoute(_ => "/custom/input/{instance}"))
                     .ConfigureEventEndpoint<int>(endpoint => endpoint.UpdateRoute(_ => "/custom/output/{instance}"))))));
@@ -187,6 +205,37 @@ public sealed class ActivityPinMinimalApiTests
 
     private static string Route(string suffix, string instance = "a")
         => $"/stateflows/activities/pin-http/{instance}/{suffix}";
+
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task SharedVersionDispatchUsesLiveDefinitionWithoutBlockingStreamAdmission()
+    {
+        const string root = "/stateflows/activities/pin-dispatch/a/input/shared";
+        using var request = new HttpRequestMessage(HttpMethod.Post, root) { Content = Batch(-1) };
+        request.Headers.Add(EventHeaderNames.BehaviorVersion, "1");
+        var ordinary = http.SendAsync(request);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            Assert.IsFalse(ordinary.IsCompleted);
+            using var streamed = await http.PostAsync(root + "?sendAsStream=true", Batch(5)).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(HttpStatusCode.Accepted, streamed.StatusCode, await streamed.Content.ReadAsStringAsync());
+            Assert.IsFalse(ordinary.IsCompleted);
+            using var mismatch = new HttpRequestMessage(HttpMethod.Post, root + "?sendAsStream=true") { Content = Batch("wrong") };
+            mismatch.Headers.Add(EventHeaderNames.BehaviorVersion, "2");
+            Assert.AreEqual(HttpStatusCode.Conflict, (await http.SendAsync(mismatch).WaitAsync(TimeSpan.FromSeconds(5))).StatusCode);
+            Assert.AreEqual(HttpStatusCode.BadRequest,
+                (await http.PostAsync(root + "?sendAsStream=true", Batch("wrong")).WaitAsync(TimeSpan.FromSeconds(5))).StatusCode);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await ordinary.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+        CollectionAssert.Contains(received.ToArray(), 5);
+        using var current = await http.PostAsync("/stateflows/activities/pin-dispatch/new/input/shared", Batch("new"));
+        Assert.AreEqual(HttpStatusCode.OK, current.StatusCode, await current.Content.ReadAsStringAsync());
+    }
 
     private static async Task<JsonElement> ReadSseAsync(StreamReader reader, CancellationToken token)
     {

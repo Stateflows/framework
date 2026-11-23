@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Stateflows.Common;
 using Stateflows.Extensions.MinimalAPIs;
 using Stateflows.Extensions.MinimalAPIs.Interfaces;
@@ -9,6 +10,7 @@ public sealed class Submit;
 public sealed class Approve;
 public sealed class Reject;
 public sealed class Publish;
+public sealed record ReviewPolicyDetails(string[] Checks);
 
 public static class DocumentPublishing
 {
@@ -27,6 +29,8 @@ public static class DocumentPublishing
         machines
             .AddStateMachine(Name, 1, machine => machine
                 .AddEndpoints(SharedEndpoints)
+                .AddEndpoints(endpoints => endpoints.AddGet("/policy",
+                    () => TypedResults.Ok("Publish directly after submission.")))
                 .AddEndpoints(endpoints => endpoints.AddGet("/direct-publishing",
                     (IBehaviorEndpointContext context) => context.Response(new
                     {
@@ -37,6 +41,8 @@ public static class DocumentPublishing
                 .AddState("Published"))
             .AddStateMachine(Name, 2, machine => machine
                 .AddEndpoints(SharedEndpoints)
+                .AddEndpoints(endpoints => endpoints.AddGet("/policy",
+                    () => TypedResults.Ok(new ReviewPolicyDetails(["Check accuracy", "Check spelling", "Approve or reject"]))))
                 .AddEndpoints(endpoints => endpoints.AddGet("/review-policy",
                     (IBehaviorEndpointContext context) => context.Response(new
                     {

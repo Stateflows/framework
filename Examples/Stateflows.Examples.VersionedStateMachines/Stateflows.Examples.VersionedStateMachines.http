@@ -41,6 +41,12 @@ GET {{api}}/{{v1}}/summary
 ###
 GET {{api}}/{{v2}}/summary
 
+### One shared path dispatches to version 1's handler and returns a JSON string.
+GET {{api}}/{{v1}}/policy
+
+### The same path dispatches to version 2's handler and returns structured review requirements.
+GET {{api}}/{{v2}}/policy
+
 ### Version-specific custom endpoints.
 GET {{api}}/{{v1}}/direct-publishing
 

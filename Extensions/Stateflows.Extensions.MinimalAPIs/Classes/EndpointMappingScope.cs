@@ -44,49 +44,68 @@ internal sealed class EndpointMappingScope(
 
 internal static class VersionedEndpointMapping
 {
-    private sealed record Registration(
-        object Identity, string Description, string[] Methods, HashSet<int> Versions, Action<IEndpointConventionBuilder>[] Configurators);
+    internal sealed record Registration(
+        object Identity, string Description, string[] Methods, HashSet<int> Versions, Action<IEndpointConventionBuilder>[] Configurators,
+        BehaviorClass BehaviorClass, bool IsInstanceList);
 
-    private static readonly ConditionalWeakTable<IEndpointRouteBuilder, Dictionary<string, Registration>> Registrations = new();
+    private static readonly ConditionalWeakTable<IEndpointRouteBuilder, Dictionary<string, BehaviorVersionDispatchGroup>> Registrations = new();
 
     public static RouteHandlerBuilder MapBehaviorMethods(
-        this IEndpointRouteBuilder routes, string pattern, IEnumerable<string> httpMethods, Delegate handler)
+        this IEndpointRouteBuilder routes, string pattern, IEnumerable<string> httpMethods, Delegate handler, Delegate? customHandler = null)
     {
         if (EndpointMappingScope.Current is not { } scope)
             return routes.MapMethods(pattern, httpMethods, handler);
         if (scope.Disabled)
             return new RouteHandlerBuilder([]);
 
+        object identity = customHandler == null ? scope.Identity : (scope.Identity, customHandler);
         var methods = httpMethods.Select(method => method.ToUpperInvariant()).Distinct().Order().ToArray();
         var registrations = Registrations.GetValue(scope.Root, _ => new(StringComparer.OrdinalIgnoreCase));
-        var keys = methods.Length == 0 ? new[] { $"* {pattern}" } : methods.Select(method => $"{method} {pattern}").ToArray();
-        var existing = keys.Select(key => registrations.GetValueOrDefault(key)).FirstOrDefault(value => value != null);
-        existing ??= methods.Length == 0
-            ? registrations.FirstOrDefault(entry => entry.Key.EndsWith($" {pattern}", StringComparison.OrdinalIgnoreCase)).Value
-            : registrations.GetValueOrDefault($"* {pattern}");
-        if (existing != null)
+        if (!registrations.TryGetValue(pattern, out var group))
+            registrations.Add(pattern, group = new BehaviorVersionDispatchGroup());
+        var overlapping = group.Registrations
+            .Where(existing => methods.Length == 0 || existing.Methods.Length == 0 || existing.Methods.Intersect(methods).Any())
+            .ToArray();
+        var compatible = overlapping.FirstOrDefault(existing => Equals(existing.Identity, identity) &&
+            existing.Methods.SequenceEqual(methods) && existing.Configurators.SequenceEqual(scope.Configurators));
+        foreach (var existing in overlapping)
         {
-            if (!Equals(existing.Identity, scope.Identity) ||
-                !existing.Methods.SequenceEqual(methods) ||
-                keys.Any(key => !ReferenceEquals(registrations.GetValueOrDefault(key), existing)))
+            if ((existing.Versions.Contains(scope.Version) && !ReferenceEquals(existing, compatible)) ||
+                existing.BehaviorClass != scope.BehaviorClass ||
+                existing.IsInstanceList != scope.IsInstanceList)
                 throw new InvalidOperationException(
                     $"Endpoint '{string.Join(", ", methods)} {pattern}' conflicts: '{scope.Description ?? pattern}' and '{existing.Description}' map to the same endpoint (incompatible endpoint definitions).");
-            if (!existing.Configurators.SequenceEqual(scope.Configurators))
-                throw new InvalidOperationException(
-                    $"Endpoint '{string.Join(", ", methods)} {pattern}' has incompatible handler conventions across versions. Configure distinct routes for these versions.");
-
-            existing.Versions.Add(scope.Version);
+        }
+        if (compatible != null)
+        {
+            compatible.Versions.Add(scope.Version);
             // Reused routes contribute versions and links without applying endpoint conventions again.
             return new RouteHandlerBuilder([]);
         }
+        if (overlapping.Length > 0)
+        {
+            if (scope.IsInstanceList)
+                throw new InvalidOperationException(
+                    $"Endpoint '{pattern}' has incompatible handler conventions across versions. Instance-list endpoints cannot dispatch by instance version; configure distinct routes.");
+            if (scope.Root.ServiceProvider.GetService<BehaviorVersionDispatchRegistration>() == null)
+                throw new InvalidOperationException(
+                    $"Endpoint '{string.Join(", ", methods)} {pattern}' has incompatible endpoint definitions or handler conventions across versions. Call services.AddStateflowsMinimalAPIs() before building the application to enable shared version dispatch.");
+            group.RequiresDispatch = true;
+        }
 
         var versions = new HashSet<int> { scope.Version };
-        var registration = new Registration(scope.Identity, scope.Description ?? pattern, methods, versions, scope.Configurators.ToArray());
-        foreach (var key in keys)
-            registrations.Add(key, registration);
+        var registration = new Registration(identity, scope.Description ?? pattern, methods, versions, scope.Configurators.ToArray(),
+            scope.BehaviorClass, scope.IsInstanceList);
+        group.Registrations.Add(registration);
 
         var endpoint = routes.MapMethods(pattern, methods, handler)
-            .WithMetadata(new BehaviorVersionOpenApi.DefinitionVersions(versions));
+            .WithMetadata(new BehaviorVersionOpenApi.DefinitionVersions(versions),
+                new BehaviorVersionDispatchBranch(group, scope.BehaviorClass, versions, scope.IsInstanceList));
+        endpoint.AddOpenApiOperationTransformer((operation, context, cancellationToken) =>
+        {
+            BehaviorVersionDispatchOpenApi.Capture(operation, context, group, versions);
+            return Task.CompletedTask;
+        });
         if (!scope.IsInstanceList)
         {
             var unrestrictedVersions = scope.StandardEndpoints

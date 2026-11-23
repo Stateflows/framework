@@ -60,7 +60,8 @@ internal class EndpointsBuilder(
                 .MapBehaviorMethods(
                     route,
                     methods,
-                    instanceHandler
+                    instanceHandler,
+                    customHandler: handler
                 )
                 .WithMetadata(new EndpointMetadata()
                 {
@@ -135,7 +136,8 @@ internal class EndpointsBuilder(
                     .MapBehaviorMethods(
                         route,
                         methods,
-                        defaultHandler
+                        defaultHandler,
+                        customHandler: handler
                     )
                     .WithMetadata(new EndpointMetadata()
                     {

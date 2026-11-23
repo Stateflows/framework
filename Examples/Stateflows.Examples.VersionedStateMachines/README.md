@@ -87,14 +87,33 @@ and `links` in responses.
 | `/publish` | Publishes from ReadyToPublish | Requires approval first |
 | `/approve`, `/reject` | Not mapped for this version (404) | Accepted in InReview |
 | `/summary` | Shared custom snapshot with metadata and links | Same custom registration |
+| `/policy` | JSON string from the V1 handler | Structured review requirements from a different V2 handler |
 | `/direct-publishing` | Version-1-only custom policy | 404 |
 | `/review-policy` | 404 | Version-2-only custom policy |
 | `/review-checklist` | 404 | Custom endpoint available only in InReview |
 
 Custom endpoints require an initialized instance. The shared `/summary`
-registration deliberately reuses the same callback for both definitions so it
-is mapped once; different handlers for the same custom route are rejected as
-conflicting definitions. Version-specific routes use distinct paths.
+registration reuses the same callback and is mapped once. `/policy` uses
+different handlers and response contracts under the same public path.
+`services.AddStateflowsMinimalAPIs()` enables dispatch by the actual instance
+definition version before body binding, authorization, CORS, rate limiting, and
+endpoint filters. Each native endpoint pipeline remains isolated. The version
+header constrains selection; it cannot redirect an existing instance to another
+version. Different CLR event/request classes sharing an endpoint name use this
+same mechanism. Overlapping definitions within one version remain mapping errors.
+If tenant resolution depends on middleware (including authentication), run that
+middleware before an explicit `app.UseRouting()` so the version lookup uses the
+same tenant as execution.
+
+OpenAPI publishes one operation per method/path. Distinct body and response
+schemas use `oneOf`, with `x-stateflows-behavior-versions` on alternatives.
+**Version-specific shapes must be mutually exclusive**: overlapping shapes
+(such as a V2 body that only adds optional fields) do not satisfy `oneOf`.
+Identical schemas are shared rather than duplicated. The
+`x-stateflows-version-operations` extension retains each version's full generated
+operation, including parameter and security differences and user transformers.
+Only branches included in a particular OpenAPI document contribute to its union.
+The example's `/policy` responses are disjoint: a string versus an object.
 
 Each OpenAPI operation describes its supported definition versions. Instance
 operations document the optional `x-stateflows-behavior-version` header with an
@@ -136,8 +155,11 @@ fields, custom endpoints, and default/standard instance categories.
 Rules run independently per definition. `UpdateRoute` can rename an endpoint
 only for selected versions, while `Disable` removes only those versions from
 that endpoint. OpenAPI and HATEOAS reflect each resulting route's supported
-versions. Routes that remain shared must use the same handler convention
-callbacks; different conventions fail mapping, so rename those routes first.
+versions. With `AddStateflowsMinimalAPIs()`, different conventions on a shared
+instance route remain isolated behind version dispatch. Without that registration,
+different pipelines fail mapping with an actionable error. Instance-list routes
+have no target instance and cannot dispatch this way; keep their conventions
+compatible or rename them.
 
 Calling `Disable()` directly on a version selection disables that whole
 definition's HTTP endpoints and hides its version from `/classes` responses.

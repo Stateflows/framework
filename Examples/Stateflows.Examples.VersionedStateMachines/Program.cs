@@ -11,6 +11,7 @@ if (!builder.Environment.IsDevelopment())
     throw new InvalidOperationException("This example is development-only: behavior instances are stored in memory.");
 
 builder.Services.AddOpenApi();
+builder.Services.AddStateflowsMinimalAPIs();
 builder.Services.AddProblemDetails();
 builder.Services.AddStateflows(stateflows => stateflows
     .UseFullNamesFor(TypedElements.None)

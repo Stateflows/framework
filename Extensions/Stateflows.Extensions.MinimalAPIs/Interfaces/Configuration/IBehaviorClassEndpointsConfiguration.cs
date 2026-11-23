@@ -12,7 +12,8 @@ public interface IBehaviorClassEndpointsConfiguration : IEventsConfiguration<IBe
     /// <returns>This behavior-class configuration.</returns>
     /// <remarks>
     /// Rules are evaluated independently per version. Renamed routes are mapped separately.
-    /// Shared routes must have compatible handler conventions. A class-wide disable also hides the
+    /// Different pipelines on shared instance routes require AddStateflowsMinimalAPIs service registration.
+    /// Instance-list routes must still have compatible conventions. A class-wide disable also hides the
     /// selected versions from class discovery; disabling individual endpoints does not.
     /// </remarks>
     IBehaviorClassEndpointsConfiguration ConfigureVersions(int[] versions, Action<IBehaviorClassEndpointsConfiguration> configureVersionsAction);
