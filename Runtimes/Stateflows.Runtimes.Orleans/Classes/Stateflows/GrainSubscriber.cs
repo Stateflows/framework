@@ -1,4 +1,3 @@
-using System.Reflection;
 using Stateflows.Common;
 using Stateflows.Common.Context;
 using Stateflows.Common.Context.Classes;
@@ -24,30 +23,26 @@ public class GrainSubscriber(
     }
 
     public async Task PublishRangeAsync<TNotification>(BehaviorId publisherBehaviorId, IEnumerable<TNotification> notificationEvents,
-        StateflowsContext senderContext, IDictionary<string, EventHeader>? headers = null)
+        StateflowsContext senderContext, IDictionary<string, object>? headers = null)
     {
         if (!notificationEvents.Any())
         {
             return;
         }
         
-        var notificationType = typeof(TNotification);
-        var ttlAttribute = notificationType.GetCustomAttribute<TimeToLiveAttribute>();
-        var retainAttribute = notificationType.GetCustomAttribute<RetainAttribute>();
-
         var orleansEventHolders = await Task.WhenAll(notificationEvents
             .Select(async n =>
             {
-                var notificationHeaders = headers?.ToDictionary() ?? new Dictionary<string, EventHeader>();
+                var notificationHeaders = headers?.ToDictionary() ?? new Dictionary<string, object>();
+                var notification = n.ToEventHolder(notificationHeaders, publisherBehaviorId);
 
                 using var context = new BehaviorActionContext(senderContext, serviceProvider);
 
-                await stateflowsInterceptor.NotificationPublishedAsync(context, n, notificationHeaders);
+                await stateflowsInterceptor.NotificationPublishedAsync(context, n, notification.Headers);
 
-                var notification = n.ToEventHolder(notificationHeaders, publisherBehaviorId);
                 notification.SentAt = DateTime.Now;
-                notification.Retained = retainAttribute != null || notificationHeaders.Values.OfType<Retain>().FirstOrDefault() != null;
-                notification.TimeToLive = ttlAttribute?.SecondsToLive ?? notificationHeaders.Values.OfType<TimeToLive>().FirstOrDefault()?.SecondsToLive ?? 0;
+                notification.Retained = EventHeaderValues.IsEnabled(notification.Headers, EventHeaderNames.Retain);
+                notification.TimeToLive = EventHeaderValues.GetInt32(notification.Headers, EventHeaderNames.TimeToLive);
 
                 return (OrleansEventHolder)notification;
             })

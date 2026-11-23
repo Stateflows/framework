@@ -64,7 +64,7 @@ namespace Stateflows.Actions.Engine
                         return EventStatus.Undelivered;
                     }
                     execution.Persist = !action.IsStateless;
-                    var forcedReset = eventHolder.Headers.Values.Any(h => h is ForcedReset);
+                    var forcedReset = EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.ForcedReset);
                     if (forcedReset)
                     {
                         await valueStorage.ClearAsync(id);
@@ -82,7 +82,7 @@ namespace Stateflows.Actions.Engine
                         stateflowsContext.Status = BehaviorStatus.NotInitialized;
                     }
 
-                    var embedding = (BehaviorEmbedding?)eventHolder.Headers.Values.FirstOrDefault(h => h is BehaviorEmbedding);
+                    var embedding = EventHeaderValues.Get<BehaviorEmbedding>(eventHolder.Headers, EventHeaderNames.BehaviorEmbedding);
                     if (embedding != null)
                     {
                         stateflowsContext.ContextOwnerId = embedding.OwnerId;
@@ -97,9 +97,8 @@ namespace Stateflows.Actions.Engine
                     using var eventContext = new EventContext<TEvent>(stateflowsContext, executor, eventHolder, serviceProvider);
                     result = await inspector.ProcessEventAsync(eventContext, async () =>
                     {
-                        var noImplicitInitialization =
-                            eventHolder.PayloadType.GetCustomAttributes<NoImplicitInitializationAttribute>().Any() ||
-                            eventHolder.Headers.Values.Any(h => h is NoImplicitInitialization);
+                        var noImplicitInitialization = EventHeaderValues.IsEnabled(
+                            eventHolder.Headers, EventHeaderNames.NoImplicitInitialization);
 
                         if (stateflowsContext.Status is BehaviorStatus.NotInitialized or BehaviorStatus.Unknown && !noImplicitInitialization)
                         {

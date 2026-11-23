@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Http;
+﻿using Microsoft.AspNetCore.Http;
 using Stateflows.Common;
 using Stateflows.Activities;
 
@@ -26,7 +26,7 @@ internal class ActivityEndpointFilter(
         }
 
         // Behavior state is never hydrated outside of behavior execution; endpoints work on status info only.
-        var activityInfo = await activity.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } });
+        var activityInfo = await activity.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } });
 
         if (activityInfo is not { Response: not null } ||
             !(

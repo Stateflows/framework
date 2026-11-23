@@ -19,10 +19,10 @@ internal class AIAgentContext(IBehaviorContext functionContext, IInput input, IO
 
     public IContextValues Values => functionContext.Values;
 
-    public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null)
+    public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
         => functionContext.DispatchAsync(@event, headers);
 
-    public void PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, EventHeader>? headers = null)
+    public void PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, object>? headers = null)
     {
         functionContext.PublishRange(notifications, headers);
     }
@@ -77,22 +77,22 @@ internal class AIAgentContext(IBehaviorContext functionContext, IInput input, IO
     public void PassPayloadTokensOn(IReadOnlyList<string> tokenNames)
         => output.PassPayloadTokensOn(tokenNames);
 
-    public Task<bool> TryMutateAsync<TMutationEvent>(string entityName, TMutationEvent mutationEvent, IDictionary<string, EventHeader>? headers = null)
+    public Task<bool> TryMutateAsync<TMutationEvent>(string entityName, TMutationEvent mutationEvent, IDictionary<string, object>? headers = null)
     {
         throw new NotImplementedException();
     }
 
-    public Task<(bool Success, TProjection Projection)> TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, EventHeader>? headers = null)
+    public Task<(bool Success, TProjection Projection)> TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, object>? headers = null)
     {
         throw new NotImplementedException();
     }
 
-    public Task<bool> TrySetFieldAsync<T>(string entityName, string fieldName, T fieldValue, IDictionary<string, EventHeader>? headers = null)
+    public Task<bool> TrySetFieldAsync<T>(string entityName, string fieldName, T fieldValue, IDictionary<string, object>? headers = null)
     {
         throw new NotImplementedException();
     }
 
-    public Task<(bool Success, T Field)> TryGetFieldAsync<T>(string entityName, string fieldName, IDictionary<string, EventHeader>? headers = null)
+    public Task<(bool Success, T Field)> TryGetFieldAsync<T>(string entityName, string fieldName, IDictionary<string, object>? headers = null)
     {
         throw new NotImplementedException();
     }

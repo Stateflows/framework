@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -304,7 +304,7 @@ internal class ActivityVisitor(
                             var requestResult =
                                 await behavior.GetStatusAsync(implicitInitialization
                                     ? []
-                                    : new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } });
+                                    : new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } });
                             // workaround for return code 200 regardless behavior actual status
                             requestResult.Status = EventStatus.Consumed;
                             return requestResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], requestResult.Response, HateoasLinks);
@@ -372,7 +372,7 @@ internal class ActivityVisitor(
                             period ??= TimeSpan.FromSeconds(60);
                             var notifications = (await behavior.GetNotificationsAsync(names, DateTime.Now - period))
                                 .ToArray();
-                            var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } }))
+                            var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } }))
                                 .Response;
                             var sendResult = new SendResult(EventStatus.Consumed, new EventValidation(true));
                             return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", notifications, behaviorInfo, HateoasLinks);
@@ -414,7 +414,7 @@ internal class ActivityVisitor(
                     {
                         // var compoundResult = await behavior.SendCompoundAsync(b => b
                         //     .Add(new Finalize())
-                        //     .Add(new ActivityInfoRequest(), new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })
+                        //     .Add(new ActivityInfoRequest(), new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })
                         // );
                         //
                         // var result = compoundResult.Response.Results.First();
@@ -423,7 +423,7 @@ internal class ActivityVisitor(
                         // return result.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
 
                         var sendResult = await behavior.FinalizeAsync();
-                        var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })).Response;
+                        var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response;
                         return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
                     }
 
@@ -459,7 +459,7 @@ internal class ActivityVisitor(
                     {
                         // var compoundResult = await behavior.SendCompoundAsync(b => b
                         //     .Add(new Reset())
-                        //     .Add(new BehaviorInfoRequest(), new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })
+                        //     .Add(new BehaviorInfoRequest(), new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })
                         // );
                         //
                         // var result = compoundResult.Response.Results.First();
@@ -468,7 +468,7 @@ internal class ActivityVisitor(
                         // return result.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
 
                         var sendResult = await behavior.ResetAsync();
-                        var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })).Response;
+                        var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response;
                         return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
                     }
 
@@ -549,7 +549,7 @@ internal class ActivityVisitor(
                             var requestResult =
                                 await behavior.GetStatusAsync(implicitInitialization
                                     ? []
-                                    : new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } });
+                                    : new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } });
                             // workaround for return code 200 regardless behavior actual status
                             requestResult.Status = EventStatus.Consumed;
                             return requestResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], requestResult.Response, HateoasLinks);
@@ -616,7 +616,7 @@ internal class ActivityVisitor(
                             period ??= TimeSpan.FromSeconds(60);
                             var notifications = (await behavior.GetNotificationsAsync(names, DateTime.Now - period))
                                 .ToArray();
-                            var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } }))
+                            var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } }))
                                 .Response;
                             var sendResult = new SendResult(EventStatus.Consumed, new EventValidation(true));
                             return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", notifications, behaviorInfo, HateoasLinks);

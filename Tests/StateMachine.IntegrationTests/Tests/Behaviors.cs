@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using Stateflows.Common;
 using Stateflows.Activities;
 using Stateflows.Common.Attributes;
@@ -61,7 +61,7 @@ namespace StateMachine.IntegrationTests.Tests
         
         public class GlobalInterceptor : BehaviorInterceptor
         {
-            public override Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, EventHeader> headers)
+            public override Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
             {
                 if (typeof(TNotification) == typeof(string))
                 {
@@ -510,9 +510,9 @@ namespace StateMachine.IntegrationTests.Tests
                 initialized = (await sm.SendAsync(new Initialize())).Status == EventStatus.Initialized;
 
                 otherStatus1 = (await sm.SendAsync(new OtherEvent())).Status;
-                otherStatus2 = (await sm.SendAsync(new OtherEvent(), new Dictionary<string, EventHeader>(){{nameof(NoForwarding), new NoForwarding()}})).Status;
+                otherStatus2 = (await sm.SendAsync(new OtherEvent(), new Dictionary<string, object>(){{EventHeaderNames.NoForwarding, true}})).Status;
                 otherStatus3 = (await sm.SendAsync(new OtherEvent())).Status;
-                otherStatus4 = (await sm.SendAsync(new OtherEvent(), new Dictionary<string, EventHeader>(){{nameof(NoForwarding), new NoForwarding()}})).Status;
+                otherStatus4 = (await sm.SendAsync(new OtherEvent(), new Dictionary<string, object>(){{EventHeaderNames.NoForwarding, true}})).Status;
 
                 await Task.Delay(200);
 

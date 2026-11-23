@@ -29,7 +29,7 @@ public sealed class InvocationIsolation
         await using var provider = new ServiceCollection().BuildServiceProvider();
         await using var scope = new NodeScope(provider, new Node(), null!, Guid.NewGuid());
         var root = NewRoot();
-        var holder = new Trigger(42).ToEventHolder(new Dictionary<string, EventHeader>
+        var holder = new Trigger(42).ToEventHolder(new Dictionary<string, object>
         {
             ["origin"] = new Origin { Value = 42 }
         });
@@ -65,11 +65,11 @@ public sealed class InvocationIsolation
     public async Task ConcurrentEventScopesKeepTheirOwnTriggerAndHeadersAcrossAwaits()
     {
         var root = NewRoot();
-        var first = new Trigger(1).ToEventHolder(new Dictionary<string, EventHeader>
+        var first = new Trigger(1).ToEventHolder(new Dictionary<string, object>
         {
             ["origin"] = new Origin { Value = 1 }
         });
-        var second = new Trigger(2).ToEventHolder(new Dictionary<string, EventHeader>
+        var second = new Trigger(2).ToEventHolder(new Dictionary<string, object>
         {
             ["origin"] = new Origin { Value = 2 }
         });
@@ -466,7 +466,7 @@ public sealed class InvocationIsolation
         => new(new StateflowsContext(new BehaviorId(BehaviorType.Activity, "invocations", Guid.NewGuid().ToString("N"))));
 
     private sealed record Trigger(int Value);
-    private sealed class Origin : EventHeader
+    private sealed class Origin : object
     {
         public int Value { get; init; }
     }

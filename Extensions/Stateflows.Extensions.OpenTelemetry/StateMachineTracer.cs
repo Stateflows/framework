@@ -71,9 +71,8 @@ namespace Stateflows.Extensions.OpenTelemetry
             {
                 try
                 {
-                    var noTracing =
-                        context.Event!.GetType().GetCustomAttributes<NoTracingAttribute>().Any() ||
-                        context.Headers?.Values.Any(h => h is NoTracing) == true;
+                    var noTracing = context.Headers != null &&
+                        EventHeaderValues.IsEnabled(context.Headers, EventHeaderNames.NoTracing);
 
                     Skip = noTracing;
 
@@ -83,8 +82,9 @@ namespace Stateflows.Extensions.OpenTelemetry
                             ? "Completion"
                             : Event.GetName(context.Event).ToShortName();
 
-                        var header = context.Headers?.Values.FirstOrDefault(h => h is ActivityHeader);
-                        if (header is ActivityHeader activityHeader)
+                        var activityHeader = context.Headers == null ? null :
+                            EventHeaderValues.Get<ActivityHeader>(context.Headers, EventHeaderNames.OpenTelemetryActivity);
+                        if (activityHeader != null)
                         {
                             EventProcessingActivity = Source.StartActivity(
                                 $"State Machine '{context.Behavior.Id.Name.ToShortName()}:{context.Behavior.Id.InstanceText}' processing {eventName}",
@@ -324,8 +324,9 @@ namespace Stateflows.Extensions.OpenTelemetry
 
                     if (EventProcessingActivity == null)
                     {
-                        var header = context.Headers?.Values.FirstOrDefault(h => h is ActivityHeader);
-                        if (header is ActivityHeader activityHeader)
+                        var activityHeader = context.Headers == null ? null :
+                            EventHeaderValues.Get<ActivityHeader>(context.Headers, EventHeaderNames.OpenTelemetryActivity);
+                        if (activityHeader != null)
                         {
                             InitializerActivity = Source.StartActivity(
                                 $"State Machine '{context.Behavior.Id.Name.ToShortName()}:{context.Behavior.Id.InstanceText}' initialized{(ImplicitInitialization ? " implicitly" : "")}",

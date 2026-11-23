@@ -3,7 +3,7 @@ using System;
 namespace Stateflows.Common
 {
     /// <summary>Requests notifications of a specific CLR type while subscribing to a behavior.</summary>
-    public sealed class NotificationWatch : EventHeader
+    public sealed class NotificationWatch
     {
         /// <summary>Gets or sets the CLR notification type being watched.</summary>
         public Type NotificationType { get; set; }

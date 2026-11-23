@@ -235,7 +235,7 @@ public sealed class HandlerLifetimeTests
         public ExecutionMode ExecutionMode => ExecutionMode.Transactional;
         public object? ExecutionTrigger => null;
         public Guid? ExecutionTriggerId => null;
-        public IDictionary<string, EventHeader>? Headers => null;
+        public IDictionary<string, object>? Headers => null;
         public CancellationToken CancellationToken => token;
     }
 }

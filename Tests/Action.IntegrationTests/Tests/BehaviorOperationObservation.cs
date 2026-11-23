@@ -97,7 +97,7 @@ public class BehaviorOperationObservation : StateflowsTestClass
                 log.ReceivedIds.Enqueue(context.EventId);
             return next();
         }
-        public Task NotificationPublishedAsync<T>(IBehaviorActionContext context, T notification, IDictionary<string, EventHeader> headers)
+        public Task NotificationPublishedAsync<T>(IBehaviorActionContext context, T notification, IDictionary<string, object> headers)
             => Task.CompletedTask;
         public Task RequestRespondedAsync<TRequest, TResponse>(IBehaviorActionContext context, TRequest request, TResponse response)
             where TRequest : IRequest<TResponse> => Task.CompletedTask;
@@ -119,13 +119,13 @@ public class BehaviorOperationObservation : StateflowsTestClass
     public sealed class Fake(BehaviorId id) : IBehavior
     {
         public BehaviorId Id => id;
-        public Task<SendResult> SendAsync<T>(T value, IDictionary<string, EventHeader>? headers = null)
+        public Task<SendResult> SendAsync<T>(T value, IDictionary<string, object>? headers = null)
             => value is EventHolder holder && Equals(holder.BoxedPayload, "target-failure")
                 ? Task.FromException<SendResult>(new InvalidOperationException("target failed"))
                 : Task.FromResult(new SendResult(EventStatus.Consumed, new EventValidation(true)));
-        public Task<SendResult> DispatchAsync<T>(T value, IDictionary<string, EventHeader>? headers = null)
+        public Task<SendResult> DispatchAsync<T>(T value, IDictionary<string, object>? headers = null)
             => Task.FromResult(new SendResult(EventStatus.Dispatched, new EventValidation(true)));
-        public Task<RequestResult<T>> RequestAsync<T>(IRequest<T> request, IDictionary<string, EventHeader>? headers = null)
+        public Task<RequestResult<T>> RequestAsync<T>(IRequest<T> request, IDictionary<string, object>? headers = null)
         {
             object? value = request switch
             {

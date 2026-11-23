@@ -42,7 +42,7 @@ public struct OrleansEventHolder
     {
         var headers = orleansEventHolder.Headers.ToDictionary(
             p => p.Key,
-            p => (EventHeader)StateflowsJsonConverter.DeserializeObject(p.Value)
+            p => (object)StateflowsJsonConverter.DeserializeObject(p.Value)
         );
         EventHolder result;
         if (orleansEventHolder.PayloadType is { } typeName)
@@ -60,7 +60,8 @@ public struct OrleansEventHolder
             var payload = StateflowsJsonConverter.DeserializeObject(orleansEventHolder.Payload);
             result = payload.ToTypedEventHolder(headers);
         }
-        result.Id = orleansEventHolder.Id;
+        if (!result.Headers.ContainsKey(EventHeaderNames.EventId))
+            result.Id = orleansEventHolder.Id;
         result.Retained = orleansEventHolder.Retained;
         result.SenderId = orleansEventHolder.SenderId;
         result.SentAt = orleansEventHolder.SentAt;
@@ -115,7 +116,7 @@ public struct OrleansEventHolder<TEvent>
         var payload = StateflowsJsonConverter.DeserializeObject<TEvent>(orleansEventHolder.Payload);
         var result = payload.ToEventHolder(orleansEventHolder.Headers.ToDictionary(
             p => p.Key,
-            p => (EventHeader)StateflowsJsonConverter.DeserializeObject(p.Value)
+            p => (object)StateflowsJsonConverter.DeserializeObject(p.Value)
         ));
         result.Retained = orleansEventHolder.Retained;
         result.SenderId = orleansEventHolder.SenderId;

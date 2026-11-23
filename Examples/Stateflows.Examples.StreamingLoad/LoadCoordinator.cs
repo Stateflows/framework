@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using Stateflows.Common;
 using Stateflows.Common.Interfaces;
 
@@ -13,9 +13,9 @@ public sealed class LoadCoordinator(
     private CancellationTokenSource? generation;
     private Task? pump;
     private CancellationToken stopping;
-    private static readonly Dictionary<string, EventHeader> StreamHeaders = new()
+    private static readonly Dictionary<string, object> StreamHeaders = new()
     {
-        [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream()
+        [EventHeaderNames.Stream] = true
     };
 
     public DashboardSnapshot Snapshot => metrics.Snapshot(workers.Active);

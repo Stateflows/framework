@@ -30,7 +30,7 @@ public interface IDeferralObservationContext : IStateMachineActionContext
     Guid EventId { get; }
 
     /// <summary>The candidate event headers.</summary>
-    IDictionary<string, EventHeader> EventHeaders { get; }
+    IDictionary<string, object> objects { get; }
 
     /// <summary>Whether an existing queued candidate is being reevaluated rather than considered for initial enqueueing.</summary>
     bool IsReevaluation { get; }

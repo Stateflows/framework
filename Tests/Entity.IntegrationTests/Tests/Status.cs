@@ -1,4 +1,4 @@
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using StateMachine.IntegrationTests.Utils;
 using Stateflows.Entities.Attributes;
 
@@ -29,8 +29,8 @@ namespace Entity.IntegrationTests.Tests
     [TestClass]
     public class Status : StateflowsTestClass
     {
-        private static readonly Dictionary<string, EventHeader> NoImplicitInitializationHeaders
-            = new() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } };
+        private static readonly Dictionary<string, object> NoImplicitInitializationHeaders
+            = new() { { EventHeaderNames.NoImplicitInitialization, true } };
 
         [TestInitialize]
         public override void Initialize()

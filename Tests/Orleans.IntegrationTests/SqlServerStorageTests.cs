@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -215,7 +215,7 @@ public sealed class SqlServerStorageTests
     {
         using var behavior = host.Services.GetRequiredService<IBehaviorFactory>().CreateBehavior(id);
         var info = await behavior.RequestAsync(new BehaviorInfoRequest(),
-                new Dictionary<string, EventHeader> { [nameof(NoImplicitInitialization)] = new NoImplicitInitialization() })
+                new Dictionary<string, object> { [EventHeaderNames.NoImplicitInitialization] = true })
             .WaitAsync(Timeout);
         return info.Response.BehaviorStatus;
     }

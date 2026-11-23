@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -191,9 +191,9 @@ public sealed class EntityTracingTests
             }))!;
             Assert.IsTrue(header.ActivityContext.IsRemote);
             Assert.AreEqual(EventStatus.Consumed, (await entity.SendAsync(new TracedMutation { Amount = 3 },
-                new Dictionary<string, EventHeader>
+                new Dictionary<string, object>
                 {
-                    [nameof(ActivityHeader)] = header,
+                    [EventHeaderNames.OpenTelemetryActivity] = header,
                     ["EntityTracingRemoteParent"] = header,
                 })).Status);
             if (!recorded)
@@ -291,7 +291,7 @@ public sealed class EntityTracingTests
         return entity;
     }
 
-    private static Dictionary<string, EventHeader> NoTracingHeaders() => new() { [nameof(NoTracing)] = new NoTracing() };
+    private static Dictionary<string, object> NoTracingHeaders() => new() { [EventHeaderNames.NoTracing] = true };
 
     public sealed class TracedMutation
     {
@@ -388,11 +388,11 @@ public sealed class EntityTracingTests
     public sealed class RestoreRemoteParentInterceptor : IStateflowsClientInterceptor
     {
         public async Task DispatchEventAsync<TEvent>(BehaviorId targetBehaviorId, TEvent @event,
-            IDictionary<string, EventHeader> headers, Func<Task> next)
+            IDictionary<string, object> headers, Func<Task> next)
         {
             // Simulate a transport-supplied context after the standard client interceptor propagates ambient context.
             if (headers.Remove("EntityTracingRemoteParent", out var remote))
-                headers[nameof(ActivityHeader)] = remote;
+                headers[EventHeaderNames.OpenTelemetryActivity] = remote;
             await next();
         }
     }

@@ -16,6 +16,6 @@ namespace Stateflows.Entities.Context.Classes
 
         public override Guid? ExecutionTriggerId => EventId;
 
-        public override IDictionary<string, EventHeader> Headers { get; } = eventHolder.Headers;
+        public override IDictionary<string, object> Headers { get; } = eventHolder.Headers;
     }
 }

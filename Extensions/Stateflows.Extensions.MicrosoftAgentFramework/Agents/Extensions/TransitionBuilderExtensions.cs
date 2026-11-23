@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Stateflows.Common;
 using Stateflows.Common.Utilities;
 using Stateflows.StateMachines.Context.Interfaces;
 using Stateflows.StateMachines.Registration.Interfaces;
@@ -36,8 +37,7 @@ public static class TransitionBuilderExtensions
         Func<TEvent, AIContent> aiContentFactory)
         => transitionBuilder.AddGuard(async c =>
         {
-            var inquiryAcceptance = c.Headers.Values.OfType<TransitionGuardInquiryAcceptance>().FirstOrDefault();
-            if (inquiryAcceptance != null)
+            if (EventHeaderValues.IsEnabled(c.Headers, EventHeaderNames.TransitionGuardInquiryAcceptance))
             {
                 return true;
             }
@@ -61,8 +61,7 @@ public static class TransitionBuilderExtensions
         Func<TEvent, AIContent> aiContentFactory)
         => transitionBuilder.AddGuard(async c =>
         {
-            var inquiryAcceptance = c.Headers.Values.OfType<TransitionGuardInquiryAcceptance>().FirstOrDefault();
-            if (inquiryAcceptance != null)
+            if (EventHeaderValues.IsEnabled(c.Headers, EventHeaderNames.TransitionGuardInquiryAcceptance))
             {
                 return true;
             }

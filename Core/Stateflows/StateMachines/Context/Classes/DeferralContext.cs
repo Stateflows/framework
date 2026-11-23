@@ -14,6 +14,6 @@ namespace Stateflows.StateMachines.Context.Classes
 
         public TEvent Event => new EventContext<TEvent>(Context).Event;
         public Guid EventId => Context.EventHolder.Id;
-        public IDictionary<string, EventHeader> EventHeaders => Context.EventHolder.Headers;
+        public IDictionary<string, object> objects => Context.EventHolder.Headers;
     }
 }

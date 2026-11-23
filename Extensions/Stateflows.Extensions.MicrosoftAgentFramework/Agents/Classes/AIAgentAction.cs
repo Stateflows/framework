@@ -1,4 +1,4 @@
-using Stateflows.Common;
+﻿using Stateflows.Common;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Interfaces;
 using Stateflows.Extensions.MicrosoftAgentFramework.AIAgents.Classes;
@@ -94,7 +94,7 @@ internal class AIAgentAction(
         {
             var inquiry = actionContext.GetTokensOfType<AgenticChatInquiry>().First();
             var headers = inquiry.GuardTriggerHolder.Headers;
-            headers[nameof(TransitionGuardInquiryAcceptance)] = new TransitionGuardInquiryAcceptance();
+            headers[EventHeaderNames.TransitionGuardInquiryAcceptance] = true;
 
             tools.Add(AIFunctionFactory.Create(() => OwnerBehaviorContext is not null
                     ? OwnerBehaviorContext!.GetType().GetMethod("Send").MakeGenericMethod(inquiry.GuardTriggerHolder.PayloadType).Invoke(actionContext, [inquiry.GuardTriggerHolder.BoxedPayload, headers])

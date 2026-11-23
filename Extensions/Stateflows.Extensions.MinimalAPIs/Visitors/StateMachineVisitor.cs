@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -230,7 +230,7 @@ internal class StateMachineVisitor(
                             var result =
                                 await behavior.GetStatusAsync(implicitInitialization
                                     ? []
-                                    : new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } });
+                                    : new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } });
                             // workaround for return code 200 regardless behavior actual status
                             result.Status = EventStatus.Consumed;
                             return result.ToResult(method ?? "[no method]", route ?? "[no path]", [], result.Response, HateoasLinks);
@@ -298,7 +298,7 @@ internal class StateMachineVisitor(
                             period ??= TimeSpan.FromSeconds(60);
                         
                             var notifications = (await behavior.GetNotificationsAsync(names, DateTime.Now - period.Value)).ToArray();
-                            var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })).Response;
+                            var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response;
                         
                             var sendResult = new SendResult(EventStatus.Consumed, new EventValidation(true));
                             return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", notifications, behaviorInfo, HateoasLinks);
@@ -339,7 +339,7 @@ internal class StateMachineVisitor(
                     if (locator.TryLocateStateMachine(new StateMachineId(stateMachineName, instance), out var behavior))
                     {
                         var sendResult = await behavior.FinalizeAsync();
-                        var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })).Response;
+                        var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response;
                         return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
                     }
 
@@ -377,7 +377,7 @@ internal class StateMachineVisitor(
                     if (locator.TryLocateStateMachine(new StateMachineId(stateMachineName, instance), out var behavior))
                     {
                         var sendResult = await behavior.ResetAsync();
-                        var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })).Response;
+                        var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response;
                         return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
                     }
 
@@ -440,7 +440,7 @@ internal class StateMachineVisitor(
                         else
                         {
                             var result =
-                                await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } });
+                                await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } });
                             // workaround for return code 200 regardless behavior actual status
                             result.Status = EventStatus.Consumed;
                             return result.ToResult(method ?? "[no method]", route ?? "[no path]", [], result.Response, HateoasLinks);
@@ -507,7 +507,7 @@ internal class StateMachineVisitor(
                             period ??= TimeSpan.FromSeconds(60);
                         
                             var notifications = (await behavior.GetNotificationsAsync(names, DateTime.Now - period.Value)).ToArray();
-                            var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })).Response;
+                            var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response;
                         
                             var sendResult = new SendResult(EventStatus.Consumed, new EventValidation(true));
                             return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", notifications, behaviorInfo, HateoasLinks);

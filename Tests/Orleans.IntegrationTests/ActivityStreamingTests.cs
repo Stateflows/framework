@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Sockets;
 using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
@@ -65,9 +65,9 @@ public sealed class ActivityStreamingTests
                 ? new BehaviorId(BehaviorType.StateMachine, "stream-validation", "invalid")
                 : new ActivityId("stream-validation", "invalid");
             using var behavior = host.Services.GetRequiredService<IBehaviorFactory>().CreateBehavior(id);
-            var headers = new Dictionary<string, EventHeader>
+            var headers = new Dictionary<string, object>
             {
-                [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream()
+                [EventHeaderNames.Stream] = true
             };
             EventStatus status;
             if (delivery is "checkpoint" or "checkpoint-state-machine")
@@ -85,9 +85,9 @@ public sealed class ActivityStreamingTests
                 status = (await behavior.SendAsync(new TokensInput().Add(42), headers).WaitAsync(TimeSpan.FromSeconds(10))).Status;
 
             Assert.AreEqual(delivery == "checkpoint" ? EventStatus.Consumed : EventStatus.Rejected, status);
-            var info = await behavior.GetStatusAsync(new Dictionary<string, EventHeader>
+            var info = await behavior.GetStatusAsync(new Dictionary<string, object>
             {
-                [nameof(NoImplicitInitialization)] = new NoImplicitInitialization()
+                [EventHeaderNames.NoImplicitInitialization] = true
             }).WaitAsync(TimeSpan.FromSeconds(10));
             Assert.AreEqual(BehaviorStatus.NotInitialized, info.Response!.BehaviorStatus);
             Assert.AreEqual(0, System.Threading.Volatile.Read(ref initializations));
@@ -144,7 +144,7 @@ public sealed class ActivityStreamingTests
                 .CreateBehavior(new ActivityId("streaming-checkpoint-timeout", "barrier"));
             Assert.AreEqual(EventStatus.Accepted,
                 (await behavior.SendAsync(new TokensInput().Add(1),
-                    new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                    new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                     .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             await probe.CheckpointFirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
             var checkpointTimedOut = false;
@@ -153,9 +153,9 @@ public sealed class ActivityStreamingTests
                 if (standalone)
                     await behavior.SendAsync(new ActivityCheckpoint()).WaitAsync(TimeSpan.FromSeconds(10));
                 else
-                    await behavior.GetStatusAsync(new Dictionary<string, EventHeader>
+                    await behavior.GetStatusAsync(new Dictionary<string, object>
                     {
-                        [nameof(Checkpoint)] = new Checkpoint()
+                        [EventHeaderNames.Checkpoint] = true
                     }).WaitAsync(TimeSpan.FromSeconds(10));
             }
             catch (TimeoutException)
@@ -424,38 +424,38 @@ public sealed class ActivityStreamingTests
             using var failingInitializationBehavior = host.Services.GetRequiredService<IBehaviorFactory>()
                 .CreateBehavior(new ActivityId("streaming-default-init", "failing"));
             var typedInitializationAdmission = await typedInitializationBehavior.SendAsync(new TokensInput().Add(1),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() });
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true });
             Assert.AreEqual(EventStatus.Rejected, typedInitializationAdmission.Status);
             Assert.AreEqual(EventStatus.Initialized, (await typedInitializationBehavior.SendAsync(new Initialize()).WaitAsync(TimeSpan.FromSeconds(10))).Status);
             Assert.AreEqual(EventStatus.Accepted, (await typedInitializationBehavior.SendAsync(new TokensInput().Add(1),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                 .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             var delayedInitialization = delayedInitializationBehavior.SendAsync(new TokensInput().Add(1),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() });
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true });
             await probe.InitializerStartedFor("slow").Task.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.IsFalse(delayedInitialization.IsCompleted, "Stream admission must wait for successful default initialization.");
             probe.InitializerGate.TrySetResult();
             Assert.AreEqual(EventStatus.Accepted,
                 (await delayedInitialization.WaitAsync(TimeSpan.FromSeconds(10))).Status);
             Assert.AreEqual(EventStatus.Rejected, (await failingInitializationBehavior.SendAsync(new TokensInput().Add(1),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                 .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             using var liveTimerBehavior = host.Services.GetRequiredService<IBehaviorFactory>()
                 .CreateBehavior(new ActivityId("streaming-live-timer", "live-timer"));
             Assert.AreEqual(EventStatus.Accepted, (await liveTimerBehavior.SendAsync(new TokensInput().Add(1),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                 .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             await probe.LiveTimerWorkStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await probe.LiveTimerFired.Task.WaitAsync(TimeSpan.FromSeconds(10));
             probe.LiveTimerGate.TrySetResult();
             var admission = await behavior.SendAsync(new TokensInput().Add(1),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                 .WaitAsync(TimeSpan.FromSeconds(10));
             Assert.AreEqual(EventStatus.Accepted, admission.Status);
             await probe.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
             var second = await behavior.SendAsync(new TokensInput().Add(2),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() });
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true });
             Assert.AreEqual(EventStatus.Accepted, second.Status);
             await probe.StartedFor(2).Task.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.AreEqual(0, System.Threading.Volatile.Read(ref probe.Completed));
@@ -464,17 +464,17 @@ public sealed class ActivityStreamingTests
             Assert.AreEqual(EventStatus.Rejected, tokenRequest.Status);
             Assert.AreEqual(0, System.Threading.Volatile.Read(ref probe.Completed));
 
-            var checkpoint = behavior.GetStatusAsync(new Dictionary<string, EventHeader>
+            var checkpoint = behavior.GetStatusAsync(new Dictionary<string, object>
             {
-                [nameof(Checkpoint)] = new Checkpoint()
+                [EventHeaderNames.Checkpoint] = true
             });
             await Task.Delay(50);
             Assert.IsFalse(checkpoint.IsCompleted, "A checkpoint must wait for current stream firings.");
             var nextEpoch = await behavior.SendAsync(new TokensInput().Add(4),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() });
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true });
             Assert.AreEqual(EventStatus.Accepted, nextEpoch.Status);
             var overloadedBatch = await behavior.SendAsync(new TokensInput().Add(5).Add(6),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() });
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true });
             Assert.AreEqual(EventStatus.Overloaded, overloadedBatch.Status);
 
             probe.GateFor(1).TrySetResult();
@@ -488,12 +488,12 @@ public sealed class ActivityStreamingTests
             using var checkpointActivity = host.Services.GetRequiredService<IBehaviorFactory>()
                 .CreateBehavior(new ActivityId("streaming-checkpoint", "ready-state"));
             Assert.AreEqual(EventStatus.Accepted, (await checkpointActivity.SendAsync(new TokensInput().Add(41),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                 .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             await probe.CheckpointFirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            var firingBoundaryCheckpoint = checkpointActivity.GetStatusAsync(new Dictionary<string, EventHeader>
+            var firingBoundaryCheckpoint = checkpointActivity.GetStatusAsync(new Dictionary<string, object>
             {
-                [nameof(Checkpoint)] = new Checkpoint()
+                [EventHeaderNames.Checkpoint] = true
             });
             await Task.Delay(50);
             probe.CheckpointFirstGate.TrySetResult();
@@ -509,12 +509,12 @@ public sealed class ActivityStreamingTests
                 .CreateBehavior(new ActivityId("streaming-checkpoint-structured", "ready-state"));
             Assert.AreEqual(EventStatus.Accepted,
                 (await structuredCheckpointActivity.SendAsync(new TokensInput().Add(42),
-                    new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                    new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                     .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             await probe.StructuredFirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            var structuredCheckpoint = structuredCheckpointActivity.GetStatusAsync(new Dictionary<string, EventHeader>
+            var structuredCheckpoint = structuredCheckpointActivity.GetStatusAsync(new Dictionary<string, object>
             {
-                [nameof(Checkpoint)] = new Checkpoint()
+                [EventHeaderNames.Checkpoint] = true
             });
             await Task.Delay(50);
             probe.StructuredFirstGate.TrySetResult();
@@ -529,12 +529,12 @@ public sealed class ActivityStreamingTests
                 .CreateBehavior(new ActivityId("streaming-checkpoint-iterative", "ready-state"));
             Assert.AreEqual(EventStatus.Accepted,
                 (await iterativeCheckpointActivity.SendAsync(new TokensInput().Add(43),
-                    new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                    new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                     .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             await probe.IterativeFirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            var iterativeCheckpoint = iterativeCheckpointActivity.GetStatusAsync(new Dictionary<string, EventHeader>
+            var iterativeCheckpoint = iterativeCheckpointActivity.GetStatusAsync(new Dictionary<string, object>
             {
-                [nameof(Checkpoint)] = new Checkpoint()
+                [EventHeaderNames.Checkpoint] = true
             });
             await Task.Delay(50);
             probe.IterativeFirstGate.TrySetResult();
@@ -549,12 +549,12 @@ public sealed class ActivityStreamingTests
                 .CreateBehavior(new ActivityId("streaming-checkpoint-parallel", "ready-state"));
             Assert.AreEqual(EventStatus.Accepted,
                 (await parallelCheckpointActivity.SendAsync(new TokensInput().Add(44).Add(46),
-                    new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                    new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                     .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             await probe.ParallelFirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            var parallelCheckpoint = parallelCheckpointActivity.GetStatusAsync(new Dictionary<string, EventHeader>
+            var parallelCheckpoint = parallelCheckpointActivity.GetStatusAsync(new Dictionary<string, object>
             {
-                [nameof(Checkpoint)] = new Checkpoint()
+                [EventHeaderNames.Checkpoint] = true
             });
             await Task.Delay(50);
             probe.ParallelFirstGate.TrySetResult();
@@ -569,11 +569,11 @@ public sealed class ActivityStreamingTests
                 .CreateBehavior(new ActivityId("streaming-checkpoint-steering", "ready-state"));
             Assert.AreEqual(EventStatus.Accepted,
                 (await checkpointSteering.SendAsync(new TokensInput().Add(45),
-                    new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                    new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                     .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             await probe.CheckpointSteeringFirstStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
             var checkpointedSteerCall = checkpointSteering.SendAsync(new SteerEvent(),
-                new Dictionary<string, EventHeader> { [nameof(Checkpoint)] = new Checkpoint() });
+                new Dictionary<string, object> { [EventHeaderNames.Checkpoint] = true });
             await Task.Delay(50);
             probe.CheckpointSteeringFirstGate.TrySetResult();
             Assert.AreEqual(EventStatus.Consumed,
@@ -585,7 +585,7 @@ public sealed class ActivityStreamingTests
             using var steering = host.Services.GetRequiredService<IBehaviorFactory>()
                 .CreateBehavior(new ActivityId("streaming-steering", "live"));
             Assert.AreEqual(EventStatus.Accepted, (await steering.SendAsync(new TokensInput().Add(7),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })).Status);
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })).Status);
             await probe.SteeringStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
             var steerResult = await steering.SendAsync(new SteerEvent()).WaitAsync(TimeSpan.FromSeconds(10));
             Assert.AreEqual(EventStatus.Consumed, steerResult.Status);
@@ -604,7 +604,7 @@ public sealed class ActivityStreamingTests
                 return Task.CompletedTask;
             });
             Assert.AreEqual(EventStatus.Accepted, (await publicationBehavior.SendAsync(new TokensInput().Add(1),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                 .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             await probe.PublicationStreamStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -623,7 +623,7 @@ public sealed class ActivityStreamingTests
             Assert.AreEqual(EventStatus.Failed, (await deferredFailure.WaitAsync(TimeSpan.FromSeconds(10))).Status);
 
             Assert.AreEqual(EventStatus.Accepted, (await publicationBehavior.SendAsync(new TokensInput().Add(4),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                 .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             await probe.PublicationStartedFor(4).Task.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.AreEqual(4, await receivedNotices.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10)),
@@ -638,7 +638,7 @@ public sealed class ActivityStreamingTests
             var regularFiring = joined.SendAsync(new TokensInput().Add(10));
             await probe.StartedFor(10).Task.WaitAsync(TimeSpan.FromSeconds(10));
             var joinedStream = await joined.SendAsync(new TokensInput().Add(11),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                 .WaitAsync(TimeSpan.FromSeconds(10));
             Assert.AreEqual(EventStatus.Accepted, joinedStream.Status);
             await probe.StartedFor(11).Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -658,13 +658,13 @@ public sealed class ActivityStreamingTests
                 return Task.CompletedTask;
             });
             Assert.AreEqual(EventStatus.Accepted, (await failureBehavior.SendAsync(new TokensInput().Add(12),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                 .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             var reportedFailure = await failureNotification.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Assert.AreEqual("failure-isolation", reportedFailure.BehaviorId.Instance);
             Assert.IsTrue(reportedFailure.ExceptionTypes.Any(type => type.Contains(nameof(InvalidOperationException), StringComparison.Ordinal)));
             Assert.AreEqual(EventStatus.Accepted, (await failureBehavior.SendAsync(new TokensInput().Add(13),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })
                 .WaitAsync(TimeSpan.FromSeconds(10))).Status);
             await probe.StartedFor(13).Task.WaitAsync(TimeSpan.FromSeconds(10));
             probe.GateFor(13).TrySetResult();
@@ -673,7 +673,7 @@ public sealed class ActivityStreamingTests
             using var cancellable = host.Services.GetRequiredService<IBehaviorFactory>()
                 .CreateBehavior(new ActivityId("streaming-test", "immediate-finalize"));
             Assert.AreEqual(EventStatus.Accepted, (await cancellable.SendAsync(new TokensInput().Add(99),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })).Status);
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })).Status);
             await probe.CancellationStartedFor("immediate-finalize").Task.WaitAsync(TimeSpan.FromSeconds(10));
             var finalize = await cancellable.SendAsync(new Finalize { Mode = FinalizationMode.Immediate })
                 .WaitAsync(TimeSpan.FromSeconds(10));
@@ -683,7 +683,7 @@ public sealed class ActivityStreamingTests
             using var queuedFinalize = host.Services.GetRequiredService<IBehaviorFactory>()
                 .CreateBehavior(new ActivityId("streaming-test", "queued-finalize"));
             Assert.AreEqual(EventStatus.Accepted, (await queuedFinalize.SendAsync(new TokensInput().Add(99),
-                new Dictionary<string, EventHeader> { [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream() })).Status);
+                new Dictionary<string, object> { [EventHeaderNames.Stream] = true })).Status);
             await probe.CancellationStartedFor("queued-finalize").Task.WaitAsync(TimeSpan.FromSeconds(10));
             var queuedFinalizeResult = await queuedFinalize.SendAsync(new Finalize { Mode = FinalizationMode.Queued })
                 .WaitAsync(TimeSpan.FromSeconds(10));

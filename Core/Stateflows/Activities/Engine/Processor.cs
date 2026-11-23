@@ -54,16 +54,21 @@ namespace Stateflows.Activities.Engine
             EventHolder<TEvent> eventHolder,
             List<Exception> exceptions)
         {
-            if (eventHolder.Headers.Values.Any(header => header is Stateflows.Common.Stream or Checkpoint))
+            if (EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.Stream) ||
+                EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.Checkpoint))
             {
                 return Task.FromResult(EventStatus.Rejected);
             }
 
-            if (eventHolder.Headers.Values.Any(header => header is StreamedActivityExecution or ActivitySessionExecution))
+            var streamedActivityExecution = EventHeaderValues.Get<StreamedActivityExecution>(
+                eventHolder.Headers, EventHeaderNames.StreamedActivityExecution);
+            var activitySessionExecution = EventHeaderValues.Get<ActivitySessionExecution>(
+                eventHolder.Headers, EventHeaderNames.ActivitySessionExecution);
+            if (streamedActivityExecution != null || activitySessionExecution != null)
             {
                 // Provenance classifies the source of the event, not its delivery: events delivered by the live stream
                 // pump with a transactional source (live time events) run as transactional invocations.
-                var streamed = eventHolder.Headers.Values.OfType<StreamedActivityExecution>().Any(header => !header.TransactionalSource);
+                var streamed = streamedActivityExecution is { TransactionalSource: false };
                 return ExecuteInActivitySessionAsync(id, eventHolder, streamed, exceptions);
             }
 
@@ -95,8 +100,8 @@ namespace Stateflows.Activities.Engine
                 session.Context.IsStreamingExecution = streamed;
             }
 
-            if (!streamed &&
-                eventHolder.Headers.Values.FirstOrDefault(h => h is BehaviorEmbedding) is BehaviorEmbedding embedding)
+            if (!streamed && EventHeaderValues.Get<BehaviorEmbedding>(
+                    eventHolder.Headers, EventHeaderNames.BehaviorEmbedding) is { } embedding)
             {
                 session.Context.Context.ContextOwnerId = embedding.OwnerId;
                 session.Context.Context.ContextParentId = embedding.ParentId;
@@ -393,7 +398,8 @@ namespace Stateflows.Activities.Engine
 
         private Task<EventStatus> ProcessRegularEventAsync<TEvent>(BehaviorId id, EventHolder<TEvent> eventHolder, List<Exception> exceptions)
         {
-            var streamedExecution = eventHolder.Headers.Values.Any(header => header is StreamedActivityExecution);
+            var streamedExecution = EventHeaderValues.Get<StreamedActivityExecution>(
+                eventHolder.Headers, EventHeaderNames.StreamedActivityExecution) != null;
             return ContextExecution.RunAsync(storage, id, exceptions, async execution =>
         {
             var result = EventStatus.Undelivered;
@@ -401,7 +407,7 @@ namespace Stateflows.Activities.Engine
             await using var serviceScope = new StateflowsServiceScope(provider.CreateAsyncScope());
             var serviceProvider = serviceScope.ServiceProvider;
 
-            var stateflowsContext = eventHolder.Headers.Values.Any(h => h is ForcedReset)
+            var stateflowsContext = EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.ForcedReset)
                 ? new StateflowsContext(id)
                 : execution.Context;
             execution.Context = stateflowsContext;
@@ -417,7 +423,7 @@ namespace Stateflows.Activities.Engine
                 return result;
             }
 
-            var embedding = (BehaviorEmbedding?)eventHolder.Headers.Values.FirstOrDefault(h => h is BehaviorEmbedding);
+            var embedding = EventHeaderValues.Get<BehaviorEmbedding>(eventHolder.Headers, EventHeaderNames.BehaviorEmbedding);
             if (embedding != null)
             {
                 stateflowsContext.ContextOwnerId = embedding.OwnerId;
@@ -522,7 +528,8 @@ namespace Stateflows.Activities.Engine
         {
             using var executionScope = executor.Context.BeginEventExecution();
             executor.Context.SetEvent(eventHolder);
-            var streamedExecution = eventHolder.Headers.Values.Any(header => header is StreamedActivityExecution);
+            var streamedExecution = EventHeaderValues.Get<StreamedActivityExecution>(
+                eventHolder.Headers, EventHeaderNames.StreamedActivityExecution) != null;
             try
             {
                 var eventContext = new EventContext<TEvent>(executor.Context, executor.NodeScope);
@@ -530,9 +537,8 @@ namespace Stateflows.Activities.Engine
                 return await executor.Inspector.ProcessEventAsync(eventContext, async () =>
                 {
                     var inputConsumedDuringInitialization = false;
-                    var noImplicitInitialization =
-                        eventHolder.PayloadType.GetCustomAttributes<NoImplicitInitializationAttribute>().Any() ||
-                        eventHolder.Headers.Values.Any(h => h is NoImplicitInitialization);
+                    var noImplicitInitialization = EventHeaderValues.IsEnabled(
+                        eventHolder.Headers, EventHeaderNames.NoImplicitInitialization);
 
                     if (eventHolder.Payload is TokensInputEvent inputEvent && !executor.Graph.AcceptsInput(inputEvent.Tokens))
                         return EventStatus.Rejected;

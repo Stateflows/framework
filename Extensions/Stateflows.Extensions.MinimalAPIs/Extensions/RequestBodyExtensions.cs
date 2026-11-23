@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 using System.Collections.Concurrent;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
@@ -24,10 +24,10 @@ internal static class RequestBodyExtensions
     {
         var behaviorInfo = behavior.Id.Type switch
         {
-            BehaviorType.StateMachine => (await behavior.RequestAsync(new StateMachineInfoRequest(), new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })).Response,
-            BehaviorType.Activity => (await behavior.RequestAsync(new ActivityInfoRequest(), new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })).Response,
-            BehaviorType.Entity => (await behavior.RequestAsync(new EntityInfoRequest(), new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })).Response,
-            _ => (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })).Response
+            BehaviorType.StateMachine => (await behavior.RequestAsync(new StateMachineInfoRequest(), new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response,
+            BehaviorType.Activity => (await behavior.RequestAsync(new ActivityInfoRequest(), new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response,
+            BehaviorType.Entity => (await behavior.RequestAsync(new EntityInfoRequest(), new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response,
+            _ => (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response
         };
         return behaviorInfo;
     }
@@ -596,14 +596,14 @@ internal static class RequestBodyExtensions
             var result = await behavior.SendAsync(
                 @event,
                 implicitInitialization
-                    ? new Dictionary<string, EventHeader>
+                    ? new Dictionary<string, object>
                     {
-                        { nameof(HttpContextHeader), new HttpContextHeader() { Context = context } }
+                        { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = context } }
                     }
-                    : new Dictionary<string, EventHeader>
+                    : new Dictionary<string, object>
                     {
-                        { nameof(NoImplicitInitialization), new NoImplicitInitialization() },
-                        { nameof(HttpContextHeader), new HttpContextHeader() { Context = context } }
+                        { EventHeaderNames.NoImplicitInitialization, true },
+                        { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = context } }
                     }
             );
             var behaviorInfo = await behavior.GetBehaviorInfo();
@@ -644,14 +644,14 @@ internal static class RequestBodyExtensions
             var requestResult = await behavior.RequestAsync(
                 request,
                 implicitInitialization
-                    ? new Dictionary<string, EventHeader>
+                    ? new Dictionary<string, object>
                     {
-                        { nameof(HttpContextHeader), new HttpContextHeader() { Context = context } }
+                        { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = context } }
                     }
-                    : new Dictionary<string, EventHeader>
+                    : new Dictionary<string, object>
                     {
-                        { nameof(NoImplicitInitialization), new NoImplicitInitialization() },
-                        { nameof(HttpContextHeader), new HttpContextHeader() { Context = context } }
+                        { EventHeaderNames.NoImplicitInitialization, true },
+                        { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = context } }
                     }
             );
             var behaviorInfo = await behavior.GetBehaviorInfo();

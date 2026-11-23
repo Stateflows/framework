@@ -13,7 +13,7 @@ namespace Stateflows.Entities
         /// <param name="mutationEvent">The mutation event.</param>
         /// <param name="headers">Optional delivery headers.</param>
         /// <returns><see langword="true"/> when the event was consumed; otherwise, <see langword="false"/>.</returns>
-        public async Task<bool> TryMutateAsync<TMutationEvent>(TMutationEvent mutationEvent, IDictionary<string, EventHeader> headers = null)
+        public async Task<bool> TryMutateAsync<TMutationEvent>(TMutationEvent mutationEvent, IDictionary<string, object> headers = null)
             => (await SendAsync(mutationEvent, headers)).Status == EventStatus.Consumed;
         
         /// <summary>Requests the current value of a projection.</summary>
@@ -21,7 +21,7 @@ namespace Stateflows.Entities
         /// <param name="headers">Optional delivery headers.</param>
         /// <returns>A success flag and the projection when the request is consumed.</returns>
         public async Task<(bool Success, TProjection Projection)> TryGetProjectionAsync<TProjection>(
-            IDictionary<string, EventHeader> headers = null)
+            IDictionary<string, object> headers = null)
         {
             var response = await RequestAsync(new ProjectionRequest<TProjection>(), headers);
             return response.Status == EventStatus.Consumed && response.Response != null
@@ -49,7 +49,7 @@ namespace Stateflows.Entities
         /// <param name="fieldValue">The value to assign.</param>
         /// <param name="headers">Optional delivery headers.</param>
         /// <returns><see langword="true"/> when the field update is accepted; otherwise, <see langword="false"/>.</returns>
-        public async Task<bool> TrySetAsync<T>(string fieldName, T fieldValue, IDictionary<string, EventHeader> headers = null)
+        public async Task<bool> TrySetAsync<T>(string fieldName, T fieldValue, IDictionary<string, object> headers = null)
         {
             var result = await SendAsync(new FieldState<T> { Name = fieldName, Value = fieldValue }, headers);
             return result.Status == EventStatus.Consumed;
@@ -60,7 +60,7 @@ namespace Stateflows.Entities
         /// <param name="fieldName">The registered field name.</param>
         /// <param name="headers">Optional delivery headers.</param>
         /// <returns>A success flag and the field value when the read is accepted.</returns>
-        public async Task<(bool Success, T FieldValue)> TryGetAsync<T>(string fieldName, IDictionary<string, EventHeader> headers = null)
+        public async Task<(bool Success, T FieldValue)> TryGetAsync<T>(string fieldName, IDictionary<string, object> headers = null)
         {
             var response = await RequestAsync(new FieldStateRequest<T> { Name = fieldName }, headers);
             return response.Status == EventStatus.Consumed && response.Response != null

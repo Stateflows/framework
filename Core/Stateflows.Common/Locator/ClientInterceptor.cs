@@ -23,7 +23,7 @@ namespace Stateflows.Common.Engine
                 [targetBehaviorId, eventHolder.BoxedPayload, eventHolder.Headers, next])!;
 
         private Task DispatchTypedAsync<TEvent>(BehaviorId targetBehaviorId, TEvent @event,
-            IDictionary<string, EventHeader> headers, Func<Task> next)
+            IDictionary<string, object> headers, Func<Task> next)
             => AsyncAroundPipeline.RunAsync(clientInterceptors, next,
                 (interceptor, inner) => interceptor.DispatchEventAsync(targetBehaviorId, @event, headers, inner));
     }

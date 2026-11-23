@@ -18,7 +18,7 @@ public interface IStateMachineOperationObservationContext : IStateMachineActionC
     /// <summary>The current delivery identifier.</summary>
     Guid EventId { get; }
     /// <summary>The current delivery headers.</summary>
-    IDictionary<string, EventHeader> EventHeaders { get; }
+    IDictionary<string, object> objects { get; }
 }
 
 /// <summary>An individual action registration.</summary>

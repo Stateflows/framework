@@ -38,7 +38,7 @@ namespace Stateflows.Entities.Engine
                     return EventStatus.Undelivered;
                 }
 
-                var embedding = eventHolder.Headers.Values.FirstOrDefault(h => h is BehaviorEmbedding) as BehaviorEmbedding;
+                var embedding = EventHeaderValues.Get<BehaviorEmbedding>(eventHolder.Headers, EventHeaderNames.BehaviorEmbedding);
                 if (embedding != null)
                 {
                     stateflowsContext.ContextOwnerId = embedding.OwnerId;
@@ -50,9 +50,8 @@ namespace Stateflows.Entities.Engine
                 var executor = new Executor(registration, stateflowsContext, serviceProvider, inspection);
                 var reportedStatus = executor.ReportedStatus;
 
-                var noImplicitInitialization =
-                    eventHolder.PayloadType.GetCustomAttributes<NoImplicitInitializationAttribute>().Any() ||
-                    eventHolder.Headers.Values.Any(h => h is NoImplicitInitialization);
+                var noImplicitInitialization = EventHeaderValues.IsEnabled(
+                    eventHolder.Headers, EventHeaderNames.NoImplicitInitialization);
 
                 var commonInterceptor = serviceProvider.GetRequiredService<CommonInterceptor>();
                 using var commonEventContext = new EventContext<TEvent>(stateflowsContext, serviceProvider, eventHolder);

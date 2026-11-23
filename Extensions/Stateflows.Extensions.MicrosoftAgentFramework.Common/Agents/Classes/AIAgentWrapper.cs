@@ -11,7 +11,7 @@ namespace Stateflows.MAF.AIAgents.Classes
         
         private IBehavior Behavior { get; } = consumer;
 
-        public Task<RequestResult<TokensOutput>> SendInputAsync(Action<ITokensInput> tokensAction, IDictionary<string, EventHeader>? headers = null)
+        public Task<RequestResult<TokensOutput>> SendInputAsync(Action<ITokensInput> tokensAction, IDictionary<string, object>? headers = null)
         {
             // todo
             // (this as IAIAgentBehavior).WatchChatMessagesAsync(i => i.Allow());
@@ -32,13 +32,13 @@ namespace Stateflows.MAF.AIAgents.Classes
 
             return RequestAsync(stream);
         }
-        public Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null)
+        public Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
             => Behavior.SendAsync(@event, headers);
 
-        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null)
+        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
             => Behavior.DispatchAsync(@event, headers);
 
-        public Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, EventHeader>? headers = null)
+        public Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, object>? headers = null)
             => Behavior.RequestAsync(request, headers);
 
         public Task<IEnumerable<TNotification>> GetNotificationsAsync<TNotification>(

@@ -24,7 +24,7 @@ namespace StateMachine.IntegrationTests.Tests
 
         public class GlobalInterceptor : BehaviorInterceptor
         {
-            public override Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, EventHeader> headers)
+            public override Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
             {
                 GloballyIntercepted = true;
                 

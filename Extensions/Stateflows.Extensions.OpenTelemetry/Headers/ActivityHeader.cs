@@ -5,7 +5,7 @@ using Stateflows.Common;
 namespace Stateflows.Extensions.OpenTelemetry.Headers
 {
     /// <summary>Carries W3C trace context in event headers across Stateflows dispatch and serialized transports.</summary>
-    public class ActivityHeader : EventHeader
+    public class ActivityHeader
     {
         // ActivityTraceId and ActivitySpanId expose no serializable members, so the context
         // is carried in W3C Trace Context form to survive serialized transports (e.g. Orleans).

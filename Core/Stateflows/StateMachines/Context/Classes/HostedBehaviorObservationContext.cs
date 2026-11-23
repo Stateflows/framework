@@ -14,5 +14,5 @@ internal sealed class HostedBehaviorObservationContext(RootContext context, Vert
     public object Event => delivery.BoxedPayload;
     public string EventName => delivery.Name;
     public Guid EventId => delivery.Id;
-    public IDictionary<string, EventHeader> EventHeaders => delivery.Headers;
+    public IDictionary<string, object> objects => delivery.Headers;
 }

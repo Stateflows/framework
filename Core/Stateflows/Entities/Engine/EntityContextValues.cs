@@ -130,7 +130,7 @@ internal static class EntityContextValues
 
     private static void PublishProjectionValue(BehaviorContext behaviorContext, Type projectionType, object? projectionValue, PublishScope publishScope)
     {
-        IDictionary<string, EventHeader> headers = new Dictionary<string, EventHeader>();
+        IDictionary<string, object> headers = new Dictionary<string, object>();
 
         if (publishScope.HasFlag(PublishScope.Self))
         {

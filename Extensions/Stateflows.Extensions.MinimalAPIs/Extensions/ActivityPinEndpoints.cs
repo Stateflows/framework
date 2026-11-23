@@ -1,4 +1,4 @@
-using System.Threading.Channels;
+﻿using System.Threading.Channels;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -122,12 +122,12 @@ internal static class ActivityPinEndpoints
             return Results.NotFound();
         using (behavior)
         {
-            var headers = new Dictionary<string, EventHeader>
+            var headers = new Dictionary<string, object>
             {
-                [nameof(HttpContextHeader)] = new HttpContextHeader { Context = context }
+                [EventHeaderNames.HttpContext] = new HttpContextHeader { Context = context }
             };
-            if (!implicitInitialization) headers[nameof(NoImplicitInitialization)] = new NoImplicitInitialization();
-            if (sendAsStream) headers[nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream();
+            if (!implicitInitialization) headers[EventHeaderNames.NoImplicitInitialization] = true;
+            if (sendAsStream) headers[EventHeaderNames.Stream] = true;
             var result = await behavior.SendAsync(new TokensInput<TToken>().AddRange(payload.Tokens), headers);
             // Admission must not be followed by a status request that queues behind regular work.
             if (sendAsStream)
@@ -159,14 +159,14 @@ internal static class ActivityPinEndpoints
 
         using (behavior)
         {
-            var headers = new Dictionary<string, EventHeader>
+            var headers = new Dictionary<string, object>
             {
-                [nameof(HttpContextHeader)] = new HttpContextHeader { Context = context }
+                [EventHeaderNames.HttpContext] = new HttpContextHeader { Context = context }
             };
             if (!implicitInitialization)
-                headers[nameof(NoImplicitInitialization)] = new NoImplicitInitialization();
+                headers[EventHeaderNames.NoImplicitInitialization] = true;
             if (sendAsStream)
-                headers[nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream();
+                headers[EventHeaderNames.Stream] = true;
 
             var result = await behavior.SendAsync(new TokensInput().Add(payload.Event), headers);
             if (sendAsStream)

@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.Serialization;
@@ -20,9 +20,9 @@ namespace Orleans.IntegrationTests;
 public sealed class ActivityStreamingLifecycleTests
 {
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
-    private static readonly Dictionary<string, EventHeader> StreamHeader = new()
+    private static readonly Dictionary<string, object> StreamHeader = new()
     {
-        [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream()
+        [EventHeaderNames.Stream] = true
     };
 
     [TestMethod]
@@ -465,7 +465,7 @@ public sealed class ActivityStreamingLifecycleTests
             (await behavior.SendAsync(new TokensInput().Add(1), StreamHeader).WaitAsync(Limit)).Status);
         await probe.Signal("stream-started").Task.WaitAsync(Limit);
         var reset = behavior.ResetAsync(ResetMode.KeepVersionAndSubscriptions,
-            new Dictionary<string, EventHeader> { [nameof(Checkpoint)] = new Checkpoint() });
+            new Dictionary<string, object> { [EventHeaderNames.Checkpoint] = true });
         await probe.Signal("checkpoint-requested").Task.WaitAsync(Limit);
         Assert.IsFalse(reset.IsCompleted, "Checkpoint reset waits for the currently active firing boundary.");
         probe.Gate("first").TrySetResult();

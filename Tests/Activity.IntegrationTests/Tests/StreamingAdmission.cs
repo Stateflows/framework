@@ -1,4 +1,4 @@
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using Stateflows.Activities;
 using Stateflows.Activities.Context.Classes;
 using Stateflows.Common;
@@ -267,12 +267,12 @@ public sealed class StreamingAdmission
     {
         var recording = new RecordingActivity();
         IActivityBehavior behavior = recording;
-        var suppliedStream = new Stateflows.Common.Stream();
+        const bool suppliedStream = true;
         var metadata = new Marker();
-        var headers = new Dictionary<string, EventHeader>
+        var headers = new Dictionary<string, object>
         {
             ["metadata"] = metadata,
-            [nameof(Stateflows.Common.Stream)] = suppliedStream
+            [EventHeaderNames.Stream] = suppliedStream
         };
 
         var result = await behavior.StreamInputAsync(tokens => tokens.Add(42).Add("payload"), headers);
@@ -284,8 +284,8 @@ public sealed class StreamingAdmission
         CollectionAssert.AreEqual(new object[] { 42, "payload" }, input.Tokens.Select(token => token.BoxedPayload).ToArray());
         Assert.AreNotSame(headers, recording.Headers);
         Assert.AreSame(metadata, recording.Headers!["metadata"]);
-        Assert.IsInstanceOfType<Stateflows.Common.Stream>(recording.Headers[nameof(Stateflows.Common.Stream)]);
-        Assert.AreSame(suppliedStream, headers[nameof(Stateflows.Common.Stream)]);
+        Assert.IsTrue(recording.Headers[EventHeaderNames.Stream] is true);
+        Assert.AreEqual(suppliedStream, headers[EventHeaderNames.Stream]);
         Assert.AreEqual(2, headers.Count);
     }
 
@@ -294,7 +294,7 @@ public sealed class StreamingAdmission
     {
         var recording = new RecordingActivity();
         IActivityBehavior behavior = recording;
-        var headers = new Dictionary<string, EventHeader> { ["metadata"] = new Marker() };
+        var headers = new Dictionary<string, object> { ["metadata"] = new Marker() };
         await behavior.CheckpointAsync(headers);
 
         Assert.AreEqual(1, recording.Sends);
@@ -347,16 +347,16 @@ public sealed class StreamingAdmission
 
         var streamStatus = await processor.ProcessEventAsync(
             id,
-            new TokensInput().Add(42).ToEventHolder(new Dictionary<string, EventHeader>
+            new TokensInput().Add(42).ToEventHolder(new Dictionary<string, object>
             {
-                [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream()
+                [EventHeaderNames.Stream] = true
             }),
             exceptions);
         var checkpointStatus = await processor.ProcessEventAsync(
             id,
-            new Initialize().ToEventHolder(new Dictionary<string, EventHeader>
+            new Initialize().ToEventHolder(new Dictionary<string, object>
             {
-                [nameof(Checkpoint)] = new Checkpoint()
+                [EventHeaderNames.Checkpoint] = true
             }),
             exceptions);
 
@@ -372,17 +372,17 @@ public sealed class StreamingAdmission
 
     public abstract record Animal;
     public sealed record Dog(string Name) : Animal;
-    public sealed class Marker : EventHeader;
+    public sealed class Marker : object;
 
     private sealed class RecordingActivity : IActivityBehavior
     {
         public BehaviorId Id => new ActivityId("recording", "client");
         public int Sends { get; private set; }
         public object? Payload { get; private set; }
-        public IDictionary<string, EventHeader>? Headers { get; private set; }
+        public IDictionary<string, object>? Headers { get; private set; }
         public Exception? Failure { get; init; }
 
-        public Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null)
+        public Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
         {
             Sends++;
             Payload = @event;
@@ -392,12 +392,12 @@ public sealed class StreamingAdmission
                 : Task.FromException<SendResult>(Failure);
         }
 
-        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null)
+        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
             => Task.FromResult(new SendResult(EventStatus.Dispatched, new EventValidation(true)));
 
-        public Task<RequestResult<T>> RequestAsync<T>(IRequest<T> request, IDictionary<string, EventHeader>? headers = null)
+        public Task<RequestResult<T>> RequestAsync<T>(IRequest<T> request, IDictionary<string, object>? headers = null)
             => throw new InvalidOperationException("StreamInputAsync must send, not request.");
-        public Task<RequestResult<TokensOutput>> SendInputAsync(Action<ITokensInput> tokensAction, IDictionary<string, EventHeader>? headers = null)
+        public Task<RequestResult<TokensOutput>> SendInputAsync(Action<ITokensInput> tokensAction, IDictionary<string, object>? headers = null)
             => throw new InvalidOperationException("StreamInputAsync must use the streaming send API.");
         public Task<RequestResult<TokensOutput>> SendInputAsync<TToken>(params TToken[] tokens)
             => throw new InvalidOperationException("StreamInputAsync must use the streaming send API.");

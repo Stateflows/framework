@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 
 namespace Stateflows.Common.Interfaces;
 
@@ -17,14 +17,14 @@ public interface IPublishes<TReturn>
     /// <typeparam name="TNotification">The notification payload type.</typeparam>
     /// <param name="notification">The notification payload to publish.</param>
     /// <param name="headers">Optional event headers.</param>
-    void Publish<TNotification>(TNotification notification, IDictionary<string, EventHeader> headers = null)
+    void Publish<TNotification>(TNotification notification, IDictionary<string, object> headers = null)
         => PublishRange([ notification ], headers);
     
     /// <summary>Publishes multiple notifications during the current behavior turn.</summary>
     /// <typeparam name="TNotification">The notification payload type.</typeparam>
     /// <param name="notifications">The notification payloads to publish.</param>
     /// <param name="headers">Optional headers applied to each notification.</param>
-    void PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, EventHeader> headers = null);
+    void PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, object> headers = null);
 
     /// <summary>
     /// Publishes a notification with an explicit time-to-live.
@@ -33,12 +33,16 @@ public interface IPublishes<TReturn>
     /// <param name="notification">The notification payload to publish.</param>
     /// <param name="timeToLiveInSeconds">The event lifetime in seconds; defaults to 60 seconds.</param>
     /// <param name="headers">Optional additional headers.</param>
-    void PublishTimed<TNotification>(TNotification notification, int timeToLiveInSeconds = 60, IDictionary<string, EventHeader> headers = null)
+    void PublishTimed<TNotification>(TNotification notification, int timeToLiveInSeconds = 60, IDictionary<string, object> headers = null)
     {
-        var headersList = new Dictionary<string, EventHeader>() { { nameof(TimeToLive), new TimeToLive(timeToLiveInSeconds) } };
+        var headersList = new Dictionary<string, object>()
+        {
+            [EventHeaderNames.TimeToLive] = timeToLiveInSeconds
+        };
         if (headers != null)
         {
-            headersList.AddRange(headers);
+            foreach (var header in headers)
+                headersList[header.Key] = header.Value;
         }
 
         Publish(notification, headersList);
@@ -49,12 +53,16 @@ public interface IPublishes<TReturn>
     /// <param name="notifications">The notification payloads to publish.</param>
     /// <param name="timeToLiveInSeconds">The lifetime in seconds applied to each notification; defaults to 60 seconds.</param>
     /// <param name="headers">Optional additional headers.</param>
-    void PublishRangeTimed<TNotification>(IEnumerable<TNotification> notifications, int timeToLiveInSeconds = 60, IDictionary<string, EventHeader> headers = null)
+    void PublishRangeTimed<TNotification>(IEnumerable<TNotification> notifications, int timeToLiveInSeconds = 60, IDictionary<string, object> headers = null)
     {
-        var headersList = new Dictionary<string, EventHeader>() { { nameof(TimeToLive), new TimeToLive(timeToLiveInSeconds) } };
+        var headersList = new Dictionary<string, object>()
+        {
+            [EventHeaderNames.TimeToLive] = timeToLiveInSeconds
+        };
         if (headers != null)
         {
-            headersList.AddRange(headers);
+            foreach (var header in headers)
+                headersList[header.Key] = header.Value;
         }
 
         PublishRange(notifications, headersList);
@@ -66,12 +74,16 @@ public interface IPublishes<TReturn>
     /// <typeparam name="TNotification">The notification payload type.</typeparam>
     /// <param name="notification">The notification payload to publish.</param>
     /// <param name="headers">Optional additional headers.</param>
-    void PublishRetained<TNotification>(TNotification notification, IDictionary<string, EventHeader> headers = null)
+    void PublishRetained<TNotification>(TNotification notification, IDictionary<string, object> headers = null)
     {
-        var headersList = new Dictionary<string, EventHeader>() { { nameof(Retain), new Retain() } };
+        var headersList = new Dictionary<string, object>()
+        {
+            [EventHeaderNames.Retain] = true
+        };
         if (headers != null)
         {
-            headersList.AddRange(headers);
+            foreach (var header in headers)
+                headersList[header.Key] = header.Value;
         }
 
         Publish(notification, headersList);
@@ -81,12 +93,16 @@ public interface IPublishes<TReturn>
     /// <typeparam name="TNotification">The notification payload type.</typeparam>
     /// <param name="notifications">The notification payloads to publish.</param>
     /// <param name="headers">Optional additional headers applied to each notification.</param>
-    void PublishRangeRetained<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, EventHeader> headers = null)
+    void PublishRangeRetained<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, object> headers = null)
     {
-        var headersList = new Dictionary<string, EventHeader>() { { nameof(Retain), new Retain() } };
+        var headersList = new Dictionary<string, object>()
+        {
+            [EventHeaderNames.Retain] = true
+        };
         if (headers != null)
         {
-            headersList.AddRange(headers);
+            foreach (var header in headers)
+                headersList[header.Key] = header.Value;
         }
 
         PublishRange(notifications, headersList);

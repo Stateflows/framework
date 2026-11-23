@@ -1,4 +1,4 @@
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using Stateflows.Activities;
 using Stateflows.Activities.Models;
 using Stateflows.Activities.Registration.Builders;
@@ -123,9 +123,9 @@ public sealed class PublishEventActions : StateflowsTestClass
         using var activity = Locate("publish-related");
         using var parent = Locate("publish-related", "parent");
         using var owner = Locate("publish-related", "owner");
-        var result = await activity.SendAsync(new Initialize(), new Dictionary<string, EventHeader>
+        var result = await activity.SendAsync(new Initialize(), new Dictionary<string, object>
         {
-            [nameof(BehaviorEmbedding)] = new BehaviorEmbedding { ParentId = parent.Id, OwnerId = owner.Id }
+            [EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding { ParentId = parent.Id, OwnerId = owner.Id }
         });
         Assert.AreEqual(EventStatus.Initialized, result.Status);
         foreach (var publisher in new[] { activity, parent, owner })

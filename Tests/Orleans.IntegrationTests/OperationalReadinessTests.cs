@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Net;
@@ -482,9 +482,9 @@ public sealed class OperationalReadinessTests
         var machineClass = new BehaviorClass(BehaviorType.StateMachine, TestEnvironment.Machine);
         var reset = new BehaviorId(machineClass, "reset");
         var neverInitialized = new BehaviorId(machineClass, "never");
-        var noImplicitInitialization = new Dictionary<string, EventHeader>
+        var noImplicitInitialization = new Dictionary<string, object>
         {
-            [nameof(NoImplicitInitialization)] = new NoImplicitInitialization()
+            [EventHeaderNames.NoImplicitInitialization] = true
         };
 
         async Task<BehaviorStatus> ProbeAsync(IHost silo, BehaviorId id)

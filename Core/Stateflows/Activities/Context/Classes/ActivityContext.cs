@@ -42,7 +42,7 @@ namespace Stateflows.Activities.Context.Classes
 
         public IContextValues Values { get; }
 
-        // private void Publish<TNotification>(BehaviorId behaviorId, TNotification notification, IDictionary<string, EventHeader> headers = null)
+        // private void Publish<TNotification>(BehaviorId behaviorId, TNotification notification, IDictionary<string, object> headers = null)
         // {
         //     // var strictOwnershipHeader = headers?.Values.OfType<StrictOwnership>().FirstOrDefault();
         //     // var strictOwnershipAttribute = typeof(TNotification).GetCustomAttribute<StrictOwnershipAttribute>();
@@ -61,79 +61,79 @@ namespace Stateflows.Activities.Context.Classes
         // public Task UnsubscribeAsync<TNotification>(BehaviorId behaviorId)
         //     => Subscriber.UnsubscribeAsync<TNotification>(Context.Context.ContextParentId ?? Context.Context.Id, behaviorId);
         //
-        // void IPublishes<IBehaviorContext>.Publish<TNotification>(TNotification notification, IDictionary<string, EventHeader> headers)
+        // void IPublishes<IBehaviorContext>.Publish<TNotification>(TNotification notification, IDictionary<string, object> headers)
         //     => Publish(Id, notification, headers);
         //
-        // void IPublishes<IParentBehaviorContext>.Publish<TNotification>(TNotification notification, IDictionary<string, EventHeader> headers)
+        // void IPublishes<IParentBehaviorContext>.Publish<TNotification>(TNotification notification, IDictionary<string, object> headers)
         //     => Publish(Context.Context.ContextParentId!.Value, notification, headers);
         //
-        // void IPublishes<IOwnerBehaviorContext>.Publish<TNotification>(TNotification notification, IDictionary<string, EventHeader> headers)
+        // void IPublishes<IOwnerBehaviorContext>.Publish<TNotification>(TNotification notification, IDictionary<string, object> headers)
         //     => Publish(Context.Context.ContextOwnerId!.Value, notification, headers);
 
         BehaviorId IParentBehaviorContext.Id => Context.Context.ContextParentId!.Value;
 
         BehaviorId IOwnerBehaviorContext.Id => Context.Context.ContextOwnerId!.Value;
 
-        private void PublishRange<TNotification>(BehaviorId behaviorId, IEnumerable<TNotification> notifications, IDictionary<string, EventHeader> headers = null)
+        private void PublishRange<TNotification>(BehaviorId behaviorId, IEnumerable<TNotification> notifications, IDictionary<string, object> headers = null)
             => Context.Executor.AddPendingTask(Subscriber.PublishRangeAsync(behaviorId, notifications, Context.Context, headers));
 
-        void IPublishes<IBehaviorContext>.PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, EventHeader> headers)
+        void IPublishes<IBehaviorContext>.PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, object> headers)
             => PublishRange(Id, notifications, headers);
 
-        void IPublishes<IParentBehaviorContext>.PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, EventHeader> headers)
+        void IPublishes<IParentBehaviorContext>.PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, object> headers)
             => PublishRange(Context.Context.ContextParentId!.Value, notifications, headers);
 
-        void IPublishes<IOwnerBehaviorContext>.PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, EventHeader> headers)
+        void IPublishes<IOwnerBehaviorContext>.PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, object> headers)
             => PublishRange(Context.Context.ContextOwnerId!.Value, notifications, headers);
 
-        private Task<bool> TrySetFieldAsync<T>(BehaviorId? behaviorId, string entityName, string fieldName, T fieldValue, IDictionary<string, EventHeader>? headers)
+        private Task<bool> TrySetFieldAsync<T>(BehaviorId? behaviorId, string entityName, string fieldName, T fieldValue, IDictionary<string, object>? headers)
             => EntityOperations.SetFieldAsync(this, behaviorId, entityName, fieldName, fieldValue, headers);
         
-        Task<bool> IEntityOperations<IBehaviorContext>.TrySetFieldAsync<T>(string entityName, string fieldName, T fieldValue, IDictionary<string, EventHeader> headers)
+        Task<bool> IEntityOperations<IBehaviorContext>.TrySetFieldAsync<T>(string entityName, string fieldName, T fieldValue, IDictionary<string, object> headers)
             => TrySetFieldAsync(Id, entityName, fieldName, fieldValue, headers);
 
-        Task<bool> IEntityOperations<IParentBehaviorContext>.TrySetFieldAsync<T>(string entityName, string fieldName, T fieldValue, IDictionary<string, EventHeader> headers)
+        Task<bool> IEntityOperations<IParentBehaviorContext>.TrySetFieldAsync<T>(string entityName, string fieldName, T fieldValue, IDictionary<string, object> headers)
             => TrySetFieldAsync(Context.Context.ContextParentId, entityName, fieldName, fieldValue, headers);
 
         Task<bool> IEntityOperations<IOwnerBehaviorContext>.TrySetFieldAsync<T>(string entityName, string fieldName, T fieldValue,
-            IDictionary<string, EventHeader> headers)
+            IDictionary<string, object> headers)
             => TrySetFieldAsync(Context.Context.ContextOwnerId, entityName, fieldName, fieldValue, headers);
 
-        private Task<bool> TryMutateAsync<TMutationEvent>(BehaviorId? behaviorId, string entityName, TMutationEvent mutationEvent, IDictionary<string, EventHeader>? headers)
+        private Task<bool> TryMutateAsync<TMutationEvent>(BehaviorId? behaviorId, string entityName, TMutationEvent mutationEvent, IDictionary<string, object>? headers)
             => EntityOperations.MutateAsync(this, behaviorId, entityName, mutationEvent, headers);
         
-        Task<bool> IEntityOperations<IBehaviorContext>.TryMutateAsync<TMutationEvent>(string entityName, TMutationEvent mutationEvent, IDictionary<string, EventHeader> headers)
+        Task<bool> IEntityOperations<IBehaviorContext>.TryMutateAsync<TMutationEvent>(string entityName, TMutationEvent mutationEvent, IDictionary<string, object> headers)
             => TryMutateAsync(Id, entityName, mutationEvent, headers);
 
-        Task<bool> IEntityOperations<IParentBehaviorContext>.TryMutateAsync<TMutationEvent>(string entityName, TMutationEvent mutationEvent, IDictionary<string, EventHeader> headers)
+        Task<bool> IEntityOperations<IParentBehaviorContext>.TryMutateAsync<TMutationEvent>(string entityName, TMutationEvent mutationEvent, IDictionary<string, object> headers)
             => TryMutateAsync(Context.Context.ContextParentId, entityName, mutationEvent, headers);
 
         Task<bool> IEntityOperations<IOwnerBehaviorContext>.TryMutateAsync<TMutationEvent>(string entityName, TMutationEvent mutationEvent,
-            IDictionary<string, EventHeader> headers)
+            IDictionary<string, object> headers)
             => TryMutateAsync(Context.Context.ContextOwnerId, entityName, mutationEvent, headers);
 
-        private Task<(bool Success, T Field)> TryGetFieldAsync<T>(string entityName, string fieldName, BehaviorId? behaviorId, IDictionary<string, EventHeader>? headers)
+        private Task<(bool Success, T Field)> TryGetFieldAsync<T>(string entityName, string fieldName, BehaviorId? behaviorId, IDictionary<string, object>? headers)
             => EntityOperations.GetFieldAsync<T>(this, behaviorId, entityName, fieldName, headers);
 
-        Task<(bool Success, T Field)> IEntityOperations<IBehaviorContext>.TryGetFieldAsync<T>(string entityName, string fieldName, IDictionary<string, EventHeader> headers)
+        Task<(bool Success, T Field)> IEntityOperations<IBehaviorContext>.TryGetFieldAsync<T>(string entityName, string fieldName, IDictionary<string, object> headers)
             => TryGetFieldAsync<T>(entityName, fieldName, Id, headers);
 
-        Task<(bool Success, T Field)> IEntityOperations<IParentBehaviorContext>.TryGetFieldAsync<T>(string entityName, string fieldName, IDictionary<string, EventHeader> headers)
+        Task<(bool Success, T Field)> IEntityOperations<IParentBehaviorContext>.TryGetFieldAsync<T>(string entityName, string fieldName, IDictionary<string, object> headers)
             => TryGetFieldAsync<T>(entityName, fieldName, Context.Context.ContextParentId, headers);
         
-        Task<(bool Success, T Field)> IEntityOperations<IOwnerBehaviorContext>.TryGetFieldAsync<T>(string entityName, string fieldName, IDictionary<string, EventHeader> headers)
+        Task<(bool Success, T Field)> IEntityOperations<IOwnerBehaviorContext>.TryGetFieldAsync<T>(string entityName, string fieldName, IDictionary<string, object> headers)
             => TryGetFieldAsync<T>(entityName, fieldName, Context.Context.ContextOwnerId, headers);
 
-        private Task<(bool Success, TProjection Projection)> TryGetProjectionAsync<TProjection>(BehaviorId? behaviorId, string entityName, IDictionary<string, EventHeader>? headers)
+        private Task<(bool Success, TProjection Projection)> TryGetProjectionAsync<TProjection>(BehaviorId? behaviorId, string entityName, IDictionary<string, object>? headers)
             => EntityOperations.GetProjectionAsync<TProjection>(this, behaviorId, entityName, headers);
 
-        Task<(bool Success, TProjection Projection)> IEntityOperations<IBehaviorContext>.TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, EventHeader> headers)
+        Task<(bool Success, TProjection Projection)> IEntityOperations<IBehaviorContext>.TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, object> headers)
             => TryGetProjectionAsync<TProjection>(Id, entityName, headers);
 
-        Task<(bool Success, TProjection Projection)> IEntityOperations<IParentBehaviorContext>.TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, EventHeader> headers)
+        Task<(bool Success, TProjection Projection)> IEntityOperations<IParentBehaviorContext>.TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, object> headers)
             => TryGetProjectionAsync<TProjection>(Context.Context.ContextParentId, entityName, headers);
         
-        Task<(bool Success, TProjection Projection)> IEntityOperations<IOwnerBehaviorContext>.TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, EventHeader> headers)
+        Task<(bool Success, TProjection Projection)> IEntityOperations<IOwnerBehaviorContext>.TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, object> headers)
             => TryGetProjectionAsync<TProjection>(Context.Context.ContextOwnerId, entityName, headers);
 
         private Task SubscribeAsync<TNotification>(BehaviorId subscribeeBehaviorId, BehaviorId behaviorId)
@@ -160,7 +160,7 @@ namespace Stateflows.Activities.Context.Classes
         Task ISubscriptions<IOwnerBehaviorContext>.UnsubscribeAsync<TNotification>(BehaviorId behaviorId)
             => UnsubscribeAsync<TNotification>(Context.Context.ContextOwnerId!.Value, behaviorId);
 
-        private Task<SendResult> DispatchAsync<TEvent>(BehaviorId behaviorId, TEvent @event, IDictionary<string, EventHeader>? headers = null)
+        private Task<SendResult> DispatchAsync<TEvent>(BehaviorId behaviorId, TEvent @event, IDictionary<string, object>? headers = null)
         {
             var envelope = @event.ToTypedEventHolder(headers);
             Task<SendResult>? dispatch = null;
@@ -174,13 +174,13 @@ namespace Stateflows.Activities.Context.Classes
             return dispatch ?? Task.FromResult(new SendResult(EventStatus.Undelivered, new EventValidation(true)));
         }
 
-        Task<SendResult> ISends<IBehaviorContext>.DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers)
+        Task<SendResult> ISends<IBehaviorContext>.DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object> headers)
             => DispatchAsync<TEvent>(Id, @event, headers);
 
-        Task<SendResult> ISends<IParentBehaviorContext>.DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers)
+        Task<SendResult> ISends<IParentBehaviorContext>.DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object> headers)
             => DispatchAsync<TEvent>(Context.Context.ContextParentId!.Value, @event, headers);
 
-        Task<SendResult> ISends<IOwnerBehaviorContext>.DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers)
+        Task<SendResult> ISends<IOwnerBehaviorContext>.DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object> headers)
             => DispatchAsync<TEvent>(Context.Context.ContextOwnerId!.Value, @event, headers);
     }
 }

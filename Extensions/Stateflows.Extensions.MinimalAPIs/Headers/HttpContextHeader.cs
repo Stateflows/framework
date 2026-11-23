@@ -8,7 +8,7 @@ namespace Stateflows.Extensions.MinimalAPIs.Headers;
 /// <summary>Carries a snapshot of HTTP request information with an event delivered through the HTTP API.</summary>
 /// <remarks>The live HTTP context is not serialized. Captured headers, cookies, body, and form data
 /// may contain sensitive information; account for this when persisting or logging event headers.</remarks>
-public class HttpContextHeader : EventHeader
+public class HttpContextHeader
 {
     /// <summary>Gets or sets the request host and optional port.</summary>
     public HostString Host { get; set; }

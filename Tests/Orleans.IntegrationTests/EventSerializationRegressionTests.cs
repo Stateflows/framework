@@ -28,7 +28,7 @@ public sealed class EventSerializationRegressionTests
         EventHolder source = new AmbiguousFailure(new List<string> { "failure" }).ToEventHolder();
 
         var exception = Assert.ThrowsExactly<JsonSerializationException>(() =>
-            source.ToTypedEventHolder(new Dictionary<string, EventHeader>()));
+            source.ToTypedEventHolder(new Dictionary<string, object>()));
 
         StringAssert.Contains(exception.Message, "Unable to find a constructor");
         StringAssert.Contains(exception.Path, "Payload");

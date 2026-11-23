@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -207,20 +207,20 @@ internal class EntityVisitor(
     private static string GetRoute(string entityName, string suffix = "")
         => $"/{BehaviorType.Entity.ToResource()}/{entityName}/{{instance}}{suffix}";
 
-    private static Dictionary<string, EventHeader> GetHeaders(bool implicitInitialization, HttpContext httpContext)
+    private static Dictionary<string, object> GetHeaders(bool implicitInitialization, HttpContext httpContext)
         => implicitInitialization
-            ? new Dictionary<string, EventHeader>
+            ? new Dictionary<string, object>
             {
-                { nameof(HttpContextHeader), new HttpContextHeader() { Context = httpContext } }
+                { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = httpContext } }
             }
-            : new Dictionary<string, EventHeader>
+            : new Dictionary<string, object>
             {
-                { nameof(NoImplicitInitialization), new NoImplicitInitialization() },
-                { nameof(HttpContextHeader), new HttpContextHeader() { Context = httpContext } }
+                { EventHeaderNames.NoImplicitInitialization, true },
+                { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = httpContext } }
             };
 
-    private static Dictionary<string, EventHeader> NoImplicitInitializationHeaders
-        => new() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } };
+    private static Dictionary<string, object> NoImplicitInitializationHeaders
+        => new() { { EventHeaderNames.NoImplicitInitialization, true } };
 
     private static bool IsMappable(Type eventType)
         => !(
@@ -317,7 +317,7 @@ internal class EntityVisitor(
 
                         var requestResult = await behavior.RequestAsync(
                             new EntityInfoRequest(),
-                            implicitInitialization ? new Dictionary<string, EventHeader>() : NoImplicitInitializationHeaders
+                            implicitInitialization ? new Dictionary<string, object>() : NoImplicitInitializationHeaders
                         );
                         // status endpoint returns 200 regardless of entity status
                         requestResult.Status = EventStatus.Consumed;

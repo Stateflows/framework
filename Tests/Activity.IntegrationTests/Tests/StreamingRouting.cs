@@ -62,7 +62,7 @@ public sealed class StreamingRouting
         public IExecutionContext? PublicationContext { get; private set; }
 
         public override Task NotificationPublishedAsync<TNotification>(
-            IBehaviorActionContext context, TNotification notification, IDictionary<string, EventHeader> headers)
+            IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
         {
             if (notification is ModeNotice)
             {

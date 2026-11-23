@@ -14,7 +14,7 @@ public interface IStateflowsSubscriber
     /// <param name="senderContext">The context of the publishing behavior.</param>
     /// <param name="headers">Optional headers applied to the notification deliveries.</param>
     /// <returns>A task that completes when publication has finished.</returns>
-    Task PublishRangeAsync<TNotification>(BehaviorId publisherBehaviorId, IEnumerable<TNotification> notificationEvents, StateflowsContext senderContext, IDictionary<string, EventHeader>? headers = null);
+    Task PublishRangeAsync<TNotification>(BehaviorId publisherBehaviorId, IEnumerable<TNotification> notificationEvents, StateflowsContext senderContext, IDictionary<string, object>? headers = null);
     /// <summary>Subscribes a behavior to notifications of a specified type from another behavior.</summary>
     /// <typeparam name="TNotification">The notification type to receive.</typeparam>
     /// <param name="subscriberBehaviorId">The behavior that will receive notifications.</param>

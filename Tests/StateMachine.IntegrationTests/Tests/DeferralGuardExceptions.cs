@@ -23,7 +23,7 @@ public sealed class DeferralGuardExceptions : StateflowsTestClass
     public sealed record AccessorValue;
     public sealed record ScopedCandidate;
     public sealed record ScopedFailure;
-    private sealed class CandidateHeader : EventHeader { }
+    private sealed class CandidateHeader : object { }
 
     private sealed record FailureCall(
         int Handler,
@@ -54,7 +54,7 @@ public sealed class DeferralGuardExceptions : StateflowsTestClass
     private readonly List<Guid> disposedScopeIds = [];
     private readonly List<bool> predicateObserverFailures = [];
     private readonly TaskCompletionSource<bool> forwardedException = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private IDictionary<string, EventHeader>? forwardedExceptionHeaders;
+    private IDictionary<string, object>? forwardedExceptionHeaders;
     private Exception? forwardedExceptionPayload;
     private bool outerMutationPersisted;
     private int releasedCandidates;
@@ -155,7 +155,7 @@ public sealed class DeferralGuardExceptions : StateflowsTestClass
         return machine;
     }
 
-    private Dictionary<string, EventHeader> CandidateHeaders()
+    private Dictionary<string, object> CandidateHeaders()
         => new() { ["candidate"] = new CandidateHeader() };
 
     [TestMethod]
@@ -220,6 +220,11 @@ public sealed class DeferralGuardExceptions : StateflowsTestClass
         Assert.AreEqual(syncFailure.Message, forwardedExceptionPayload?.Message);
         Assert.IsTrue(forwardedExceptionHeaders.ContainsKey("candidate"),
             "The exception event must carry headers from the deferred candidate, not the triggering event.");
+        var originalTrigger = EventHeaderValues.Get<EventHolder>(
+            forwardedExceptionHeaders, EventHeaderNames.OriginalExecutionTrigger);
+        Assert.IsNotNull(originalTrigger);
+        Assert.IsInstanceOfType<Advance>(originalTrigger.BoxedPayload,
+            "The original execution trigger must remain available alongside the candidate's headers.");
 
         Assert.AreEqual(3, calls.Count, "Follow-up processing must not duplicate the original failure report.");
         Assert.IsTrue(evaluations.Any(evaluation => evaluation.EventId == candidateEvaluation.EventId
@@ -320,7 +325,7 @@ public sealed class DeferralGuardExceptions : StateflowsTestClass
                 context.EventId,
                 context.IsReevaluation,
                 context.ExecutionTrigger,
-                context.EventHeaders.ContainsKey("candidate"),
+                context.objects.ContainsKey("candidate"),
                 exception));
 
             return number == 2

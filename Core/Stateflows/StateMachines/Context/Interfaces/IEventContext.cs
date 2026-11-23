@@ -15,6 +15,6 @@ namespace Stateflows.StateMachines.Context.Interfaces
         Guid EventId { get; }
         
         /// <summary>The headers associated with the current event envelope.</summary>
-        IDictionary<string, EventHeader> EventHeaders { get; }
+        IDictionary<string, object> objects { get; }
     }
 }

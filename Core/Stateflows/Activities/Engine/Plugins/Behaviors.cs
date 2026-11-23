@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Threading.Tasks;
 using System.Linq;
 using System.Reflection;
@@ -23,13 +23,12 @@ internal class Behaviors : ActivityPlugin
                 if (status == EventStatus.NotConsumed)
                 {
                     var headers = context.Headers
-                        .Where(p => p.Value is not BehaviorEmbedding)
+                        .Where(p => p.Key != EventHeaderNames.BehaviorEmbedding)
                         .ToDictionary();
 
-                    var noBubblingAttribute = context.Event.GetType().GetCustomAttribute<NoBubblingAttribute>();
-                    if (!headers.Values.Any(h => h is NoBubbling) && noBubblingAttribute == null)
+                    if (!EventHeaderValues.IsEnabled(headers, EventHeaderNames.NoBubbling))
                     {
-                        headers[nameof(NoForwarding)] = new NoForwarding();
+                        headers[EventHeaderNames.NoForwarding] = true;
 
                         if (context.TryGetParentBehaviorContext(out var parentBehaviorContext))
                         {

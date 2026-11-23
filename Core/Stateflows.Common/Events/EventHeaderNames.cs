@@ -1,0 +1,32 @@
+namespace Stateflows.Common;
+
+/// <summary>Canonical names for Stateflows event headers.</summary>
+public static class EventHeaderNames
+{
+    public const string OpenTelemetryActivity = "x-stateflows-opentelemetry-activity";
+    public const string ActivitySessionExecution = "x-stateflows-activity-session-execution";
+    public const string BehaviorEmbedding = "x-stateflows-behavior-embedding";
+    public const string Checkpoint = "x-stateflows-checkpoint";
+    public const string DeferralGuardDelegation = "x-stateflows-deferral-guard-delegation";
+    public const string DeferralGuardRequest = "x-stateflows-deferral-guard-request";
+    public const string DeferralGuardResponse = "x-stateflows-deferral-guard-response";
+    public const string EventId = "x-stateflows-event-id";
+    public const string ForcedReset = "x-stateflows-forced-reset";
+    public const string HttpContext = "x-stateflows-http-context";
+    public const string NoBubbling = "x-stateflows-no-bubbling";
+    public const string NoDeduplication = "x-stateflows-no-deduplication";
+    public const string NoForwarding = "x-stateflows-no-forwarding";
+    public const string NoImplicitInitialization = "x-stateflows-no-implicit-initialization";
+    public const string NoTracing = "x-stateflows-no-tracing";
+    public const string NotificationWatch = "x-stateflows-notification-watch";
+    public const string OriginalExecutionTrigger = "x-stateflows-original-execution-trigger";
+    public const string Retain = "x-stateflows-retain";
+    public const string Stream = "x-stateflows-stream";
+    public const string StreamedActivityExecution = "x-stateflows-streamed-activity-execution";
+    public const string TimeToLive = "x-stateflows-time-to-live";
+    public const string TransitionGuardDelegation = "x-stateflows-transition-guard-delegation";
+    public const string TransitionGuardRequest = "x-stateflows-transition-guard-request";
+    public const string TransitionGuardResponse = "x-stateflows-transition-guard-response";
+    public const string TransitionGuardInquiryAcceptance = "x-stateflows-transition-guard-inquiry-acceptance";
+    public const string Volatile = "x-stateflows-volatile";
+}

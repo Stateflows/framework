@@ -28,7 +28,7 @@ namespace Stateflows.Common
         /// <param name="notification">The published payload.</param>
         /// <param name="headers">The event headers applied to the notification.</param>
         /// <returns>A task that completes when observation has finished.</returns>
-        Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext actionContext, TNotification notification, IDictionary<string, EventHeader> headers);
+        Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext actionContext, TNotification notification, IDictionary<string, object> headers);
         /// <summary>Observes completion of a request-response exchange.</summary>
         /// <typeparam name="TRequest">The request payload type.</typeparam>
         /// <typeparam name="TResponse">The response payload type.</typeparam>

@@ -52,16 +52,16 @@ namespace Stateflows.Extensions.OpenTelemetry
 
             void Before(IEventContext<TEvent> context)
             {
-                var noTracing =
-                    context.Event!.GetType().GetCustomAttributes<NoTracingAttribute>().Any() ||
-                    context.Headers?.Values.Any(h => h is NoTracing) == true;
+                var noTracing = context.Headers != null &&
+                    EventHeaderValues.IsEnabled(context.Headers, EventHeaderNames.NoTracing);
 
                 Skip = noTracing;
 
                 if (!noTracing)
                 {
-                    var header = context.Headers?.Values.FirstOrDefault(h => h is ActivityHeader);
-                    if (header is ActivityHeader activityHeader)
+                    var activityHeader = context.Headers == null ? null :
+                        EventHeaderValues.Get<ActivityHeader>(context.Headers, EventHeaderNames.OpenTelemetryActivity);
+                    if (activityHeader != null)
                     {
                         EventProcessingActivity = StateMachineTracer.Source.StartActivity(
                             $"Action '{context.Behavior.Id.Name.ToShortName()}:{context.Behavior.Id.InstanceText}' processing '{Event.GetName(context.Event).ToShortName()}'",

@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Http;
+﻿using Microsoft.AspNetCore.Http;
 using Stateflows.Common;
 using Stateflows.StateMachines;
 
@@ -26,7 +26,7 @@ internal class StateMachineEndpointFilter(
         }
 
         // Behavior state is never hydrated outside of behavior execution; endpoints work on status info only.
-        var smInfo = await stateMachine.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } });
+        var smInfo = await stateMachine.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } });
 
         if (smInfo is not { Response: not null } ||
             !(

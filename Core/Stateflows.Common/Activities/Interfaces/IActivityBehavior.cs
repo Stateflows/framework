@@ -12,7 +12,7 @@ namespace Stateflows.Activities
     public interface IActivityBehavior : IBehavior
     {
         /// <summary>Sends input tokens. Root output pins publish notifications rather than response tokens.</summary>
-        Task<RequestResult<TokensOutput>> SendInputAsync(Action<ITokensInput> tokensAction, IDictionary<string, EventHeader> headers = null);
+        Task<RequestResult<TokensOutput>> SendInputAsync(Action<ITokensInput> tokensAction, IDictionary<string, object> headers = null);
 
         /// <summary>Sends a typed input batch. Legacy output boundaries can still return response tokens.</summary>
         Task<RequestResult<TokensOutput>> SendInputAsync<TToken>(params TToken[] tokens);
@@ -20,7 +20,7 @@ namespace Stateflows.Activities
         /// <summary>Requests lifecycle information and the tree of active nodes for this activity.</summary>
         /// <param name="headers">Optional headers attached to the status request.</param>
         /// <returns>The request result with activity information, when a response is available.</returns>
-        public new Task<RequestResult<ActivityInfo>> GetStatusAsync(IDictionary<string, EventHeader> headers = null)
+        public new Task<RequestResult<ActivityInfo>> GetStatusAsync(IDictionary<string, object> headers = null)
             => RequestAsync(new ActivityInfoRequest(), headers);
 
         /// <summary>Registers a client callback for activity status notifications.</summary>
@@ -52,7 +52,7 @@ namespace Stateflows.Activities
         /// <param name="headers">Optional delivery headers.</param>
         /// <returns>The checkpoint send result; Consumed means the checkpoint committed.</returns>
         /// <remarks>Supported by Orleans only; does not implicitly initialize the Activity.</remarks>
-        public Task<SendResult> CheckpointAsync(IDictionary<string, EventHeader> headers = null)
+        public Task<SendResult> CheckpointAsync(IDictionary<string, object> headers = null)
             => SendAsync(new ActivityCheckpoint(), headers);
 
         /// <summary>Submits tokens for nonblocking activity-stream admission.</summary>
@@ -60,13 +60,13 @@ namespace Stateflows.Activities
         /// <param name="headers">Optional headers attached to the stream admission.</param>
         /// <returns>The admission status; acceptance does not mean the activity work has completed.</returns>
         /// <remarks>Only runtimes that provide live Activity streaming support accept this operation.</remarks>
-        public Task<SendResult> StreamInputAsync(Action<ITokensInput> tokensAction, IDictionary<string, EventHeader> headers = null)
+        public Task<SendResult> StreamInputAsync(Action<ITokensInput> tokensAction, IDictionary<string, object> headers = null)
         {
             ArgumentNullException.ThrowIfNull(tokensAction);
             var streamHeaders = headers == null
-                ? new Dictionary<string, EventHeader>()
-                : new Dictionary<string, EventHeader>(headers);
-            streamHeaders[nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream();
+                ? new Dictionary<string, object>()
+                : new Dictionary<string, object>(headers);
+            streamHeaders[EventHeaderNames.Stream] = true;
             var input = new TokensInput();
             tokensAction(input);
             return SendAsync(input, streamHeaders);

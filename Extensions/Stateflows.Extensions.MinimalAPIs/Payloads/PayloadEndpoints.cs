@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 using System.Collections.Concurrent;
 using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
@@ -189,14 +189,14 @@ internal static class PayloadEndpoints
     )
     {
         var headers = implicitInitialization
-            ? new Dictionary<string, EventHeader>
+            ? new Dictionary<string, object>
             {
-                { nameof(HttpContextHeader), new HttpContextHeader() { Context = context } }
+                { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = context } }
             }
-            : new Dictionary<string, EventHeader>
+            : new Dictionary<string, object>
             {
-                { nameof(NoImplicitInitialization), new NoImplicitInitialization() },
-                { nameof(HttpContextHeader), new HttpContextHeader() { Context = context } }
+                { EventHeaderNames.NoImplicitInitialization, true },
+                { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = context } }
             };
 
         var notifications = new ConcurrentQueue<EventHolder>();
@@ -239,7 +239,7 @@ internal static class PayloadEndpoints
     private static async Task<IResult> RequestAsync<TResponse>(
         IBehavior behavior,
         Payload request,
-        Dictionary<string, EventHeader> headers,
+        Dictionary<string, object> headers,
         string method,
         string route,
         ConcurrentQueue<EventHolder> notifications,

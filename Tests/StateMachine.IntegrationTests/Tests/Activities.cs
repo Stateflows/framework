@@ -13,7 +13,7 @@ namespace StateMachine.IntegrationTests.Tests
         public bool Value { get; set; }
     }
 
-    public class InitHeader : EventHeader
+    public class InitHeader : object
     {
         public bool Value { get; set; }
     }

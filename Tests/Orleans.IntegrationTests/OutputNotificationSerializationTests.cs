@@ -1,4 +1,4 @@
-using Stateflows;
+﻿using Stateflows;
 using Stateflows.Activities;
 using Stateflows.Common;
 using Stateflows.Common.Utilities;
@@ -27,7 +27,7 @@ public sealed class OutputNotificationSerializationTests
         source.Retained = true;
         source.TimeToLive = 37;
         source.SentAt = DateTime.Now;
-        source.Headers[nameof(TimeToLive)] = new TimeToLive(37);
+        source.Headers[EventHeaderNames.TimeToLive] = 37;
         OrleansEventHolder transport = source;
         EventHolder restored = transport;
         Assert.IsInstanceOfType<EventHolder<T>>(restored);
@@ -37,7 +37,7 @@ public sealed class OutputNotificationSerializationTests
         Assert.AreEqual(source.SentAt, restored.SentAt);
         Assert.IsTrue(restored.Retained);
         Assert.AreEqual(37, restored.TimeToLive);
-        Assert.IsInstanceOfType<TimeToLive>(restored.Headers[nameof(TimeToLive)]);
+        Assert.AreEqual(37, EventHeaderValues.GetInt32(restored.Headers, EventHeaderNames.TimeToLive));
         if (payload is IOutput output)
             Assert.AreEqual(output.Value, ((EventHolder<T>)restored).Payload is IOutput result ? result.Value : -1);
         else

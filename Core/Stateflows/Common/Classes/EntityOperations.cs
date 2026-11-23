@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Threading.Tasks;
 using Stateflows.Common.Engine;
 using Stateflows.Entities;
@@ -10,17 +10,17 @@ internal static class EntityOperations
     private static BehaviorId? Target(BehaviorId? owner, string name)
         => owner.HasValue ? new EntityId($"{owner.Value.Name}.entity.{name}", owner.Value.Instance) : null;
 
-    private static IDictionary<string, EventHeader> Prepare(BehaviorId owner, IDictionary<string, EventHeader>? headers)
+    private static IDictionary<string, object> Prepare(BehaviorId owner, IDictionary<string, object>? headers)
     {
-        headers ??= new Dictionary<string, EventHeader>();
-        headers[nameof(BehaviorEmbedding)] = new BehaviorEmbedding { OwnerId = owner, ParentId = owner };
+        headers ??= new Dictionary<string, object>();
+        headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding { OwnerId = owner, ParentId = owner };
         return headers;
     }
 
     private static string? DefinitionId(BehaviorId? target, string element)
         => target.HasValue ? $"entity:{target.Value.Name}/{element}" : null;
 
-    public static Task<bool> MutateAsync<T>(IBehaviorLocator locator, BehaviorId? owner, string name, T mutation, IDictionary<string, EventHeader>? headers)
+    public static Task<bool> MutateAsync<T>(IBehaviorLocator locator, BehaviorId? owner, string name, T mutation, IDictionary<string, object>? headers)
     {
         var target = Target(owner, name);
         return BehaviorObservation.EntityAsync(owner, target, name, EntityOperationKind.Mutation, mutation!,
@@ -33,7 +33,7 @@ internal static class EntityOperations
         });
     }
 
-    public static Task<bool> SetFieldAsync<T>(IBehaviorLocator locator, BehaviorId? owner, string name, string field, T value, IDictionary<string, EventHeader>? headers)
+    public static Task<bool> SetFieldAsync<T>(IBehaviorLocator locator, BehaviorId? owner, string name, string field, T value, IDictionary<string, object>? headers)
     {
         var target = Target(owner, name);
         var request = new FieldState<T> { Name = field, Value = value };
@@ -47,7 +47,7 @@ internal static class EntityOperations
         });
     }
 
-    public static Task<(bool Success, T Field)> GetFieldAsync<T>(IBehaviorLocator locator, BehaviorId? owner, string name, string field, IDictionary<string, EventHeader>? headers)
+    public static Task<(bool Success, T Field)> GetFieldAsync<T>(IBehaviorLocator locator, BehaviorId? owner, string name, string field, IDictionary<string, object>? headers)
     {
         var target = Target(owner, name);
         var request = new FieldStateRequest<T> { Name = field };
@@ -62,7 +62,7 @@ internal static class EntityOperations
         });
     }
 
-    public static Task<(bool Success, T Projection)> GetProjectionAsync<T>(IBehaviorLocator locator, BehaviorId? owner, string name, IDictionary<string, EventHeader>? headers)
+    public static Task<(bool Success, T Projection)> GetProjectionAsync<T>(IBehaviorLocator locator, BehaviorId? owner, string name, IDictionary<string, object>? headers)
     {
         var target = Target(owner, name);
         var request = new ProjectionRequest<T>();

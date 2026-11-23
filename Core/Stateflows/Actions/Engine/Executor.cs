@@ -226,7 +226,8 @@ namespace Stateflows.Actions.Engine
 
         private static async Task HandleGuardRequestAsync<TEvent>(EventHolder<TEvent> eventHolder, ActionDelegateContext context)
         {
-            var guardRequest = context.Headers.Values.OfType<TransitionGuardRequest>().FirstOrDefault();
+            var guardRequest = EventHeaderValues.Get<TransitionGuardRequest>(
+                context.Headers, EventHeaderNames.TransitionGuardRequest);
             if (guardRequest != null)
             {
                 var output = context.OutputTokens.OfType<TokenHolder<bool>>().FirstOrDefault()?.Payload ?? false;
@@ -234,10 +235,10 @@ namespace Stateflows.Actions.Engine
                 if (output && context.TryGetParentBehaviorContext(out var parentBehaviorContext))
                 {
                     var headers = context.Headers
-                        .Where(h => h.Value is not TransitionGuardRequest)
+                        .Where(h => h.Key != EventHeaderNames.TransitionGuardRequest)
                         .ToDictionary();
 
-                    headers[nameof(TransitionGuardResponse)] = new TransitionGuardResponse
+                    headers[EventHeaderNames.TransitionGuardResponse] = new TransitionGuardResponse
                     {
                         GuardIdentifier = guardRequest.GuardIdentifier
                     };

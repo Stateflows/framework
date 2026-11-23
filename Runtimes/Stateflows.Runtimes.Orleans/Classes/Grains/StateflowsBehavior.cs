@@ -1,4 +1,4 @@
-using Stateflows.Interfaces;
+﻿using Stateflows.Interfaces;
 using Stateflows.Common;
 using Stateflows.Common.Context;
 using Stateflows.Common.Utilities;
@@ -200,7 +200,8 @@ internal class StateflowsBehavior(
                 await active.WaitAsync(cancellationToken);
         }
 
-        var checkpointRequestedByCall = standaloneCheckpoint || orleansEventHolder.Headers.ContainsKey(nameof(Checkpoint));
+        var checkpointRequestedByCall = standaloneCheckpoint ||
+            EventHeaderValues.IsEnabled(((EventHolder)orleansEventHolder).Headers, EventHeaderNames.Checkpoint);
         if (HasActiveStream() && checkpointRequestedByCall)
         {
             Task checkpointTask;
@@ -236,16 +237,16 @@ internal class StateflowsBehavior(
                 throw;
             }
         }
-        orleansEventHolder.Headers.Remove(nameof(Checkpoint));
+        orleansEventHolder.Headers.Remove(EventHeaderNames.Checkpoint);
         // Every regular Activity event runs in the activation-owned session, so a stream admitted while it is in flight
         // joins the very same network (Executor/RootContext) instead of a separate per-event instance. Only resets
         // without a live stream replace the context and keep the ordinary per-event path.
         var isReset = ((EventHolder)orleansEventHolder).BoxedPayload is Reset ||
-            orleansEventHolder.Headers.ContainsKey(nameof(ForcedReset));
+            EventHeaderValues.IsEnabled(((EventHolder)orleansEventHolder).Headers, EventHeaderNames.ForcedReset);
         var ordinaryActivityCall = BehaviorId.Type == BehaviorType.Activity && isReset && !HasActiveStream();
         if (BehaviorId.Type == BehaviorType.Activity && !ordinaryActivityCall)
         {
-            orleansEventHolder.Headers[nameof(ActivitySessionExecution)] =
+            orleansEventHolder.Headers[EventHeaderNames.ActivitySessionExecution] =
                 StateflowsJsonConverter.SerializePolymorphicObject(new ActivitySessionExecution
                 {
                     Checkpoint = checkpointRequestedByCall
@@ -420,7 +421,7 @@ internal class StateflowsBehavior(
         EventHolder original = orleansEventHolder;
         if (BehaviorId.Type != BehaviorType.Activity ||
             original.BoxedPayload is not TokensInputEvent ||
-            !original.Headers.Values.Any(header => header is Common.Stream))
+            !EventHeaderValues.IsEnabled(original.Headers, EventHeaderNames.Stream))
         {
             return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
         }
@@ -509,8 +510,8 @@ internal class StateflowsBehavior(
                     return new RequestResult(null, EventStatus.Overloaded, new EventValidation(true));
 
                 var streamed = (EventHolder)StateflowsJsonConverter.Clone(original);
-                streamed.Headers.Remove(nameof(Common.Stream));
-                streamed.Headers[nameof(StreamedActivityExecution)] = new StreamedActivityExecution();
+                streamed.Headers.Remove(EventHeaderNames.Stream);
+                streamed.Headers[EventHeaderNames.StreamedActivityExecution] = new StreamedActivityExecution();
                 if (streamed.BoxedPayload is TokensInputEvent tokensInput)
                 {
                     foreach (var token in tokensInput.Tokens)
@@ -684,7 +685,7 @@ internal class StateflowsBehavior(
                 var holder = timeEvent.ToTypedEventHolder();
                 holder.Id = timeEvent.Id;
                 // Live time events use transactional execution provenance even when delivered by the stream pump.
-                holder.Headers[nameof(StreamedActivityExecution)] = new StreamedActivityExecution { TransactionalSource = true };
+                holder.Headers[EventHeaderNames.StreamedActivityExecution] = new StreamedActivityExecution { TransactionalSource = true };
                 var work = new AdmittedStreamEvent((OrleansEventHolder)holder, admission.Lease!, timeEvent.Id);
                 lock (streamSync)
                 {
@@ -1097,10 +1098,14 @@ internal class StateflowsBehavior(
 
     public async Task<EventStatus> DoProcessAsync<TEvent>(EventHolder<TEvent> eventHolder)
     {
-        var transactionalSource = eventHolder.Headers.Values.OfType<StreamedActivityExecution>().Any(header => header.TransactionalSource);
+        var streamedActivityExecution = EventHeaderValues.Get<StreamedActivityExecution>(
+            eventHolder.Headers, EventHeaderNames.StreamedActivityExecution);
+        var activitySessionExecution = EventHeaderValues.Get<ActivitySessionExecution>(
+            eventHolder.Headers, EventHeaderNames.ActivitySessionExecution);
+        var transactionalSource = streamedActivityExecution?.TransactionalSource == true;
         // Transactional session calls and transactional live deliveries share the checkpoint gate.
         var checkpointGateHeld = transactionalSource ||
-            eventHolder.Headers.Values.Any(header => header is ActivitySessionExecution);
+            activitySessionExecution != null;
         if (checkpointGateHeld)
             await streamCheckpointGate.WaitAsync();
 
@@ -1178,7 +1183,7 @@ internal class StateflowsBehavior(
                     streamFinalizationRequested && streamFinalizeContext == null && pendingContext != null)
                     streamFinalizeContext = pendingContext;
             }
-            else if (eventHolder.Headers.Values.Any(header => header is ActivitySessionExecution))
+            else if (activitySessionExecution != null)
             {
                 await streamAdmissionGate.WaitAsync();
                 try
@@ -1191,7 +1196,7 @@ internal class StateflowsBehavior(
                                 streamLiveContext = pendingContext;
                         }
 
-                        if (eventHolder.Headers.Values.OfType<ActivitySessionExecution>().Any(header => header.Checkpoint) &&
+                        if (activitySessionExecution.Checkpoint &&
                             result != EventStatus.Failed && exceptions.Count == 0)
                         {
                             pendingContext ??= CloneCommittedContext();
@@ -1255,7 +1260,7 @@ internal class StateflowsBehavior(
             if (streamExecutionGeneration.Value.HasValue)
                 await PublishActivityStreamFailureAsync(eventHolder, [e]);
 
-            if (eventHolder.Headers.Values.Any(header => header is ActivitySessionExecution) &&
+            if (activitySessionExecution != null &&
                 !HasActiveStream() &&
                 Processors.TryGetValue(BehaviorType.Activity, out var activityProcessor) &&
                 activityProcessor is IActivityStreamSessionProcessor sessionProcessor)
@@ -1335,8 +1340,7 @@ internal class StateflowsBehavior(
     }
 
     private static bool IsDeduplicationDisabled(EventHolder eventHolder)
-        => Attribute.IsDefined(eventHolder.PayloadType, typeof(NoDeduplicationAttribute)) ||
-            eventHolder.Headers.Values.Any(header => header is NoDeduplication);
+        => EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.NoDeduplication);
 
     // Compares with the committed context, ignoring LastExecutedAt, which every delivered execution refreshes.
     private bool HasChanged(StateflowsContext context)

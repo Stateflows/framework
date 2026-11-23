@@ -14,6 +14,6 @@ namespace Stateflows.Common
         /// <param name="headers">The event's mutable delivery headers.</param>
         /// <param name="next">Starts the remaining interceptors and dispatch, then completes without waiting for processing to finish; await it at most once to continue.</param>
         Task DispatchEventAsync<TEvent>(BehaviorId targetBehaviorId, TEvent @event,
-            IDictionary<string, EventHeader> headers, Func<Task> next);
+            IDictionary<string, object> headers, Func<Task> next);
     }
 }

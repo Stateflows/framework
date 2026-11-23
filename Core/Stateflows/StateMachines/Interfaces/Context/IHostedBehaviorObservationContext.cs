@@ -20,5 +20,5 @@ public interface IHostedBehaviorObservationContext : IStateMachineActionContext
     /// <summary>The delivery identifier.</summary>
     Guid EventId { get; }
     /// <summary>The delivered headers.</summary>
-    IDictionary<string, EventHeader> EventHeaders { get; }
+    IDictionary<string, object> objects { get; }
 }

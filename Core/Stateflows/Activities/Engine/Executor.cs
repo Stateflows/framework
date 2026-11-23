@@ -713,7 +713,8 @@ namespace Stateflows.Activities.Engine
         
         private void HandleGuardRequest<TEvent>(IEnumerable<TokenHolder> outputTokens, EventHolder<TEvent> eventHolder)
         {
-            var guardRequest = eventHolder.Headers.Values.OfType<TransitionGuardRequest>().FirstOrDefault();
+            var guardRequest = EventHeaderValues.Get<TransitionGuardRequest>(
+                eventHolder.Headers, EventHeaderNames.TransitionGuardRequest);
             if (guardRequest != null)
             {
                 var output = outputTokens.OfType<TokenHolder<bool>>().FirstOrDefault()?.Payload ?? false;
@@ -721,10 +722,10 @@ namespace Stateflows.Activities.Engine
                 if (output)
                 {
                     var headers = eventHolder.Headers
-                        .Where(h => h.Value is not TransitionGuardRequest)
+                        .Where(h => h.Key != EventHeaderNames.TransitionGuardRequest)
                         .ToDictionary();
                     
-                    headers[nameof(TransitionGuardResponse)] = new TransitionGuardResponse
+                    headers[EventHeaderNames.TransitionGuardResponse] = new TransitionGuardResponse
                     {
                         GuardIdentifier = guardRequest.GuardIdentifier
                     };

@@ -105,8 +105,9 @@ namespace Stateflows.StateMachines.Engine
             var eventName = Event.GetName(context.Event);
 
             var transitionContext = (TransitionContext<TEvent>)context;
-            var guardDelegations = context.Headers.Values.OfType<TransitionGuardDelegation>();
-            if (guardDelegations.Any(g => g.EdgeIdentifier == transitionContext.Edge.Identifier))
+            var guardDelegation = EventHeaderValues.Get<TransitionGuardDelegation>(
+                context.Headers, EventHeaderNames.TransitionGuardDelegation);
+            if (guardDelegation?.EdgeIdentifier == transitionContext.Edge.Identifier)
             {
                 if (context.Target != null)
                 {

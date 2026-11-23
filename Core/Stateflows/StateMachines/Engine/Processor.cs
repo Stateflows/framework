@@ -47,7 +47,7 @@ namespace Stateflows.StateMachines.Engine
 
                 var serviceProvider = serviceScope.ServiceProvider;
 
-                var forcedReset = eventHolder.Headers.Values.Any(h => h is ForcedReset);
+                var forcedReset = EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.ForcedReset);
                 if (forcedReset)
                 {
                     await valueStorage.ClearAsync(id);
@@ -69,7 +69,7 @@ namespace Stateflows.StateMachines.Engine
                     return result;
                 }
 
-                var embedding = (BehaviorEmbedding?)eventHolder.Headers.Values.FirstOrDefault(h => h is BehaviorEmbedding);
+                var embedding = EventHeaderValues.Get<BehaviorEmbedding>(eventHolder.Headers, EventHeaderNames.BehaviorEmbedding);
                 if (embedding != null)
                 {
                     stateflowsContext.ContextOwnerId = embedding.OwnerId;
@@ -182,9 +182,8 @@ namespace Stateflows.StateMachines.Engine
 
             return await executor.Inspector.ProcessEventAsync(eventContext, commonEventContext, async () =>
             {
-                var noImplicitInitialization =
-                    eventHolder.PayloadType.GetCustomAttributes<NoImplicitInitializationAttribute>().Any() ||
-                    eventHolder.Headers.Values.Any(h => h is NoImplicitInitialization);
+                var noImplicitInitialization = EventHeaderValues.IsEnabled(
+                    eventHolder.Headers, EventHeaderNames.NoImplicitInitialization);
 
                 if (!executor.Initialized && !typeof(Exception).IsAssignableFrom(eventHolder.PayloadType))
                 {

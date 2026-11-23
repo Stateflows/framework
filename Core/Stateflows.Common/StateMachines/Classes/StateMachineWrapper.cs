@@ -21,15 +21,15 @@ namespace Stateflows.Common.StateMachines.Classes
         }
 
         [DebuggerHidden]
-        public Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers = null)
+        public Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
             => Behavior.SendAsync(@event, headers);
 
         [DebuggerHidden]
-        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers = null)
+        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
             => Behavior.DispatchAsync(@event, headers);
 
         [DebuggerHidden]
-        public Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, EventHeader> headers = null)
+        public Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, object> headers = null)
             => Behavior.RequestAsync(request, headers);
 
         [Obsolete("Use WatchStatusAsync instead.")]

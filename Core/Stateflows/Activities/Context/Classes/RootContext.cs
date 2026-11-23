@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -341,7 +341,7 @@ namespace Stateflows.Activities.Context.Classes
 
                 if (!edges.TryGetValue(edgeIdentifier, out stream))
                 {
-                    stream = new Stream() { EdgeIdentifier = edgeIdentifier };
+                    stream = new Stream { EdgeIdentifier = edgeIdentifier };
                     edges.Add(edgeIdentifier, stream);
                 }
             }
@@ -767,7 +767,7 @@ namespace Stateflows.Activities.Context.Classes
                     )
                 );
 
-        public async Task SendAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers = null)
+        public async Task SendAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
         {
             var locator = Executor.NodeScope.ServiceProvider.GetService<IBehaviorLocator>();
             if (locator != null && locator.TryLocateBehavior(Context.ContextParentId ?? Id.BehaviorId, out var behavior))

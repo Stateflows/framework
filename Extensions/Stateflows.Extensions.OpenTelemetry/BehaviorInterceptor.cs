@@ -37,9 +37,8 @@ public class MetricsInterceptor(StateflowsMeter meter) : BehaviorInterceptor
         {
             stopwatch.Stop();
 
-            var noTracing =
-                context.Event!.GetType().GetCustomAttributes<NoTracingAttribute>().Any() ||
-                context.Headers?.Values.Any(h => h is NoTracing) == true;
+            var noTracing = context.Headers != null &&
+                EventHeaderValues.IsEnabled(context.Headers, EventHeaderNames.NoTracing);
 
             if (noTracing)
             {

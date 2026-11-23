@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -238,12 +238,12 @@ namespace Stateflows.Activities.Registration
                 async c =>
                 {
                     var events = (await actionAsync(c)).ToArray();
-                    var headers = new Dictionary<string, EventHeader>
+                    var headers = new Dictionary<string, object>
                     {
-                        [nameof(TimeToLive)] = new TimeToLive(publicationNode.TimeToLive)
+                        [EventHeaderNames.TimeToLive] = publicationNode.TimeToLive
                     };
                     if (publicationNode.Retain)
-                        headers[nameof(Retain)] = new Retain();
+                        headers[EventHeaderNames.Retain] = true;
                     if (publicationNode.PublishScope.HasFlag(PublishScope.Self))
                         c.Behavior.PublishRange(events, headers);
                     if (publicationNode.PublishScope.HasFlag(PublishScope.Parent) &&
@@ -412,7 +412,9 @@ namespace Stateflows.Activities.Registration
                 pin.Action.Actions.Add(c =>
                 {
                     var context = (ActionContext)c;
-                    if (context.Context.EventHolder?.Headers.Values.OfType<TransitionGuardRequest>().Any() == true)
+                    if (context.Context.EventHolder != null &&
+                        EventHeaderValues.Get<TransitionGuardRequest>(
+                            context.Context.EventHolder.Headers, EventHeaderNames.TransitionGuardRequest) != null)
                     {
                         // Embedded guard results also return through the delegation protocol.
                         var output = context.Context.GetOutputTokens(pin.Identifier, context.NodeScope.ThreadId);

@@ -49,7 +49,7 @@ namespace Stateflows.Common.Engine
             => AsyncAroundPipeline.RunAsync(tenantInterceptors.ToArray(), next,
                 (interceptor, inner) => interceptor.ExecuteAsync(tenantId, inner));
 
-        public async Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, EventHeader> headers)
+        public async Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
         {
             foreach (var interceptor in interceptors)
             {

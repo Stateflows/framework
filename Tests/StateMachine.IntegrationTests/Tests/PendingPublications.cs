@@ -276,7 +276,7 @@ public class PendingPublications : StateflowsTestClass
         }
 
         public override async Task NotificationPublishedAsync<TNotification>(
-            IBehaviorActionContext context, TNotification notification, IDictionary<string, EventHeader> headers)
+            IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
         {
             if (notification is Notification)
             {

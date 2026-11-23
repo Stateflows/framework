@@ -19,9 +19,9 @@ namespace Orleans.IntegrationTests;
 public sealed class ActivityStreamingSqlRecoveryTests
 {
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(30);
-    private static readonly Dictionary<string, EventHeader> StreamHeader = new()
+    private static readonly Dictionary<string, object> StreamHeader = new()
     {
-        [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream()
+        [EventHeaderNames.Stream] = true
     };
 
     [TestInitialize]
@@ -63,9 +63,9 @@ public sealed class ActivityStreamingSqlRecoveryTests
             async Task<EventStatus> CheckpointAsync()
                 => standalone
                     ? (await behavior.SendAsync(new ActivityCheckpoint())).Status
-                    : (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>
+                    : (await behavior.GetStatusAsync(new Dictionary<string, object>
                     {
-                        [nameof(Checkpoint)] = new Checkpoint()
+                        [EventHeaderNames.Checkpoint] = true
                     })).Status;
 
             var checkpoint = CheckpointAsync();
@@ -205,7 +205,10 @@ public sealed class ActivityStreamingSqlRecoveryTests
         {
             var ports = GetPorts();
             var host = Host.CreateDefaultBuilder()
-                .ConfigureLogging(logging => logging.SetMinimumLevel(LogLevel.Error))
+                .ConfigureLogging(logging => logging
+                    .ClearProviders()
+                    .AddConsole()
+                    .SetMinimumLevel(LogLevel.Error))
                 .ConfigureServices(services =>
                 {
                     services.AddStateflows(sf => sf.AddActivities(activities =>

@@ -11,15 +11,47 @@ namespace Stateflows.Common
     /// <summary>Provides the transport envelope and delivery metadata for an event payload.</summary>
     public abstract class EventHolder
     {
-        /// <summary>Gets or sets the identifier of this delivery envelope.</summary>
-        public Guid Id { get; set; } = Guid.NewGuid();
+        private Dictionary<string, object> headers = [];
+
+        /// <summary>Gets or sets the identifier stored in the event-id header.</summary>
+        public Guid Id
+        {
+            get
+            {
+                if (!Headers.TryGetValue(EventHeaderNames.EventId, out var value))
+                    return Guid.Empty;
+
+                if (value is Guid id)
+                    return id;
+
+                if (value is string text && Guid.TryParse(text, out id))
+                {
+                    Headers[EventHeaderNames.EventId] = id;
+                    return id;
+                }
+
+                throw new InvalidOperationException($"Header '{EventHeaderNames.EventId}' must contain a GUID.");
+            }
+            set => Headers[EventHeaderNames.EventId] = value;
+        }
 
         /// <summary>Gets the event name represented by this envelope.</summary>
         public abstract string Name { get; }
 
         /// <summary>Gets or sets headers attached to this delivery.</summary>
-        [JsonProperty(TypeNameHandling = TypeNameHandling.None)]
-        public Dictionary<string, EventHeader> Headers { get; set; } = [];
+        public Dictionary<string, object> Headers
+        {
+            get => headers;
+            set
+            {
+                var existingEventId = headers.ContainsKey(EventHeaderNames.EventId)
+                    ? Id
+                    : (Guid?)null;
+                headers = value ?? [];
+                if (!headers.ContainsKey(EventHeaderNames.EventId) && existingEventId.HasValue)
+                    headers[EventHeaderNames.EventId] = existingEventId.Value;
+            }
+        }
         
         /// <summary>Gets or sets the delivery time-to-live in seconds.</summary>
         public int TimeToLive { get; set; }
@@ -73,7 +105,7 @@ namespace Stateflows.Common
         /// <param name="behavior">The behavior receiving the event.</param>
         /// <param name="headers">Optional delivery headers.</param>
         /// <returns>The send result.</returns>
-        public abstract Task<SendResult> SendAsync(IBehavior behavior, IDictionary<string, EventHeader> headers = null);
+        public abstract Task<SendResult> SendAsync(IBehavior behavior, IDictionary<string, object> headers = null);
 
         /// <summary>Delivers this envelope to a typed notification handler.</summary>
         /// <param name="handler">The handler receiving the notification.</param>
@@ -149,7 +181,7 @@ namespace Stateflows.Common
             => engine.ProcessEventAsync(id, this, exceptions, responses);
 
         /// <inheritdoc />
-        public override Task<SendResult> SendAsync(IBehavior behavior, IDictionary<string, EventHeader> headers = null)
+        public override Task<SendResult> SendAsync(IBehavior behavior, IDictionary<string, object> headers = null)
             => behavior.SendAsync(this, headers);
 
         /// <inheritdoc />

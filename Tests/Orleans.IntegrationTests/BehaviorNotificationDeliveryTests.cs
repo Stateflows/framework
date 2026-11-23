@@ -816,6 +816,8 @@ public sealed partial class BehaviorNotificationTests
     {
         EventHolder holder = notification.ToEventHolder(publisherId);
         holder.Id = Guid.NewGuid();
+        holder.Headers[EventHeaderNames.Retain] = retained;
+        holder.Headers[EventHeaderNames.TimeToLive] = timeToLive;
         holder.Retained = retained;
         holder.TimeToLive = timeToLive;
         holder.SentAt = sentAt ?? DateTime.UtcNow;

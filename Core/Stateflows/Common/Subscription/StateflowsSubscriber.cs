@@ -23,27 +23,17 @@ namespace Stateflows.Common.Subscription
     ) : IStateflowsSubscriber
     {
         public async Task PublishRangeAsync<TNotification>(BehaviorId publisherBehaviorId, IEnumerable<TNotification> notificationEvents, StateflowsContext senderContext,
-            IDictionary<string, EventHeader>? headers = null)
+            IDictionary<string, object>? headers = null)
         {
-            var notificationType = typeof(TNotification);
-            var ttlAttribute = notificationType.GetCustomAttribute<TimeToLiveAttribute>();
-            var retainAttribute = notificationType.GetCustomAttribute<RetainAttribute>();
-            var headersArray = headers?.Values.ToArray() ?? [];
-            
             foreach (var notificationEvent in notificationEvents)
             {
                 var notificationHeaders = headers?.ToDictionary() ?? [];
+                var eventHolder = notificationEvent.ToEventHolder(notificationHeaders, publisherBehaviorId);
+                notificationHeaders = eventHolder.Headers;
 
-                var eventHolder = new EventHolder<TNotification>()
-                {
-                    Payload = notificationEvent,
-                    SenderId = publisherBehaviorId,
-                    SentAt = DateTime.Now,
-                    Headers = notificationHeaders,
-                    TimeToLive = ttlAttribute?.SecondsToLive ??
-                                 headersArray.OfType<TimeToLive>().FirstOrDefault()?.SecondsToLive ?? 0,
-                    Retained = retainAttribute != null || headersArray.OfType<Retain>().FirstOrDefault() != null
-                };
+                eventHolder.SentAt = DateTime.Now;
+                eventHolder.TimeToLive = EventHeaderValues.GetInt32(notificationHeaders, EventHeaderNames.TimeToLive);
+                eventHolder.Retained = EventHeaderValues.IsEnabled(notificationHeaders, EventHeaderNames.Retain);
 
                 using var context = new BehaviorActionContext(senderContext, serviceProvider);
 

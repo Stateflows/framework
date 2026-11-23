@@ -24,10 +24,10 @@ namespace Stateflows.Activities
             }
 
             var delivery = new TokensInput().ToEventHolder();
-            delivery.Headers = new Dictionary<string, EventHeader>
+            delivery.Headers = new Dictionary<string, object>
                 {
                     {
-                        nameof(BehaviorEmbedding),
+                        EventHeaderNames.BehaviorEmbedding,
                         new BehaviorEmbedding()
                         {
                             OwnerId = context.TryGetOwnerBehaviorContext(out var ownerBehavior)
@@ -48,7 +48,8 @@ namespace Stateflows.Activities
             var deferralContext = (DeferralContext<TEvent>)context;
             var deferralGuardIdentifier = $"{deferralContext.State.Name}.{Event<TEvent>.Name}.{guardIndex.ToString()}.{actionName}";
             
-            var guardResponse = context.Headers.Values.OfType<TransitionGuardResponse>().FirstOrDefault();
+            var guardResponse = EventHeaderValues.Get<TransitionGuardResponse>(
+                context.Headers, EventHeaderNames.TransitionGuardResponse);
             if (guardResponse != null && guardResponse.GuardIdentifier == deferralGuardIdentifier)
             {
                 return Task.FromResult(true);
@@ -60,16 +61,16 @@ namespace Stateflows.Activities
             }
 
             var headers = deferralContext.Context.EventHolder.Headers
-                .Where(h => h.Value is not TransitionGuardDelegation)
+                .Where(h => h.Key != EventHeaderNames.DeferralGuardDelegation)
                 .ToDictionary();
 
-            headers[nameof(DeferralGuardRequest)] = new DeferralGuardRequest
+            headers[EventHeaderNames.DeferralGuardRequest] = new DeferralGuardRequest
             {
                 GuardIdentifier = deferralGuardIdentifier,
                 StateName = deferralContext.State.Name,
             };
 
-            headers[nameof(BehaviorEmbedding)] = new BehaviorEmbedding
+            headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding
             {
                 OwnerId = context.TryGetOwnerBehaviorContext(out var ownerBehavior)
                     ? ownerBehavior.Id
@@ -77,7 +78,7 @@ namespace Stateflows.Activities
                 ParentId = context.Behavior.Id
             };
 
-            deferralContext.Context.EventHolder.Headers[nameof(DeferralGuardDelegation)] = new DeferralGuardDelegation
+            deferralContext.Context.EventHolder.Headers[EventHeaderNames.DeferralGuardDelegation] = new DeferralGuardDelegation
             {
                 VertexIdentifier = deferralContext.State.Name,
                 EventName = Event<TEvent>.Name
@@ -96,7 +97,8 @@ namespace Stateflows.Activities
             var transitionContext = (TransitionContext<TEvent>)context;
             var edgeGuardIdentifier = $"{transitionContext.Edge.Identifier}.{guardIndex.ToString()}.{actionName}";
             
-            var guardResponse = context.Headers.Values.OfType<TransitionGuardResponse>().FirstOrDefault();
+            var guardResponse = EventHeaderValues.Get<TransitionGuardResponse>(
+                context.Headers, EventHeaderNames.TransitionGuardResponse);
             if (guardResponse != null && guardResponse.GuardIdentifier == edgeGuardIdentifier)
             {
                 return Task.FromResult(true);
@@ -108,10 +110,10 @@ namespace Stateflows.Activities
             }
 
             var headers = transitionContext.Context.EventHolder.Headers
-                .Where(h => h.Value is not TransitionGuardDelegation)
+                .Where(h => h.Key != EventHeaderNames.TransitionGuardDelegation)
                 .ToDictionary();
 
-            headers[nameof(TransitionGuardRequest)] = new TransitionGuardRequest
+            headers[EventHeaderNames.TransitionGuardRequest] = new TransitionGuardRequest
             {
                 GuardIdentifier = edgeGuardIdentifier,
                 TargetName = transitionContext.Edge.TargetName,
@@ -119,7 +121,7 @@ namespace Stateflows.Activities
                 EdgeType = transitionContext.Edge.Type
             };
 
-            headers[nameof(BehaviorEmbedding)] = new BehaviorEmbedding
+            headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding
             {
                 OwnerId = context.TryGetOwnerBehaviorContext(out var ownerBehavior)
                     ? ownerBehavior.Id
@@ -127,7 +129,7 @@ namespace Stateflows.Activities
                 ParentId = context.Behavior.Id
             };
             
-            transitionContext.Context.EventHolder.Headers[nameof(TransitionGuardDelegation)] = new TransitionGuardDelegation
+            transitionContext.Context.EventHolder.Headers[EventHeaderNames.TransitionGuardDelegation] = new TransitionGuardDelegation
             {
                 EdgeIdentifier = transitionContext.Edge.Identifier
             };
@@ -152,10 +154,10 @@ namespace Stateflows.Activities
             var ev = StateflowsJsonConverter.Clone(context.Event);
 
             var delivery = new TokensInput().Add(ev).ToEventHolder();
-            delivery.Headers = new Dictionary<string, EventHeader>
+            delivery.Headers = new Dictionary<string, object>
                 {
                     {
-                        nameof(BehaviorEmbedding),
+                        EventHeaderNames.BehaviorEmbedding,
                         new BehaviorEmbedding()
                         {
                             OwnerId = context.TryGetOwnerBehaviorContext(out var ownerBehavior)

@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading.Channels;
@@ -21,9 +21,9 @@ namespace Orleans.IntegrationTests;
 [TestClass]
 public sealed class ActivityStreamingContractTests
 {
-    private static readonly Dictionary<string, EventHeader> StreamHeader = new()
+    private static readonly Dictionary<string, object> StreamHeader = new()
     {
-        [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream()
+        [EventHeaderNames.Stream] = true
     };
 
     private static bool IsStreamed(Stateflows.Activities.Context.Interfaces.IActionContext context)

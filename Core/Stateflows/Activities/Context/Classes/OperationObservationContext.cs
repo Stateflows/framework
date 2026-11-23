@@ -18,7 +18,7 @@ internal abstract class OperationObservationContext(BaseContext context, Activit
     public string? EventName => eventHolder?.Name;
     public virtual string? TokenName => null;
     public Guid? EventId => eventHolder?.Id;
-    public IDictionary<string, EventHeader>? EventHeaders => eventHolder?.Headers;
+    public IDictionary<string, object>? objects => eventHolder?.Headers;
     public IBehaviorContext Behavior => ((IBehaviorActionContext)actionContext).Behavior;
     public object LockHandle => actionContext.LockHandle;
     public IReadOnlyTree<INodeContext> ActiveNodes => actionContext.ActiveNodes;

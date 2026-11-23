@@ -92,7 +92,7 @@ namespace Stateflows.Common.Classes
         protected abstract Task<ExecutionToken> ProcessEventAsync(BehaviorId id, EventHolder eventHolder);
 
         [DebuggerHidden]
-        public async Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers = null)
+        public async Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
         {
             var eventHolder = @event.ToTypedEventHolder(headers);
             var observer = BehaviorDispatchAmbient.Current;
@@ -114,7 +114,7 @@ namespace Stateflows.Common.Classes
             }
         }
 
-        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers = null)
+        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
         {
             _ = ObserveDispatchAsync(SendAsync(@event, headers));
             return Task.FromResult(new SendResult(EventStatus.Dispatched, new EventValidation(true)));
@@ -133,7 +133,7 @@ namespace Stateflows.Common.Classes
         }
 
         [DebuggerHidden]
-        public async Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, EventHeader> headers = null)
+        public async Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, object> headers = null)
         {
             var eventHolder = request.ToTypedEventHolder(headers);
             return await RequestEnvelopeAsync<TResponse>(eventHolder);
@@ -195,7 +195,7 @@ namespace Stateflows.Common.Classes
             {
                 lock (handlers)
                     EnqueueNotification(registration,
-                        new EventHolder<TNotification> { Payload = pendingNotification, SenderId = Id });
+                        pendingNotification.ToEventHolder(Id));
             }
 
             return watcher;

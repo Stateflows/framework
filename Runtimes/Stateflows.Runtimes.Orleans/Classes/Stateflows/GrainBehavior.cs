@@ -1,4 +1,4 @@
-using Stateflows.Common;
+﻿using Stateflows.Common;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Interfaces;
 using Stateflows.Common.Engine;
@@ -195,7 +195,7 @@ public class GrainBehavior :
         }
     }
 
-    public async Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null)
+    public async Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
     {
         var eventHolder = @event.ToTypedEventHolder(headers);
         var observer = BehaviorDispatchAmbient.Current;
@@ -205,12 +205,12 @@ public class GrainBehavior :
         {
             OrleansEventHolder envelope = eventHolder;
             envelope.IsRequest = false;
-            var result = await ProcessAsync(envelope, envelope.Headers.ContainsKey(nameof(Stateflows.Common.Stream)));
+            var result = await ProcessAsync(envelope, EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.Stream));
             return new SendResult(result.Status, result.Validation);
         }
     }
 
-    public async Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null)
+    public async Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
     {
         var eventHolder = @event.ToTypedEventHolder(headers);
         var observer = BehaviorDispatchAmbient.Current;
@@ -220,7 +220,7 @@ public class GrainBehavior :
         {
             OrleansEventHolder envelope = eventHolder;
             envelope.IsRequest = false;
-            _ = ObserveDispatchAsync(ProcessAsync(envelope, envelope.Headers.ContainsKey(nameof(Stateflows.Common.Stream))));
+            _ = ObserveDispatchAsync(ProcessAsync(envelope, EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.Stream)));
             return Task.FromResult(new SendResult(EventStatus.Dispatched, new EventValidation(true)));
         }
     }
@@ -237,7 +237,7 @@ public class GrainBehavior :
         }
     }
 
-    public async Task<RequestResult<TResponseEvent>> RequestAsync<TResponseEvent>(IRequest<TResponseEvent> request, IDictionary<string, EventHeader>? headers = null)
+    public async Task<RequestResult<TResponseEvent>> RequestAsync<TResponseEvent>(IRequest<TResponseEvent> request, IDictionary<string, object>? headers = null)
     {
         var eventHolder = request.ToTypedEventHolder(headers);
         return await RequestEnvelopeAsync<TResponseEvent>(eventHolder);
