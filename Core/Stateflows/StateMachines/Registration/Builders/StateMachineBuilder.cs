@@ -39,6 +39,8 @@ namespace Stateflows.StateMachines.Registration.Builders
 
         int IBehaviorBuilder.BehaviorVersion => Graph.Version;
 
+        Microsoft.Extensions.DependencyInjection.IServiceCollection IBehaviorBuilder.RegistrationServices => Graph.StateflowsBuilder.ServiceCollection;
+
         public StateMachineBuilder(string name, int version, StateflowsBuilder stateflowsBuilder, BehaviorClass? ownerClass, BehaviorClass? parentClass)
         {
             Graph = new Graph(name, version, stateflowsBuilder, ownerClass, parentClass);

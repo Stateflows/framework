@@ -50,6 +50,7 @@ internal class ActionEndpointFilter(
             endpointContext.Locator = behaviorLocator;
             endpointContext.Behavior = behaviorContext;
             endpointContext.Status = info.BehaviorStatus;
+            endpointContext.DefinitionVersion = info.DefinitionVersion;
             endpointContext.ExpectedEventNames = info.ExpectedEvents ?? [];
             endpointContext.HateoasLinks = metadata.HateoasLinks;
             endpointContext.ElementsTree = new Tree<string>();

@@ -36,17 +36,19 @@ namespace Stateflows.Actions.Engine
 
                 var stateflowsContext = await storage.HydrateAsync(id);
 
-                var key = stateflowsContext.Version != 0
-                    ? $"{id.Name}.{stateflowsContext.Version}"
+                if (!BehaviorVersionSelection.TrySelect(eventHolder.Headers, stateflowsContext.Version, out var selectedVersion))
+                    return EventStatus.Rejected;
+                var key = selectedVersion != 0
+                    ? $"{id.Name}.{selectedVersion}"
                     : $"{id.Name}.current";
 
                 if (!register.Actions.TryGetValue(key, out var action))
                 {
-                    return result;
+                    return eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion) ? EventStatus.Rejected : result;
                 }
 
                 await using var lockHandle = await (
-                    action.IsStateless
+                    action.IsStateless && !eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion)
                         ? stateflowsLock.AquireNoLockAsync(id)
                         : stateflowsLock.AquireLockAsync(id)
                 );
@@ -56,12 +58,18 @@ namespace Stateflows.Actions.Engine
                     await using var serviceScope = new StateflowsServiceScope(provider.CreateAsyncScope());
                     var serviceProvider = serviceScope.ServiceProvider;
                     stateflowsContext = execution.Context;
-                    key = stateflowsContext.Version != 0
-                        ? $"{id.Name}.{stateflowsContext.Version}"
+                    if (!BehaviorVersionSelection.TrySelect(eventHolder.Headers, stateflowsContext.Version, out selectedVersion))
+                    {
+                        execution.Persist = false;
+                        return EventStatus.Rejected;
+                    }
+                    key = selectedVersion != 0
+                        ? $"{id.Name}.{selectedVersion}"
                         : $"{id.Name}.current";
                     if (!register.Actions.TryGetValue(key, out action))
                     {
-                        return EventStatus.Undelivered;
+                        execution.Persist = false;
+                        return eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion) ? EventStatus.Rejected : EventStatus.Undelivered;
                     }
                     execution.Persist = !action.IsStateless;
                     var forcedReset = EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.ForcedReset);

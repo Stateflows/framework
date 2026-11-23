@@ -17,6 +17,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Stateflows;
+using Stateflows.Actions;
 using Stateflows.Activities;
 using Stateflows.Common;
 using Stateflows.Common.Interfaces;
@@ -85,6 +86,9 @@ public sealed class ActivityPinMinimalApiTests
                 .AddPayload("pinMessage", payload => payload.AddField("value", FieldType.Int32))
                 .AddPayload("pinReply", _ => { })
                 .AddRequest("pinQuery", "pinReply", _ => { }))
+            .AddActions(actions => actions
+                .AddAction("versioned-action", 1, _ => Task.CompletedTask)
+                .AddAction("versioned-action", 2, _ => Task.CompletedTask, options => options.SetIsStateless(true)))
             .AddActivities(activities => activities
                 .AddActivity("pin-http", activity => activity
                     .AddInputPin<int>(pin => pin.AddFlow("numbers"))
@@ -115,6 +119,16 @@ public sealed class ActivityPinMinimalApiTests
                     .AddInputPin<int>(pin => pin.AddFlow<OutputPin<int>>()).AddOutputPin<int>())
                 .AddActivity("pin-versions", 2, activity => activity
                     .AddInputPin<string>(pin => pin.AddFlow<OutputPin<string>>()).AddOutputPin<string>())
+                .AddActivity("pin-version-busy", 1, activity => activity
+                    .AddInputPin<int>(pin => pin.AddFlow("wait"))
+                    .AddAction("wait", async _ => { started.TrySetResult(); await release.Task; }))
+                .AddActivity("pin-version-busy", 2, activity => activity
+                    .AddInputPin<int>(_ => { }))
+                .AddActivity("pin-version-failed", 1, activity => activity
+                    .AddDefaultInitializer(_ => Task.FromResult(false))
+                    .AddInputPin<int>(_ => { }))
+                .AddActivity("pin-version-failed", 2, activity => activity
+                    .AddInputPin<int>(_ => { }))
                 .AddActivity("pin-removed", 1, activity => activity
                     .AddInputPin<int>(pin => pin.AddFlow<OutputPin<int>>()).AddOutputPin<int>())
                 .AddActivity("pin-removed", 2, activity => activity
@@ -427,7 +441,7 @@ public sealed class ActivityPinMinimalApiTests
     }
 
     [TestMethod]
-    public void EndpointDiscoveryUsesOnlyRootPinsFromTheNewestDefinitionAndHonorsExclusions()
+    public void EndpointDiscoveryUsesRootPinsFromAllDefinitionsAndHonorsExclusions()
     {
         var routes = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>().Select(endpoint => endpoint.RoutePattern.RawText!).ToArray();
@@ -441,10 +455,135 @@ public sealed class ActivityPinMinimalApiTests
         CollectionAssert.DoesNotContain(routes, "/stateflows/activities/pin-nested/{instance}/input/string");
         CollectionAssert.DoesNotContain(routes, "/stateflows/activities/pin-nested/{instance}/output/string");
         Assert.AreEqual(1, routes.Count(route => route == "/stateflows/activities/pin-versions/{instance}/input/string"));
-        CollectionAssert.DoesNotContain(routes, "/stateflows/activities/pin-versions/{instance}/input/int32");
-        CollectionAssert.DoesNotContain(routes, "/stateflows/activities/pin-removed/{instance}/input/int32");
-        CollectionAssert.DoesNotContain(routes, "/stateflows/activities/pin-removed/{instance}/output/int32");
+        CollectionAssert.Contains(routes, "/stateflows/activities/pin-versions/{instance}/input/int32");
+        CollectionAssert.Contains(routes, "/stateflows/activities/pin-removed/{instance}/input/int32");
+        CollectionAssert.Contains(routes, "/stateflows/activities/pin-removed/{instance}/output/int32");
         CollectionAssert.Contains(routes, "/stateflows/custom/output/{instance}");
+    }
+
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task VersionSpecificPinsUseTheSelectedOrleansDefinition()
+    {
+        using var status = JsonDocument.Parse(await http.GetStringAsync("/stateflows/activities/pin-versions/a/status"));
+        var links = status.RootElement.GetProperty("links").EnumerateArray()
+            .Select(link => link.GetProperty("href").GetString()).ToArray();
+        CollectionAssert.Contains(links, "/stateflows/activities/pin-versions/a/input/string");
+        CollectionAssert.DoesNotContain(links, "/stateflows/activities/pin-versions/a/input/int32");
+        Assert.AreEqual(HttpStatusCode.NotFound,
+            (await http.PostAsync("/stateflows/activities/pin-versions/a/input/int32", Batch(1))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await http.PostAsync("/stateflows/activities/pin-versions/a/input/string", Batch("value"))).StatusCode);
+    }
+
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task VersionHeaderSelectsOlderDefinitionForOrdinaryAndStreamedInputs()
+    {
+        using (var preview = JsonDocument.Parse(await http.GetStringAsync("/stateflows/activities/pin-versions/ordinary/status")))
+            Assert.AreEqual(2, preview.RootElement.GetProperty("metadata").GetProperty("definitionVersion").GetInt32());
+        http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "1");
+        using (var preview = JsonDocument.Parse(await http.GetStringAsync("/stateflows/activities/pin-versions/ordinary/status")))
+            Assert.AreEqual(1, preview.RootElement.GetProperty("metadata").GetProperty("definitionVersion").GetInt32());
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await http.PostAsync("/stateflows/activities/pin-versions/ordinary/input/int32", Batch(1))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Accepted,
+            (await http.PostAsync("/stateflows/activities/pin-versions/streamed/input/int32?sendAsStream=true", Batch(2))).StatusCode);
+        using (var preview = JsonDocument.Parse(await http.GetStringAsync("/stateflows/activities/pin-versions/latest/status")))
+            Assert.AreEqual(1, preview.RootElement.GetProperty("metadata").GetProperty("definitionVersion").GetInt32());
+        var noInitialization = await http.PostAsync(
+            "/stateflows/activities/pin-versions/uninitialized/input/int32?implicitInitialization=false", Batch(3));
+        using (var preview = JsonDocument.Parse(await noInitialization.Content.ReadAsStringAsync()))
+            Assert.AreEqual(1, preview.RootElement.GetProperty("metadata").GetProperty("definitionVersion").GetInt32());
+
+        http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+        Assert.AreEqual(HttpStatusCode.Conflict,
+            (await http.PostAsync("/stateflows/activities/pin-versions/unpinned/input/int32?sendAsStream=true", Batch(1))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict,
+            (await http.PostAsync("/stateflows/activities/pin-versions/ordinary/input/string?sendAsStream=true", Batch("wrong"))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await http.PostAsync("/stateflows/activities/pin-versions/latest/input/string", Batch("latest"))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await http.PostAsync("/stateflows/activities/pin-versions/uninitialized/input/string", Batch("latest"))).StatusCode);
+        http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "2");
+        Assert.AreEqual(HttpStatusCode.Conflict,
+            (await http.PostAsync("/stateflows/activities/pin-versions/ordinary/input/string", Batch("wrong"))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict,
+            (await http.PostAsync("/stateflows/activities/pin-versions/streamed/input/string?sendAsStream=true", Batch("wrong"))).StatusCode);
+    }
+
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task VersionHeaderPreservesStatefulActionAndRejectsDuplicateMismatch()
+    {
+        using var scope = app.Services.CreateScope();
+        var locator = scope.ServiceProvider.GetRequiredService<IBehaviorLocator>();
+        Assert.IsTrue(locator.TryLocateBehavior(new BehaviorId(BehaviorType.Action, "versioned-action", "a"), out var action));
+        var id = Guid.NewGuid();
+        var headers = new Dictionary<string, object>
+        {
+            [EventHeaderNames.BehaviorVersion] = 1,
+            [EventHeaderNames.EventId] = id
+        };
+        Assert.AreEqual(EventStatus.Consumed, (await action.SendAsync(new Initialize(), headers)).Status);
+        Assert.AreEqual(1, (await action.GetStatusAsync()).Response.DefinitionVersion);
+        headers[EventHeaderNames.BehaviorVersion] = 2;
+        Assert.AreEqual(EventStatus.Rejected, (await action.SendAsync(new Initialize(), headers)).Status);
+        Assert.AreEqual(1, (await action.GetStatusAsync()).Response.DefinitionVersion);
+    }
+
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task RejectedInputDoesNotPinUninitializedActivitySession()
+    {
+        using var scope = app.Services.CreateScope();
+        var locator = scope.ServiceProvider.GetRequiredService<IBehaviorLocator>();
+        Assert.IsTrue(locator.TryLocateBehavior(new ActivityId("pin-versions", "rejected"), out var activity));
+        var headers = new Dictionary<string, object> { [EventHeaderNames.BehaviorVersion] = 1 };
+        Assert.AreEqual(EventStatus.Rejected, (await activity.SendAsync(new TokensInput<string>().Add("wrong"), headers)).Status);
+        headers[EventHeaderNames.BehaviorVersion] = 2;
+        Assert.AreEqual(EventStatus.Consumed, (await activity.SendAsync(new TokensInput<string>().Add("accepted"), headers)).Status);
+        Assert.AreEqual(2, (await activity.GetStatusAsync()).Response.DefinitionVersion);
+    }
+
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task FailedInitializationDoesNotPinActivitySession()
+    {
+        using var scope = app.Services.CreateScope();
+        var locator = scope.ServiceProvider.GetRequiredService<IBehaviorLocator>();
+        Assert.IsTrue(locator.TryLocateBehavior(new ActivityId("pin-version-failed", "a"), out var activity));
+        var headers = new Dictionary<string, object> { [EventHeaderNames.BehaviorVersion] = 1 };
+        var first = await activity.SendAsync(new Initialize(), headers);
+        Assert.AreNotEqual(EventStatus.Initialized, first.Status);
+        headers[EventHeaderNames.BehaviorVersion] = 2;
+        Assert.AreEqual(EventStatus.Initialized, (await activity.SendAsync(new Initialize(), headers)).Status);
+        Assert.AreEqual(2, (await activity.GetStatusAsync()).Response.DefinitionVersion);
+    }
+
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task MismatchedFinalizeDoesNotInterruptActiveStream()
+    {
+        using var scope = app.Services.CreateScope();
+        var locator = scope.ServiceProvider.GetRequiredService<IBehaviorLocator>();
+        var id = new ActivityId("pin-version-busy", "a");
+        IBehavior activity;
+        using var discoveryTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (!locator.TryLocateBehavior(id, out activity))
+            await Task.Delay(50, discoveryTimeout.Token);
+        var headers = new Dictionary<string, object>
+        {
+            [EventHeaderNames.BehaviorVersion] = 1,
+            [EventHeaderNames.Stream] = true
+        };
+        Assert.AreEqual(EventStatus.Accepted, (await activity.SendAsync(new TokensInput<int>().Add(1), headers)).Status);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        var rejected = await activity.SendAsync(new Stateflows.Common.Finalize { Mode = FinalizationMode.Immediate },
+            new Dictionary<string, object> { [EventHeaderNames.BehaviorVersion] = 2 }).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.AreEqual(EventStatus.Rejected, rejected.Status);
+        release.TrySetResult();
+        Assert.AreEqual(1, (await activity.GetStatusAsync()).Response.DefinitionVersion);
     }
 
     private static void AssertSchemaType(JsonElement schema, string expectedType)

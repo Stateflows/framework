@@ -17,6 +17,7 @@ public class BehaviorEndpointContext : IBehaviorEndpointContext
     internal IBehaviorLocator Locator { get; set; }
     internal IEnumerable<string> ExpectedEventNames { get; set; }
     internal BehaviorStatus Status { get; set; }
+    internal int DefinitionVersion { get; set; }
     internal Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; set; }
     internal IReadOnlyTree<string> ElementsTree { get; set; }
     IBehaviorContext IBehaviorEndpointContext.Behavior => Behavior;
@@ -34,20 +35,23 @@ public class BehaviorEndpointContext : IBehaviorEndpointContext
                 Id = Behavior.Id,
                 CurrentStates = ElementsTree,
                 ExpectedEvents = ExpectedEventNames,
-                BehaviorStatus = Status
+                BehaviorStatus = Status,
+                DefinitionVersion = DefinitionVersion
             },
             BehaviorType.Activity => new ActivityInfo()
             {
                 Id = Behavior.Id,
                 ActiveNodes = ElementsTree,
                 ExpectedEvents = ExpectedEventNames,
-                BehaviorStatus = Status
+                BehaviorStatus = Status,
+                DefinitionVersion = DefinitionVersion
             },
             BehaviorType.Action => new BehaviorInfo()
             {
                 Id = Behavior.Id,
                 ExpectedEvents = ExpectedEventNames,
-                BehaviorStatus = Status
+                BehaviorStatus = Status,
+                DefinitionVersion = DefinitionVersion
             },
             _ => throw new StateflowsRuntimeException("Unknown behavior type")
         };

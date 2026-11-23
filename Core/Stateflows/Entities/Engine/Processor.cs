@@ -27,15 +27,22 @@ namespace Stateflows.Entities.Engine
             {
                 var stateflowsContext = execution.Context;
 
+                if (!BehaviorVersionSelection.TrySelect(eventHolder.Headers, stateflowsContext.Version, out var selectedVersion))
+                {
+                    execution.Persist = false;
+                    return EventStatus.Rejected;
+                }
+
                 stateflowsContext.ExecutionTriggerHolder = eventHolder;
 
-                var key = stateflowsContext.Version != 0
-                    ? $"{id.Name}.{stateflowsContext.Version}"
+                var key = selectedVersion != 0
+                    ? $"{id.Name}.{selectedVersion}"
                     : $"{id.Name}.current";
 
                 if (!register.Entities.TryGetValue(key, out var registration))
                 {
-                    return EventStatus.Undelivered;
+                    execution.Persist = false;
+                    return eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion) ? EventStatus.Rejected : EventStatus.Undelivered;
                 }
 
                 var embedding = EventHeaderValues.Get<BehaviorEmbedding>(eventHolder.Headers, EventHeaderNames.BehaviorEmbedding);

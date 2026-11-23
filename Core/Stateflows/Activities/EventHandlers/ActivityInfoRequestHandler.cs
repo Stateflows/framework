@@ -21,6 +21,7 @@ namespace Stateflows.Activities.EventHandlers
                     var response = new ActivityInfo()
                     {
                         Id = executor.Context.Id,
+                        DefinitionVersion = executor.Graph.Version,
                         ActiveNodes = executor.GetNodesTree(),
                         ExpectedEvents = executor.GetExpectedEventNames(),
                         BehaviorStatus = executor.BehaviorStatus

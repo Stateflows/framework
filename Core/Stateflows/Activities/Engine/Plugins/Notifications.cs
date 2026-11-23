@@ -31,6 +31,7 @@ namespace Stateflows.Activities.Engine
                 var notification = new ActivityInfo()
                 {
                     Id = executor.Context.Id,
+                    DefinitionVersion = executor.Graph.Version,
                     BehaviorStatus = executor.BehaviorStatus,
                     ActiveNodes = executor.GetNodesTree(),
                     ExpectedEvents = executor.GetExpectedEventNames(),

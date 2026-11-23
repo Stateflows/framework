@@ -30,7 +30,7 @@ internal static class Utils
         {
             Debug.WriteLine($"~~~> {method} {path} - ToHateoasLinks(): BehaviorInfo is null, returning empty links.");
             
-            return links; 
+            return links;
         }
         
         if (hateoasLinks is null)
@@ -75,7 +75,7 @@ internal static class Utils
             );
         }
 
-        return links;
+        return links.DistinctBy(link => (link.Rel, link.Href, link.Method));
     }
 
     internal static IDictionary<string, object> ToMetadata(this BehaviorInfo behaviorInfo)
@@ -89,6 +89,7 @@ internal static class Utils
         {
             { nameof(behaviorInfo.Id).ToCamelCase(), behaviorInfo.Id },
             { nameof(behaviorInfo.BehaviorStatus).ToCamelCase(), behaviorInfo.BehaviorStatus },
+            { nameof(behaviorInfo.DefinitionVersion).ToCamelCase(), behaviorInfo.DefinitionVersion },
             { nameof(behaviorInfo.BehaviorStatusText).ToCamelCase(), behaviorInfo.BehaviorStatusText },
             { nameof(behaviorInfo.ExpectedEvents).ToCamelCase(), behaviorInfo.ExpectedEvents }
         };
@@ -126,10 +127,16 @@ internal static class Utils
 
     private static IEnumerable<HateoasLink> ToInstanceLinks(this IEnumerable<(HateoasLink, BehaviorStatus[])> links, string routePrefix, BehaviorInfo behaviorInfo)
         => links
-            .Where(link => link.Item2.Contains(behaviorInfo.BehaviorStatus))
-            .Select(link => link.Item1 with
+            .Where(link => (link.Item1.DefinitionStatuses is { } statuses
+                    ? statuses.TryGetValue(behaviorInfo.DefinitionVersion, out var allowed) && allowed.Contains(behaviorInfo.BehaviorStatus)
+                    : link.Item2.Contains(behaviorInfo.BehaviorStatus)) &&
+                (link.Item1.DefinitionVersions == null || link.Item1.DefinitionVersions.Contains(behaviorInfo.DefinitionVersion)) &&
+                (link.Item1.IsDefaultInstance == null || link.Item1.IsDefaultInstance == (behaviorInfo.Id.Instance == string.Empty)))
+            .Select(link => new HateoasLink
             {
-                Href = $"/{routePrefix}{link.Item1.Href.Replace("{instance}", behaviorInfo.Id.Instance)}"
+                Rel = link.Item1.Rel,
+                Href = $"/{routePrefix}{link.Item1.Href.Replace("{instance}", behaviorInfo.Id.Instance)}",
+                Method = link.Item1.Method
             });
     
     public static IResult ToResult<TResponse>(this RequestResult<TResponse> result, string method, string path, IEnumerable<EventHolder> notifications, BehaviorInfo behaviorInfo, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks)

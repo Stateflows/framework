@@ -17,6 +17,10 @@ namespace Stateflows.Common
         /// <summary>Gets the enum name corresponding to <see cref="BehaviorStatus"/>.</summary>
         public string BehaviorStatusText => Enum.GetName(typeof(BehaviorStatus), BehaviorStatus);
 
+        /// <summary>Gets or sets the definition version selected for this behavior instance.</summary>
+        /// <remarks>An uninitialized instance uses the current definition unless it retains a pinned version.</remarks>
+        public int DefinitionVersion { get; set; }
+
         /// <summary>Gets or sets names of events currently expected by the behavior.</summary>
         [JsonProperty(TypeNameHandling = TypeNameHandling.None)]
         public IEnumerable<string> ExpectedEvents { get; set; }

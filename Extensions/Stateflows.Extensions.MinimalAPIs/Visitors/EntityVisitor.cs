@@ -19,11 +19,11 @@ namespace Stateflows.Extensions.MinimalAPIs;
 
 /// <summary>
 /// Maps Minimal API endpoints for registered Entities. Elements of each Entity are collected while visiting and mapped
-/// by <see cref="RegisterEndpoints"/>, so that only the newest version of each Entity is exposed.
+/// by <see cref="RegisterEndpoints"/>, combining compatible endpoints across registered versions.
 /// </summary>
 internal class EntityVisitor(
-    IEndpointRouteBuilder routeBuilder,
-    Interceptor interceptor,
+    IEndpointRouteBuilder rootRouteBuilder,
+    Interceptor entityInterceptor,
     ITypeMapper typeMapper,
     IPayloadsRegister payloadsRegister
 ) : Entities.EntityVisitor
@@ -32,20 +32,27 @@ internal class EntityVisitor(
     {
         public string Name { get; } = name;
         public int Version { get; } = version;
-        // keyed by event name: one endpoint per payload name or (mapped) event type
-        public Dictionary<string, System.Action> Initializers { get; } = new();
-        public Dictionary<string, System.Action> Mutations { get; } = new();
-        public Dictionary<Type, System.Action> Projections { get; } = new();
-        public Dictionary<string, System.Action> Fields { get; } = new();
+        public Dictionary<string, EntityEndpoint> Endpoints { get; } = new();
+        public bool HasInitializers { get; set; }
     }
 
-    private readonly Dictionary<string, EntityDefinition> definitions = new();
+    private sealed class EntityEndpoint(string kind, Type type, bool streamable, IAuthorizeData[] authorization,
+        System.Action register)
+    {
+        public string Kind { get; } = kind;
+        public Type Type { get; } = type;
+        public bool Streamable { get; } = streamable;
+        public IAuthorizeData[] Authorization { get; } = authorization;
+        public System.Action Register { get; } = register;
+        public HashSet<int> Versions { get; } = new();
+    }
+
+    private readonly Dictionary<string, Dictionary<string, List<EntityEndpoint>>> definitions = new();
+    private readonly Dictionary<string, HashSet<int>> definitionVersions = new();
     private EntityDefinition? current;
+    private IEndpointRouteBuilder routeBuilder = rootRouteBuilder;
 
     public Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; } = new();
-
-    // Runs after all configured interceptors, so it observes the final method and route of every entity endpoint.
-    private readonly Interceptor entityInterceptor = new([interceptor, new RouteConflictDetector()]);
 
     public override Task EntityAddingAsync<TTemplate>(string id, string entityName, int entityVersion,
         BehaviorClass? ownerClass, BehaviorClass? parentClass, bool hasDefaultInstance)
@@ -61,9 +68,28 @@ internal class EntityVisitor(
     {
         if (IsCurrent(entityName, entityVersion))
         {
-            if (!definitions.TryGetValue(entityName, out var existing) || existing.Version < entityVersion)
+            if (!current!.HasInitializers)
             {
-                definitions[entityName] = current!;
+                current.Endpoints["event:" + Event<Initialize>.Name] =
+                    new EntityEndpoint("initializer", typeof(Initialize), false, [],
+                        () => RegisterEventEndpoint<Initialize>(entityName, [BehaviorStatus.NotInitialized]));
+            }
+
+            if (!definitions.TryGetValue(entityName, out var endpoints))
+                definitions.Add(entityName, endpoints = new());
+            if (!definitionVersions.TryGetValue(entityName, out var versions))
+                definitionVersions.Add(entityName, versions = []);
+            versions.Add(entityVersion);
+            foreach (var (key, endpoint) in current.Endpoints)
+            {
+                if (!endpoints.TryGetValue(key, out var variants))
+                    endpoints.Add(key, variants = []);
+                var existing = variants.FirstOrDefault(variant =>
+                    variant.Kind == endpoint.Kind && variant.Type == endpoint.Type &&
+                    variant.Streamable == endpoint.Streamable && SameAuthorization(variant.Authorization, endpoint.Authorization));
+                if (existing == null)
+                    variants.Add(existing = endpoint);
+                existing.Versions.Add(entityVersion);
             }
         }
 
@@ -76,16 +102,17 @@ internal class EntityVisitor(
     {
         if (IsCurrent(entityName, entityVersion))
         {
+            current!.HasInitializers = true;
             if (typeof(TInitializationEvent) == typeof(Payload))
             {
                 foreach (var eventName in eventNames)
-                    current!.Initializers[eventName] = () =>
-                        RegisterPayloadEndpoint(entityName, eventName, [BehaviorStatus.NotInitialized]);
+                    AddEventEndpoint(current, eventName, new EntityEndpoint("initializer", typeof(Payload), false, [],
+                        () => RegisterPayloadEndpoint(entityName, eventName, [BehaviorStatus.NotInitialized])));
             }
             else
             {
-                foreach (var (eventName, register) in GetMappedEndpoints<TInitializationEvent>(entityName, [BehaviorStatus.NotInitialized], null))
-                    current!.Initializers[eventName] = register;
+                foreach (var (eventName, eventType, register) in GetMappedEndpoints<TInitializationEvent>(entityName, [BehaviorStatus.NotInitialized], null))
+                    AddEventEndpoint(current, eventName, new EntityEndpoint("initializer", eventType, false, [], register));
             }
         }
 
@@ -106,13 +133,13 @@ internal class EntityVisitor(
             if (typeof(TMutationEvent) == typeof(Payload))
             {
                 foreach (var eventName in eventNames)
-                    current!.Mutations[eventName] = () =>
-                        RegisterPayloadEndpoint(entityName, eventName, [BehaviorStatus.Initialized], authorization);
+                    AddEventEndpoint(current!, eventName, new EntityEndpoint("mutation", typeof(Payload), false, authorization,
+                        () => RegisterPayloadEndpoint(entityName, eventName, [BehaviorStatus.Initialized], authorization)));
             }
             else
             {
-                foreach (var (eventName, register) in GetMappedEndpoints<TMutationEvent>(entityName, [BehaviorStatus.Initialized], authorization))
-                    current!.Mutations[eventName] = register;
+                foreach (var (eventName, eventType, register) in GetMappedEndpoints<TMutationEvent>(entityName, [BehaviorStatus.Initialized], authorization))
+                    AddEventEndpoint(current!, eventName, new EntityEndpoint("mutation", eventType, false, authorization, register));
             }
         }
 
@@ -130,8 +157,10 @@ internal class EntityVisitor(
                 .Select(property => property.GetMethod)
                 .Distinct();
             var authorization = GetAccessorAuthorization(getters);
-            current!.Projections[typeof(TProjectionTemplate)] = () =>
-                RegisterProjectionEndpoint<TProjectionTemplate>(entityName, publishScope.HasFlag(PublishScope.Self), authorization);
+            var streamable = publishScope.HasFlag(PublishScope.Self);
+            current!.Endpoints["projection:" + Event.GetName(typeof(TProjectionTemplate))] =
+                new EntityEndpoint("projection", typeof(TProjectionTemplate), streamable, authorization,
+                    () => RegisterProjectionEndpoint<TProjectionTemplate>(entityName, streamable, authorization));
         }
 
         return Task.CompletedTask;
@@ -158,18 +187,16 @@ internal class EntityVisitor(
             var getterAuthorization = GetAccessorAuthorization(properties.Select(property => property.GetMethod));
             var setterAuthorization = GetAccessorAuthorization(properties.Select(property => property.SetMethod));
 
-            current!.Fields[fieldName] = () =>
+            if (mapGetter && access.HasFlag(FieldAccess.Get))
             {
-                if (mapGetter && access.HasFlag(FieldAccess.Get))
-                {
-                    RegisterFieldGetEndpoint<TField>(entityName, fieldName, getterAuthorization);
-                }
-
-                if (mapSetter && access.HasFlag(FieldAccess.Set))
-                {
-                    RegisterFieldSetEndpoint<TField>(entityName, fieldName, setterAuthorization);
-                }
-            };
+                current!.Endpoints["field-get:" + fieldName] = new EntityEndpoint("field-get", typeof(TField), false,
+                    getterAuthorization, () => RegisterFieldGetEndpoint<TField>(entityName, fieldName, getterAuthorization));
+            }
+            if (mapSetter && access.HasFlag(FieldAccess.Set))
+            {
+                current!.Endpoints["field-set:" + fieldName] = new EntityEndpoint("field-set", typeof(TField), false,
+                    setterAuthorization, () => RegisterFieldSetEndpoint<TField>(entityName, fieldName, setterAuthorization));
+            }
         }
 
         return Task.CompletedTask;
@@ -180,26 +207,65 @@ internal class EntityVisitor(
             .SelectMany(accessor => accessor.GetCustomAttributes(inherit: true).OfType<IAuthorizeData>())
             .ToArray();
 
+    private static bool SameAuthorization(IAuthorizeData[] first, IAuthorizeData[] second)
+        => first.Select(item => (item.Policy, item.Roles, item.AuthenticationSchemes))
+            .SequenceEqual(second.Select(item => (item.Policy, item.Roles, item.AuthenticationSchemes)));
+
+    private static void AddEventEndpoint(EntityDefinition definition, string eventName, EntityEndpoint endpoint)
+    {
+        var key = "event:" + eventName;
+        if (definition.Endpoints.TryGetValue(key, out var existing) &&
+            (existing.Kind != endpoint.Kind || existing.Type != endpoint.Type ||
+             !SameAuthorization(existing.Authorization, endpoint.Authorization)))
+            throw new InvalidOperationException(
+                $"Stateflows Minimal APIs: entity '{definition.Name}' has incompatible endpoint '{key}' in version {definition.Version}.");
+        definition.Endpoints[key] = endpoint;
+    }
+
     private bool IsCurrent(string entityName, int entityVersion)
         => current != null && current.Name == entityName && current.Version == entityVersion;
 
     public void RegisterEndpoints()
     {
-        foreach (var definition in definitions.Values)
+        var standardEndpoints = new VersionedEndpointGroups<string>();
+        foreach (var (name, endpoints) in definitions)
         {
-            RegisterStandardEndpoints(definition.Name);
-
-            if (definition.Initializers.Count == 0)
+            foreach (var version in definitionVersions[name])
             {
-                RegisterEventEndpoint<Initialize>(definition.Name, [BehaviorStatus.NotInitialized]);
+                standardEndpoints.Register(name, version, rootRouteBuilder, new EntityClass(name), HateoasLinks, group =>
+                {
+                    routeBuilder = group;
+                    try
+                    {
+                        RegisterStandardEndpoints(name);
+                    }
+                    finally
+                    {
+                        routeBuilder = rootRouteBuilder;
+                    }
+                }, standardEndpoints: true);
             }
-
-            foreach (var register in definition.Initializers.Values
-                         .Concat(definition.Mutations.Values)
-                         .Concat(definition.Projections.Values)
-                         .Concat(definition.Fields.Values))
+            var groups = new VersionedEndpointGroups<(string Key, EntityEndpoint Definition)>();
+            foreach (var (key, variants) in endpoints)
             {
-                register();
+                foreach (var endpoint in variants)
+                {
+                    foreach (var version in endpoint.Versions)
+                    {
+                        groups.Register((key, endpoint), version, rootRouteBuilder, new EntityClass(name), HateoasLinks, group =>
+                        {
+                            routeBuilder = group;
+                            try
+                            {
+                                endpoint.Register();
+                            }
+                            finally
+                            {
+                                routeBuilder = rootRouteBuilder;
+                            }
+                        });
+                    }
+                }
             }
         }
     }
@@ -208,19 +274,11 @@ internal class EntityVisitor(
         => $"/{BehaviorType.Entity.ToResource()}/{entityName}/{{instance}}{suffix}";
 
     private static Dictionary<string, object> GetHeaders(bool implicitInitialization, HttpContext httpContext)
-        => implicitInitialization
-            ? new Dictionary<string, object>
-            {
-                { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = httpContext } }
-            }
-            : new Dictionary<string, object>
-            {
-                { EventHeaderNames.NoImplicitInitialization, true },
-                { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = httpContext } }
-            };
-
-    private static Dictionary<string, object> NoImplicitInitializationHeaders
-        => new() { { EventHeaderNames.NoImplicitInitialization, true } };
+    {
+        var headers = HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: !implicitInitialization);
+        headers[EventHeaderNames.HttpContext] = new HttpContextHeader() { Context = httpContext };
+        return headers;
+    }
 
     private static bool IsMappable(Type eventType)
         => !(
@@ -229,12 +287,13 @@ internal class EntityVisitor(
             eventType.IsAssignableTo(typeof(Exception))
         );
 
-    private IEnumerable<(string EventName, System.Action Register)> GetMappedEndpoints<TEvent>(string entityName,
+    private IEnumerable<(string EventName, Type EventType, System.Action Register)> GetMappedEndpoints<TEvent>(string entityName,
         BehaviorStatus[] supportedStatuses, IAuthorizeData[]? authorization)
         => typeMapper.GetMappedTypes(typeof(TEvent))
             .Distinct()
             .Select(eventType => (
                 Event.GetName(eventType),
+                eventType,
                 (System.Action)(() => RegisterEventEndpointMethod
                     .MakeGenericMethod(eventType)
                     .Invoke(this, [entityName, supportedStatuses, authorization]))
@@ -270,7 +329,7 @@ internal class EntityVisitor(
         var route = $"/{BehaviorType.Entity.ToResource()}/{entityName}";
         if (entityInterceptor.BeforeGetInstancesEndpointDefinition(behaviorClass, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(route, [method], async (IStateflowsStorage storage, ITenantAccessor tenantAccessor) =>
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(route, [method], async (IStateflowsStorage storage, ITenantAccessor tenantAccessor) =>
                 {
                     tenantAccessor.CurrentTenantId ??= "host";
                     var contextIds = await storage.GetAllContextIdsAsync([behaviorClass]);
@@ -285,7 +344,7 @@ internal class EntityVisitor(
         var statusRoute = GetRoute(entityName, "/status");
         if (entityInterceptor.BeforeEventEndpointDefinition<EntityInfoRequest>(behaviorClass, isDefaultInstance: false, ref statusMethod, ref statusRoute))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                     statusRoute,
                     [statusMethod],
                     async (
@@ -317,10 +376,11 @@ internal class EntityVisitor(
 
                         var requestResult = await behavior.RequestAsync(
                             new EntityInfoRequest(),
-                            implicitInitialization ? new Dictionary<string, object>() : NoImplicitInitializationHeaders
+                            HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: !implicitInitialization)
                         );
                         // status endpoint returns 200 regardless of entity status
-                        requestResult.Status = EventStatus.Consumed;
+                        if (requestResult.Status != EventStatus.Rejected)
+                            requestResult.Status = EventStatus.Consumed;
                         return requestResult.ToResult(statusMethod, statusRoute, [], requestResult.Response, HateoasLinks);
                     }
                 )
@@ -330,7 +390,7 @@ internal class EntityVisitor(
 
             HateoasLinks.AddLink(
                 entityName,
-                new HateoasLink() { Rel = "status", Href = statusRoute, Method = statusMethod },
+                new HateoasLink() { Rel = "status", Href = statusRoute, Method = statusMethod, IsDefaultInstance = false },
                 [BehaviorStatus.NotInitialized, BehaviorStatus.Initialized]
             );
         }
@@ -339,7 +399,7 @@ internal class EntityVisitor(
         var notificationsRoute = GetRoute(entityName, "/notifications");
         if (entityInterceptor.BeforeEventEndpointDefinition<NotificationsRequest>(behaviorClass, isDefaultInstance: false, ref notificationsMethod, ref notificationsRoute))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                     notificationsRoute,
                     [notificationsMethod],
                     async (
@@ -375,7 +435,7 @@ internal class EntityVisitor(
 
                         period ??= TimeSpan.FromSeconds(60);
                         var notifications = (await behavior.GetNotificationsAsync(names, DateTime.Now - period)).ToArray();
-                        var behaviorInfo = await behavior.GetBehaviorInfo();
+                        var behaviorInfo = await behavior.GetBehaviorInfo(httpContext);
                         var sendResult = new SendResult(EventStatus.Consumed, new EventValidation(true));
                         return sendResult.ToResult(notificationsMethod, notificationsRoute, notifications, behaviorInfo, HateoasLinks);
                     })
@@ -385,7 +445,7 @@ internal class EntityVisitor(
 
             HateoasLinks.AddLink(
                 entityName,
-                new HateoasLink() { Rel = "notifications", Href = notificationsRoute, Method = notificationsMethod },
+                new HateoasLink() { Rel = "notifications", Href = notificationsRoute, Method = notificationsMethod, IsDefaultInstance = false },
                 [BehaviorStatus.Initialized]
             );
         }
@@ -394,12 +454,13 @@ internal class EntityVisitor(
         var resetRoute = GetRoute(entityName);
         if (entityInterceptor.BeforeEventEndpointDefinition<Reset>(behaviorClass, isDefaultInstance: false, ref resetMethod, ref resetRoute))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                     resetRoute,
                     [resetMethod],
                     async (
                         string instance,
-                        IBehaviorLocator locator
+                        IBehaviorLocator locator,
+                        HttpContext httpContext
                     ) =>
                     {
                         if (!locator.TryLocateBehavior(new EntityClass(entityName).ToId(instance), out var behavior))
@@ -407,8 +468,8 @@ internal class EntityVisitor(
                             return Results.NotFound();
                         }
 
-                        var sendResult = await behavior.ResetAsync();
-                        var behaviorInfo = await behavior.GetBehaviorInfo();
+                        var sendResult = await behavior.ResetAsync(headers: HttpBehaviorVersion.Headers(httpContext));
+                        var behaviorInfo = await behavior.GetBehaviorInfo(httpContext);
                         return sendResult.ToResult(resetMethod, resetRoute, [], behaviorInfo, HateoasLinks);
                     }
                 )
@@ -418,7 +479,7 @@ internal class EntityVisitor(
 
             HateoasLinks.AddLink(
                 entityName,
-                new HateoasLink() { Rel = "reset", Href = resetRoute, Method = resetMethod },
+                new HateoasLink() { Rel = "reset", Href = resetRoute, Method = resetMethod, IsDefaultInstance = false },
                 [BehaviorStatus.Initialized]
             );
         }
@@ -462,7 +523,7 @@ internal class EntityVisitor(
 
         // Only projections published to the entity itself can be watched, so only they accept the "stream" parameter.
         var routeHandlerBuilder = streamable
-            ? routeBuilder.MapMethods(
+            ? routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 (
@@ -474,7 +535,7 @@ internal class EntityVisitor(
                     [FromQuery] bool stream = false
                 ) => HandleAsync(httpContext, serviceProvider, instance, locator, implicitInitialization, stream)
             )
-            : routeBuilder.MapMethods(
+            : routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 (
@@ -494,7 +555,7 @@ internal class EntityVisitor(
 
         HateoasLinks.AddLink(
             entityName,
-            new HateoasLink() { Rel = Utils.GetEventName<TProjection>(), Href = route, Method = method },
+            new HateoasLink() { Rel = Utils.GetEventName<TProjection>(), Href = route, Method = method, IsDefaultInstance = false },
             [BehaviorStatus.Initialized]
         );
     }
@@ -532,7 +593,7 @@ internal class EntityVisitor(
         var requestResult = await behavior.RequestAsync(new ProjectionRequest<TProjection>(), GetHeaders(implicitInitialization, httpContext));
         if (requestResult.Status != EventStatus.Consumed)
         {
-            var behaviorInfo = await behavior.GetBehaviorInfo();
+            var behaviorInfo = await behavior.GetBehaviorInfo(httpContext);
             return requestResult.ToResult(method, route, [], behaviorInfo, hateoasLinks);
         }
 
@@ -555,7 +616,7 @@ internal class EntityVisitor(
             return;
         }
 
-        var routeHandlerBuilder = routeBuilder.MapMethods(
+        var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
@@ -585,7 +646,7 @@ internal class EntityVisitor(
 
         HateoasLinks.AddLink(
             entityName,
-            new HateoasLink() { Rel = fieldName.ToCamelCase(), Href = route, Method = method },
+            new HateoasLink() { Rel = fieldName.ToCamelCase(), Href = route, Method = method, IsDefaultInstance = false },
             [BehaviorStatus.Initialized]
         );
     }
@@ -600,7 +661,7 @@ internal class EntityVisitor(
             return;
         }
 
-        var routeHandlerBuilder = routeBuilder.MapMethods(
+        var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
@@ -631,7 +692,7 @@ internal class EntityVisitor(
 
         HateoasLinks.AddLink(
             entityName,
-            new HateoasLink() { Rel = fieldName.ToCamelCase(), Href = route, Method = method },
+            new HateoasLink() { Rel = fieldName.ToCamelCase(), Href = route, Method = method, IsDefaultInstance = false },
             [BehaviorStatus.Initialized]
         );
     }
@@ -646,36 +707,4 @@ internal class EntityVisitor(
         { }
     }
 
-    /// <summary>
-    /// Fails endpoint mapping when two entity endpoints resolve to the same HTTP method and route
-    /// (f.e. a field named "Status" and the standard status endpoint).
-    /// </summary>
-    private sealed class RouteConflictDetector : EndpointDefinitionInterceptor
-    {
-        private readonly Dictionary<string, string> routes = new(StringComparer.OrdinalIgnoreCase);
-
-        private void Register(string method, string route, string description)
-        {
-            var key = $"{method} {route}";
-            if (routes.TryGetValue(key, out var existing))
-            {
-                throw new InvalidOperationException(
-                    $"Stateflows Minimal APIs: endpoint {key} for {description} conflicts with endpoint for {existing}. Change the route of one of them using endpoint configuration or an interceptor.");
-            }
-
-            routes.Add(key, description);
-        }
-
-        public override bool BeforeEventEndpointDefinition<TEvent>(BehaviorClass behaviorClass, bool isDefaultInstance, ref string method, ref string route)
-        {
-            Register(method, route, $"{behaviorClass.Type} '{behaviorClass.Name}' event '{Event<TEvent>.Name}'");
-            return true;
-        }
-
-        public override bool BeforeGetInstancesEndpointDefinition(BehaviorClass behaviorClass, ref string method, ref string route)
-        {
-            Register(method, route, $"{behaviorClass.Type} '{behaviorClass.Name}' instances");
-            return true;
-        }
-    }
 }

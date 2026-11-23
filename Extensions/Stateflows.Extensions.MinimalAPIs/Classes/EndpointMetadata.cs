@@ -13,6 +13,7 @@ public class EndpointMetadata
     public string Pattern { get; set; }
     /// <summary>Gets or sets whether the handler declares a Stateflows endpoint context parameter.</summary>
     public bool RequireContext { get; set; }
+    internal Func<int, string, Stateflows.Activities.NodeType>? ActivityNodeType { get; set; }
     /// <summary>Gets or sets operation links and their supported lifecycle statuses by scope.</summary>
     public Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; set; }
     

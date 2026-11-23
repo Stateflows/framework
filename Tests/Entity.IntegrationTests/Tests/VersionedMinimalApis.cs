@@ -1,0 +1,873 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Stateflows.Actions;
+using Stateflows.Activities;
+using Stateflows.Common;
+using Stateflows.Common.Context;
+using Stateflows.Common.Interfaces;
+using Stateflows.Entities;
+using Stateflows.Entities.Attributes;
+using Stateflows.Entities.Enums;
+using Stateflows.Extensions.MinimalAPIs;
+using Stateflows.Extensions.MinimalAPIs.Interfaces;
+using Stateflows.Payloads;
+using Stateflows.StateMachines;
+
+namespace Entity.IntegrationTests.Tests;
+
+public sealed class VersionedOldEvent;
+public sealed class VersionedNewEvent;
+public sealed class VersionedSharedEvent;
+public sealed class VersionedRoleEvent;
+
+public sealed class VersionedOldAction : IActionEndpoints
+{
+    public Task ExecuteAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    public static void RegisterEndpoints(IEndpointsBuilder endpoints) => endpoints.AddGet("/old-action", () => "old");
+}
+
+public sealed class VersionedNewAction : IActionEndpoints
+{
+    public Task ExecuteAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    public static void RegisterEndpoints(IEndpointsBuilder endpoints) => endpoints.AddGet("/new-action", () => "new");
+}
+
+public interface IVersionedEntityV1
+{
+    [Field(FieldAccess.Get)]
+    int OldValue { get; set; }
+
+    [Field(FieldAccess.Get)]
+    int SharedValue { get; set; }
+}
+
+public interface IVersionedEntityV2
+{
+    [Field(FieldAccess.Get)]
+    int NewValue { get; set; }
+
+    [Field(FieldAccess.Get)]
+    int SharedValue { get; set; }
+}
+
+public interface IVersionedEntityConflict
+{
+    [Field(FieldAccess.Get)]
+    string SharedValue { get; set; }
+}
+
+public interface IVersionRulesHiddenInitializer
+{
+    [Initializer]
+    void Initialize(HiddenApiMutation @event) { }
+}
+
+[TestClass]
+public class VersionedMinimalApis
+{
+    [TestMethod]
+    public async Task VersionRulesSplitRoutesAndKeepLinksAndOpenApiVersionSpecific()
+    {
+        System.Action<IEndpointsBuilder> custom = endpoints =>
+        {
+            endpoints.AddGet("/policy", () => "policy");
+            endpoints.AddMethods("/any", [], () => "any");
+        };
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddOpenApi();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime()
+            .AddDefaultInstance(new StateMachineClass("version-rules"))
+            .AddPayloads(payloads => payloads.AddPayload("rulesPayload", _ => { }))
+            .AddStateMachines(m => m
+                .AddStateMachine("version-rules", 1, s => s.AddEndpoints(custom)
+                    .AddInitialState("start", state => state
+                        .AddInternalTransition<VersionedSharedEvent>(_ => { })
+                        .AddInternalTransition<VersionedOldEvent>(_ => { })
+                        .AddInternalPayloadTransition(["rulesPayload"])))
+                .AddStateMachine("version-rules", 2, s => s.AddEndpoints(custom)
+                    .AddInitialState("start", state => state
+                        .AddInternalTransition<VersionedSharedEvent>(_ => { })
+                        .AddInternalTransition<VersionedOldEvent>(_ => { })
+                        .AddInternalPayloadTransition(["rulesPayload"])))));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints(api => api.ConfigureStateMachines(m =>
+            m.ConfigureStateMachine("version-rules", behavior =>
+            {
+                behavior.ConfigureVersions([1], selected => selected
+                    .ConfigureEventEndpoint<VersionedSharedEvent>(endpoint =>
+                        endpoint.UpdateRoute(route => route.Replace("/versionedSharedEvent", "/legacy-event")))
+                    .ConfigureEventEndpoint("rulesPayload", endpoint => endpoint.Disable())
+                    .ConfigureCustomEndpoints(endpoint =>
+                        endpoint.UpdateRoute(route => route.Replace("/policy", "/legacy-policy")))
+                    .ConfigureEventEndpoint<StateMachineInfoRequest>(endpoint =>
+                        endpoint.UpdateRoute(route => route.Replace("/status", "/legacy-status"))));
+                behavior.ConfigureEventEndpoint<VersionedOldEvent>(endpoint => endpoint.Disable());
+            })));
+        app.MapOpenApi();
+        await app.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(15) };
+        var root = "/stateflows/stateMachines/version-rules";
+        foreach (var (version, instance) in new[] { (1, "old"), (2, "new") })
+        {
+            http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+            http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, version.ToString());
+            var status = version == 1 ? "/legacy-status" : "/status";
+            var links = await GetLinkPaths(http, root + "/" + instance + status + "?implicitInitialization=true");
+            CollectionAssert.Contains(links, root + "/" + instance + (version == 1 ? "/legacy-policy" : "/policy"));
+            CollectionAssert.DoesNotContain(links, root + "/" + instance + (version == 1 ? "/policy" : "/legacy-policy"));
+            Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync(root + "/" + instance + "/any")).StatusCode);
+            Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync(root + "/" + instance +
+                (version == 1 ? "/legacy-event" : "/versionedSharedEvent"), new { @event = new { } })).StatusCode);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await http.PostAsJsonAsync(root + "/" + instance +
+                (version == 1 ? "/versionedSharedEvent" : "/legacy-event"), new { @event = new { } })).StatusCode);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await http.PostAsJsonAsync(root + "/" + instance +
+                "/versionedOldEvent", new { @event = new { } })).StatusCode);
+            Assert.AreEqual(version == 1 ? HttpStatusCode.NotFound : HttpStatusCode.OK,
+                (await http.PostAsJsonAsync(root + "/" + instance + "/rulesPayload", new { @event = new { } })).StatusCode);
+        }
+
+        using var document = JsonDocument.Parse(await http.GetStringAsync("/openapi/v1.json"));
+        var paths = document.RootElement.GetProperty("paths");
+        foreach (var prefix in new[] { root, root + "/{instance}" })
+        {
+            foreach (var (suffix, method, version) in new[]
+                     {
+                         ("/legacy-event", "post", 1), ("/versionedSharedEvent", "post", 2),
+                         ("/legacy-policy", "get", 1), ("/policy", "get", 2),
+                         ("/legacy-status", "get", 1), ("/status", "get", 2), ("/rulesPayload", "post", 2)
+                     })
+            {
+                var header = paths.GetProperty(prefix + suffix).GetProperty(method).GetProperty("parameters")
+                    .EnumerateArray().Single(parameter => parameter.GetProperty("name").GetString() == EventHeaderNames.BehaviorVersion);
+                CollectionAssert.AreEqual(new[] { version },
+                    header.GetProperty("schema").GetProperty("enum").EnumerateArray().Select(value => value.GetInt32()).ToArray());
+            }
+        }
+    }
+
+    [TestMethod]
+    public async Task VersionRulesHideClassWideDisabledVersionsAcrossFamiliesWithoutLeakingScopes()
+    {
+        var selectedVersions = new[] { 2, 2 };
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime()
+            .AddStateMachines(m => m
+                .AddStateMachine("filtered", 1, s => s.AddInitialState("start"))
+                .AddStateMachine("filtered", 2, s => s.AddInitialState("start"))
+                .AddStateMachine("hidden", 1, s => s.AddInitialState("start")))
+            .AddActivities(a => a
+                .AddActivity("filtered", 1, activity => activity.AddInputPin<int>(_ => { }))
+                .AddActivity("filtered", 2, activity => activity.AddInputPin<string>(_ => { })))
+            .AddActions(a => a
+                .AddAction("filtered", 1, _ => Task.CompletedTask)
+                .AddAction("filtered", 2, _ => Task.CompletedTask))
+            .AddEntities(e => e.AddEntity<IVersionedEntityV1>("filtered", 1).AddEntity<IVersionedEntityV2>("filtered", 2)));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints(api => api
+            .ConfigureStateMachines(m => m
+                .ConfigureStateMachine("filtered", behavior =>
+                {
+                    behavior.ConfigureVersions(selectedVersions, selected => selected.Disable());
+                    behavior.ConfigureVersions([1], selected => selected.ConfigureVersions([2], nested => nested.Disable()));
+                })
+                .ConfigureStateMachine("hidden", behavior => behavior.ConfigureVersions([1], selected => selected.Disable())))
+            .ConfigureActivities(a => a.ConfigureActivity("filtered", behavior => behavior.ConfigureVersions([2], selected => selected.Disable())))
+            .ConfigureActions(a => a.ConfigureAction("filtered", behavior => behavior.ConfigureVersions([2], selected => selected.Disable())))
+            .ConfigureEntities(e => e.ConfigureEntity("filtered", behavior => behavior.ConfigureVersions([2], selected => selected.Disable()))));
+        Array.Fill(selectedVersions, 1);
+        await app.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(15) };
+        foreach (var family in new[] { "stateMachines", "activities", "actions", "entities" })
+        {
+            foreach (var discovery in new[] { "/stateflows/classes", "/stateflows/classes/" + family })
+            {
+                using var classes = JsonDocument.Parse(await http.GetStringAsync(discovery));
+                Assert.IsFalse(classes.RootElement.EnumerateArray().Any(item => item.GetProperty("name").GetString() == "hidden"));
+                foreach (var item in classes.RootElement.EnumerateArray())
+                    CollectionAssert.AreEqual(new[] { 1 }, item.GetProperty("versions").EnumerateArray().Select(value => value.GetInt32()).ToArray());
+            }
+            http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+            http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "1");
+            Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync($"/stateflows/{family}/filtered/old/status")).StatusCode, family);
+            http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+            http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "2");
+            Assert.AreEqual(HttpStatusCode.NotFound, (await http.GetAsync($"/stateflows/{family}/filtered/new/status")).StatusCode, family);
+        }
+    }
+
+    [TestMethod]
+    public async Task VersionRulesSplitActivityPinsActionsAndIncompatibleEntityFields()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime()
+            .AddDefaultInstance(new ActivityClass("split"))
+            .AddActivities(a => a
+                .AddActivity("split", 1, activity => activity.AddInputPin<int>(_ => { }))
+                .AddActivity("split", 2, activity => activity.AddInputPin<int>(_ => { })))
+            .AddActions(a => a
+                .AddAction("split", 1, _ => Task.CompletedTask, options => options.AddConsumedEvent<VersionedSharedEvent>())
+                .AddAction("split", 2, _ => Task.CompletedTask, options => options.AddConsumedEvent<VersionedSharedEvent>()))
+            .AddEntities(e => e.AddEntity<IVersionedEntityV1>("split", 1).AddEntity<IVersionedEntityConflict>("split", 2)));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints(api => api
+            .ConfigureActivities(a => a.ConfigureActivity("split", behavior => behavior
+                .ConfigureVersions([1], selected => selected.ConfigureStandardInstances(instances => instances
+                    .ConfigureEventEndpoint<TokensInput<int>>(endpoint => endpoint.UpdateRoute(route =>
+                        route.Replace("/input/int32", "/input/legacy-int32")))))))
+            .ConfigureActions(a => a.ConfigureAction("split", behavior => behavior.ConfigureVersions([1], selected => selected
+                .ConfigureEventEndpoint<VersionedSharedEvent>(endpoint => endpoint.UpdateRoute(route =>
+                    route.Replace("/versionedSharedEvent", "/legacy-event"))))))
+            .ConfigureEntities(e => e.ConfigureEntity("split", behavior => behavior.ConfigureVersions([1], selected => selected
+                .ConfigureAllEventEndpoints(endpoint => endpoint.UpdateRoute(route => "/legacy" + route))))));
+        await app.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(15) };
+        foreach (var (version, instance) in new[] { (1, "old"), (2, "new") })
+        {
+            http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+            http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, version.ToString());
+            var activity = $"/stateflows/activities/split/{instance}/input/";
+            Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync(activity +
+                (version == 1 ? "legacy-int32" : "int32"), new { tokens = new[] { 1 } })).StatusCode);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await http.PostAsJsonAsync(activity +
+                (version == 1 ? "int32" : "legacy-int32"), new { tokens = new[] { 1 } })).StatusCode);
+            var action = $"/stateflows/actions/split/{instance}";
+            Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync(action +
+                (version == 1 ? "/legacy-event" : "/versionedSharedEvent"), new { @event = new { } })).StatusCode);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await http.PostAsJsonAsync(action +
+                (version == 1 ? "/versionedSharedEvent" : "/legacy-event"), new { @event = new { } })).StatusCode);
+            var entity = $"/entities/split/{instance}/sharedValue?implicitInitialization=true";
+            Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows" + (version == 1 ? "/legacy" : "") + entity)).StatusCode);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await http.GetAsync("/stateflows" + (version == 1 ? "" : "/legacy") + entity)).StatusCode);
+        }
+
+        http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+        http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "2");
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync("/stateflows/activities/split/input/int32", new { tokens = new[] { 1 } })).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task VersionRulesValidateSelectionsAndRestoreScopesAfterExceptions()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(m => m
+            .AddStateMachine("validation", 1, s => s.AddInitialState("start"))
+            .AddStateMachine("validation", 2, s => s.AddInitialState("start")))
+            .AddEntities(e => e.AddEntity<IVersionRulesHiddenInitializer>("hidden-initializer", 1)
+                .AddEntity<IVersionRulesHiddenInitializer>("hidden-initializer", 2)));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints(api => api.ConfigureStateMachines(m => m.ConfigureStateMachine("validation", behavior =>
+        {
+            Assert.ThrowsExactly<ArgumentNullException>(() => behavior.ConfigureVersions(null!, _ => { }));
+            Assert.ThrowsExactly<ArgumentNullException>(() => behavior.ConfigureVersions([1], null!));
+            Assert.ThrowsExactly<ArgumentException>(() => behavior.ConfigureVersions([], _ => { }));
+            Assert.ThrowsExactly<ArgumentException>(() => behavior.ConfigureVersions([0], _ => { }));
+            Assert.ThrowsExactly<InvalidOperationException>(() => behavior.ConfigureVersions([1], selected =>
+            {
+                selected.ConfigureEventEndpoint<Reset>(endpoint => endpoint.Disable());
+                throw new InvalidOperationException("test");
+            }));
+            behavior.ConfigureEventEndpoint<StateMachineInfoRequest>(endpoint => endpoint.UpdateRoute(route => route.Replace("/status", "/info")));
+        })).ConfigureEntities(e => e.ConfigureEntity("hidden-initializer", behavior => behavior.ConfigureVersions([1], selected => selected
+            .ConfigureAllEventEndpoints(endpoint => endpoint.UpdateRoute(route => "/v1" + route))))));
+        var routes = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>().Select(endpoint => endpoint.RoutePattern.RawText).ToArray();
+        CollectionAssert.Contains(routes, "/stateflows/stateMachines/validation/{instance}/info");
+        CollectionAssert.DoesNotContain(routes, "/stateflows/stateMachines/validation/{instance}/status");
+        CollectionAssert.Contains(routes, "/stateflows/v1/entities/hidden-initializer/{instance}/status");
+        CollectionAssert.Contains(routes, "/stateflows/entities/hidden-initializer/{instance}/status");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task VersionRulesShareCompatibleConventionsAndRejectIncompatibleOnes(bool compatible)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(m => m
+            .AddStateMachine("conventions", 1, s => s.AddInitialState("start", state => state.AddInternalTransition<VersionedSharedEvent>(_ => { })))
+            .AddStateMachine("conventions", 2, s => s.AddInitialState("start", state => state.AddInternalTransition<VersionedSharedEvent>(_ => { })))));
+        await using var app = builder.Build();
+        System.Action<IEndpointConventionBuilder> common = endpoint => endpoint.WithMetadata("version-convention");
+        System.Action<IMinimalAPIsBuilder> configure = api => api.ConfigureStateMachines(m =>
+            m.ConfigureStateMachine("conventions", behavior => behavior
+                .ConfigureVersions([1], selected => selected.ConfigureEventEndpoint<StateMachineInfoRequest>(endpoint => endpoint.ConfigureHandler(common)))
+                .ConfigureVersions([2], selected => selected.ConfigureEventEndpoint<StateMachineInfoRequest>(endpoint =>
+                    endpoint.ConfigureHandler(compatible ? common : endpoint => endpoint.WithMetadata("different-convention"))))));
+        if (!compatible)
+        {
+            var error = Assert.ThrowsExactly<InvalidOperationException>(() => app.MapStateflowsMinimalAPIsEndpoints(configure));
+            StringAssert.Contains(error.Message, "incompatible handler conventions");
+            return;
+        }
+
+        app.MapStateflowsMinimalAPIsEndpoints(configure);
+        var route = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>().Single(endpoint => endpoint.RoutePattern.RawText ==
+                "/stateflows/stateMachines/conventions/{instance}/status");
+        Assert.AreEqual(1, route.Metadata.OfType<string>().Count(value => value == "version-convention"));
+    }
+
+    [TestMethod]
+    public async Task ClassesEndpointsListSortedDistinctDefinitionVersionsForEveryFamily()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime()
+            .AddStateMachines(m => m
+                .AddStateMachine("discovery-machine", 3, s => s.AddInitialState("start"))
+                .AddStateMachine("discovery-machine", 1, s => s.AddInitialState("start")))
+            .AddActivities(a => a
+                .AddActivity("discovery-activity", 3, a => a.AddInputPin<string>(_ => { }))
+                .AddActivity("discovery-activity", 1, a => a.AddInputPin<int>(_ => { })))
+            .AddActions(a => a
+                .AddAction("discovery-action", 3, _ => Task.CompletedTask)
+                .AddAction("discovery-action", 1, _ => Task.CompletedTask))
+            .AddEntities(e => e
+                .AddEntity<IVersionedEntityV2>("discovery-entity", 3)
+                .AddEntity<IVersionedEntityV1>("discovery-entity", 1)));
+        var remote = new DiscoveryProvider(new StateMachineClass("discovery-machine"), [3, 2, 2]);
+        builder.Services.AddSingleton<IBehaviorProvider>(remote);
+        builder.Services.AddSingleton<IBehaviorProvider>(new UnversionedDiscoveryProvider());
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        await app.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(15) };
+        using var all = JsonDocument.Parse(await http.GetStringAsync("/stateflows/classes"));
+
+        foreach (var (family, type, name, versions) in new[]
+                 {
+                     ("stateMachines", BehaviorType.StateMachine, "discovery-machine", new[] { 1, 2, 3 }),
+                     ("activities", BehaviorType.Activity, "discovery-activity", new[] { 1, 3 }),
+                     ("actions", BehaviorType.Action, "discovery-action", new[] { 1, 3 }),
+                     ("entities", BehaviorType.Entity, "discovery-entity", new[] { 1, 3 })
+                 })
+        {
+            using var filtered = JsonDocument.Parse(await http.GetStringAsync("/stateflows/classes/" + family));
+            Assert.IsTrue(filtered.RootElement.EnumerateArray().All(item => item.GetProperty("type").GetString() == type));
+            foreach (var document in new[] { all, filtered })
+            {
+                var entry = document.RootElement.EnumerateArray().Single(item =>
+                    item.GetProperty("type").GetString() == type && item.GetProperty("name").GetString() == name);
+                CollectionAssert.AreEqual(versions, entry.GetProperty("versions").EnumerateArray().Select(value => value.GetInt32()).ToArray());
+            }
+        }
+
+        var unknown = all.RootElement.EnumerateArray().Single(item => item.GetProperty("name").GetString() == "unversioned");
+        Assert.AreEqual(0, unknown.GetProperty("versions").GetArrayLength());
+
+        remote.Versions = [5, 2];
+        using var refreshed = JsonDocument.Parse(await http.GetStringAsync("/stateflows/classes/stateMachines"));
+        var updated = refreshed.RootElement.EnumerateArray().Single(item => item.GetProperty("name").GetString() == "discovery-machine");
+        CollectionAssert.AreEqual(new[] { 1, 2, 3, 5 }, updated.GetProperty("versions").EnumerateArray().Select(value => value.GetInt32()).ToArray());
+    }
+
+    private sealed class DiscoveryProvider(BehaviorClass behaviorClass, int[] versions) : IBehaviorProvider, IVersionedBehaviorProvider
+    {
+        public int[] Versions { get; set; } = versions;
+        public bool IsLocal => false;
+        public IEnumerable<BehaviorClass> BehaviorClasses => [behaviorClass];
+        public IReadOnlyDictionary<BehaviorClass, int[]> BehaviorVersions => new Dictionary<BehaviorClass, int[]> { [behaviorClass] = Versions };
+        public event Stateflows.Common.Utilities.ActionAsync<IBehaviorProvider>? BehaviorClassesChanged { add { } remove { } }
+        public bool TryProvideBehavior(BehaviorId id, out IBehavior behavior)
+        {
+            behavior = null!;
+            return false;
+        }
+    }
+
+    private sealed class UnversionedDiscoveryProvider : IBehaviorProvider
+    {
+        public bool IsLocal => false;
+        public IEnumerable<BehaviorClass> BehaviorClasses => [new BehaviorClass("Custom", "unversioned")];
+        public event Stateflows.Common.Utilities.ActionAsync<IBehaviorProvider>? BehaviorClassesChanged { add { } remove { } }
+        public bool TryProvideBehavior(BehaviorId id, out IBehavior behavior)
+        {
+            behavior = null!;
+            return false;
+        }
+    }
+
+    [TestMethod]
+    public async Task EventHeadersSelectVersionAndRejectConflicts()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime()
+            .AddStateMachines(m => m
+                .AddStateMachine("header-machine", 1, s => s.AddInitialState("start"))
+                .AddStateMachine("header-machine", 2, s => s.AddInitialState("start")))
+            .AddActivities(a => a
+                .AddActivity("header-activity", 1, a => a.AddInputPin<int>(_ => { }))
+                .AddActivity("header-activity", 2, a => a.AddInputPin<string>(_ => { })))
+            .AddActions(a => a
+                .AddAction("header-action", 1, _ => Task.CompletedTask)
+                .AddAction("header-action", 2, _ => Task.CompletedTask))
+            .AddEntities(e => e
+                .AddEntity<IVersionedEntityV1>("header-entity", 1)
+                .AddEntity<IVersionedEntityV2>("header-entity", 2)));
+        await using var app = builder.Build();
+        await app.StartAsync();
+        using var scope = app.Services.CreateScope();
+        var locator = scope.ServiceProvider.GetRequiredService<IBehaviorLocator>();
+        foreach (var behaviorClass in new BehaviorClass[]
+                 {
+                     new StateMachineClass("header-machine"), new ActivityClass("header-activity"),
+                     new ActionClass("header-action"), new EntityClass("header-entity")
+                 })
+        {
+            Assert.IsTrue(locator.TryLocateBehavior(behaviorClass.ToId("pinned"), out var behavior));
+            var header = new Dictionary<string, object> { [EventHeaderNames.BehaviorVersion] = 1 };
+            var preview = await behavior.GetStatusAsync(new Dictionary<string, object>
+            {
+                [EventHeaderNames.BehaviorVersion] = 1,
+                [EventHeaderNames.NoImplicitInitialization] = true
+            });
+            Assert.AreEqual(1, preview.Response.DefinitionVersion, behaviorClass.ToString());
+            var expectedInitialization = behaviorClass.Type == BehaviorType.Action ? EventStatus.Consumed : EventStatus.Initialized;
+            Assert.AreEqual(expectedInitialization, (await behavior.SendAsync(new Initialize(), header)).Status, behaviorClass.ToString());
+            Assert.AreEqual(1, (await behavior.GetStatusAsync()).Response.DefinitionVersion, behaviorClass.ToString());
+            Assert.AreEqual(EventStatus.Rejected, (await behavior.SendAsync(new Initialize(),
+                new Dictionary<string, object> { [EventHeaderNames.BehaviorVersion] = 2 })).Status, behaviorClass.ToString());
+            Assert.AreEqual(1, (await behavior.GetStatusAsync()).Response.DefinitionVersion, behaviorClass.ToString());
+
+            Assert.IsTrue(locator.TryLocateBehavior(behaviorClass.ToId("invalid"), out var invalid));
+            foreach (var value in new object[] { 0, -1, "bad", 99 })
+                Assert.AreEqual(EventStatus.Rejected, (await invalid.SendAsync(new Initialize(),
+                    new Dictionary<string, object> { [EventHeaderNames.BehaviorVersion] = value })).Status, behaviorClass.ToString());
+            Assert.AreEqual(expectedInitialization, (await invalid.SendAsync(new Initialize())).Status, behaviorClass.ToString());
+            Assert.AreEqual(2, (await invalid.GetStatusAsync()).Response.DefinitionVersion, behaviorClass.ToString());
+
+            Assert.IsTrue(locator.TryLocateBehavior(behaviorClass.ToId("preview"), out var previewBehavior));
+            Assert.AreEqual(1, (await previewBehavior.GetStatusAsync(new Dictionary<string, object>
+            {
+                [EventHeaderNames.BehaviorVersion] = 1,
+                [EventHeaderNames.NoImplicitInitialization] = true
+            })).Response.DefinitionVersion);
+            Assert.AreEqual(expectedInitialization, (await previewBehavior.SendAsync(new Initialize())).Status);
+            Assert.AreEqual(2, (await previewBehavior.GetStatusAsync()).Response.DefinitionVersion);
+        }
+    }
+
+    [TestMethod]
+    public async Task HttpHeaderSelectsVersionBeforeMappingAndRejectsMismatches()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime()
+            .AddStateMachines(m => m
+                .AddStateMachine("http-header", 1, s => s
+                    .AddInitialState("start", state => state.AddTransition<VersionedOldEvent>("end")).AddState("end"))
+                .AddStateMachine("http-header", 2, s => s
+                    .AddInitialState("start", state => state.AddTransition<VersionedNewEvent>("end")).AddState("end")))
+            .AddActivities(a => a
+                .AddActivity("http-header-activity", 1, a => a.AddInputPin<int>(_ => { }))
+                .AddActivity("http-header-activity", 2, a => a.AddInputPin<string>(_ => { })))
+            .AddActions(a => a
+                .AddAction("http-header-action", 1, _ => Task.CompletedTask)
+                .AddAction("http-header-action", 2, _ => Task.CompletedTask))
+            .AddEntities(e => e
+                .AddEntity<IVersionedEntityV1>("http-header-entity", 1)
+                .AddEntity<IVersionedEntityV2>("http-header-entity", 2)));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        await app.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(15) };
+        http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "1");
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync("/stateflows/stateMachines/http-header/a/versionedOldEvent", new { @event = new { } })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync("/stateflows/activities/http-header-activity/a/input/int32", new { tokens = new[] { 1 } })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsync("/stateflows/actions/http-header-action/a/initialize", null)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows/entities/http-header-entity/a/oldValue?implicitInitialization=true")).StatusCode);
+        http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+        http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "2");
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.PostAsJsonAsync("/stateflows/stateMachines/http-header/a/versionedNewEvent", new { @event = new { } })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.PostAsJsonAsync("/stateflows/activities/http-header-activity/a/input/string", new { tokens = new[] { "wrong" } })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.PostAsync("/stateflows/actions/http-header-action/a/initialize", null)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.GetAsync("/stateflows/entities/http-header-entity/a/sharedValue")).StatusCode);
+        http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+        http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "invalid");
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.GetAsync("/stateflows/stateMachines/http-header/new/status")).StatusCode);
+        http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+        http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "99");
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.GetAsync("/stateflows/stateMachines/http-header/new/status")).StatusCode);
+        http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+        http.DefaultRequestHeaders.TryAddWithoutValidation(EventHeaderNames.BehaviorVersion, new[] { "1", "2" });
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.GetAsync("/stateflows/stateMachines/http-header/new/status")).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task ResetModesAndForcedResetHonorVersionPin()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(m => m
+            .AddStateMachine("reset-version", 1, s => s.AddInitialState("start"))
+            .AddStateMachine("reset-version", 2, s => s.AddInitialState("start"))));
+        await using var app = builder.Build();
+        await app.StartAsync();
+        using var scope = app.Services.CreateScope();
+        var locator = scope.ServiceProvider.GetRequiredService<IBehaviorLocator>();
+        Assert.IsTrue(locator.TryLocateBehavior(new BehaviorId(BehaviorType.StateMachine, "reset-version", "a"), out var behavior));
+        var old = new Dictionary<string, object> { [EventHeaderNames.BehaviorVersion] = 1 };
+        Assert.AreEqual(EventStatus.Initialized, (await behavior.SendAsync(new Initialize(), old)).Status);
+        Assert.AreEqual(EventStatus.Consumed, (await behavior.ResetAsync(ResetMode.KeepVersionAndSubscriptions, old)).Status);
+        Assert.AreEqual(1, (await behavior.GetStatusAsync(new Dictionary<string, object> { [EventHeaderNames.NoImplicitInitialization] = true })).Response.DefinitionVersion);
+        Assert.AreEqual(EventStatus.Initialized, (await behavior.SendAsync(new Initialize(), old)).Status);
+        var wrongForced = new Dictionary<string, object>
+        {
+            [EventHeaderNames.BehaviorVersion] = 2,
+            [EventHeaderNames.ForcedReset] = true
+        };
+        Assert.AreEqual(EventStatus.Rejected, (await behavior.SendAsync(new Initialize(), wrongForced)).Status);
+        Assert.AreEqual(1, (await behavior.GetStatusAsync()).Response.DefinitionVersion);
+        Assert.AreEqual(EventStatus.Consumed, (await behavior.ResetAsync(ResetMode.Full, old)).Status);
+        Assert.AreEqual(EventStatus.Initialized, (await behavior.SendAsync(new Initialize())).Status);
+        Assert.AreEqual(2, (await behavior.GetStatusAsync()).Response.DefinitionVersion);
+        Assert.AreEqual(EventStatus.Consumed, (await behavior.ResetAsync()).Status);
+        Assert.AreEqual(EventStatus.Initialized, (await behavior.SendAsync(new Initialize(), old)).Status);
+        Assert.AreEqual(EventStatus.Initialized, (await behavior.SendAsync(new Initialize(),
+            new Dictionary<string, object> { [EventHeaderNames.ForcedReset] = true })).Status);
+        Assert.AreEqual(2, (await behavior.GetStatusAsync()).Response.DefinitionVersion);
+    }
+
+    [TestMethod]
+    public async Task VersionsExposeOnlyTheirOwnEndpointsAndShareStandardRoutes()
+    {
+        System.Action<IEndpointsBuilder> sharedEndpoints = endpoints =>
+        {
+            endpoints.AddGet("/shared-custom", () => "shared").WithDescription("Shared custom endpoint.");
+            endpoints.AddGet("/context", (IBehaviorEndpointContext context) => context.Response());
+        };
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddOpenApi();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime()
+            .AddDefaultInstance(new StateMachineClass("versioned-http-machine"))
+            .AddDefaultInstance(new ActivityClass("versioned-http-activity"))
+            .AddPayloads(payloads => payloads
+                .AddPayload("oldPin", _ => { })
+                .AddPayload("newPin", _ => { })
+                .AddPayload("sharedPin", _ => { }))
+            .AddStateMachines(m => m
+                .AddStateMachine("versioned-http-machine", 1, s => s
+                    .AddEndpoints(e => e.AddGet("/old-custom", () => "old"))
+                    .AddEndpoints(sharedEndpoints)
+                    .AddInitialState("start", v => v
+                        .AddEndpoints(e => e.AddGet("/old-state", () => "old"))
+                        .AddTransition<VersionedOldEvent>("end")
+                        .AddTransition<VersionedSharedEvent>("end"))
+                    .AddState("end"))
+                .AddStateMachine("versioned-http-machine", 2, s => s
+                    .AddEndpoints(e => e.AddGet("/new-custom", () => "new"))
+                    .AddEndpoints(sharedEndpoints)
+                    .AddInitialState("start", v => v
+                        .AddEndpoints(e => e.AddGet("/new-state", () => "new"))
+                        .AddTransition<VersionedNewEvent>("end")
+                        .AddTransition<VersionedSharedEvent>("end"))
+                    .AddState("end")))
+            .AddActivities(a => a
+                .AddActivity("versioned-http-activity", 1, activity => activity
+                    .AddInputPin<int>(_ => { })
+                    .AddInputPin<bool>(_ => { })
+                    .AddPayloadInputPin(["oldPin", "sharedPin"], _ => { })
+                    .AddOutputPin<int>())
+                .AddActivity("versioned-http-activity", 2, activity => activity
+                    .AddInputPin<string>(_ => { })
+                    .AddInputPin<bool>(_ => { })
+                    .AddPayloadInputPin(["newPin", "sharedPin"], _ => { })
+                    .AddOutputPin<string>()))
+            .AddActions(a => a
+                .AddAction("versioned-http-action", 1, _ => Task.CompletedTask,
+                    options => options.AddConsumedEvent<VersionedOldEvent>().AddConsumedEvent<VersionedSharedEvent>())
+                .AddAction("versioned-http-action", 2, _ => Task.CompletedTask,
+                    options => options.AddConsumedEvent<VersionedNewEvent>().AddConsumedEvent<VersionedSharedEvent>())
+                .AddAction<VersionedOldAction>("versioned-custom-action", 1)
+                .AddAction<VersionedNewAction>("versioned-custom-action", 2))
+            .AddEntities(e => e
+                .AddEntity<IVersionedEntityV1>("versioned-http-entity", 1)
+                .AddEntity<IVersionedEntityV2>("versioned-http-entity", 2)));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        app.MapOpenApi();
+        var routes = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>().ToArray();
+        Assert.AreEqual(1, routes.Count(endpoint =>
+            endpoint.RoutePattern.RawText == "/stateflows/stateMachines/versioned-http-machine/{instance}/status"));
+        Assert.AreEqual(1, routes.Count(endpoint =>
+            endpoint.RoutePattern.RawText == "/stateflows/stateMachines/versioned-http-machine/{instance}/versionedSharedEvent"));
+
+        var tenant = app.Services.GetRequiredService<ITenantAccessor>();
+        tenant.CurrentTenantId = "host";
+        var storage = app.Services.GetRequiredService<IStateflowsStorage>();
+        foreach (var behaviorClass in new BehaviorClass[]
+                 {
+                     new StateMachineClass("versioned-http-machine"), new ActivityClass("versioned-http-activity"),
+                     new ActionClass("versioned-http-action"), new ActionClass("versioned-custom-action"),
+                     new EntityClass("versioned-http-entity")
+                 })
+        {
+            await storage.DehydrateAsync(new StateflowsContext(behaviorClass.ToId("old")) { Version = 1 });
+        }
+
+        await app.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        using var openApi = JsonDocument.Parse(await http.GetStringAsync("/openapi/v1.json"));
+        var paths = openApi.RootElement.GetProperty("paths");
+        StringAssert.StartsWith(paths.GetProperty("/stateflows/stateMachines/versioned-http-machine/shared-custom")
+            .GetProperty("get").GetProperty("description").GetString()!, "Shared custom endpoint.");
+        foreach (var (family, name, suffix, method, expected) in new[]
+                 {
+                     ("stateMachines", "machine", "/{instance}/status", "get", new[] { 1, 2 }),
+                     ("stateMachines", "machine", "/{instance}/versionedSharedEvent", "post", new[] { 1, 2 }),
+                     ("stateMachines", "machine", "/{instance}/versionedOldEvent", "post", new[] { 1 }),
+                     ("stateMachines", "machine", "/{instance}/new-custom", "get", new[] { 2 }),
+                     ("stateMachines", "machine", "/shared-custom", "get", new[] { 1, 2 }),
+                     ("stateMachines", "machine", "/old-state", "get", new[] { 1 }),
+                     ("activities", "activity", "/{instance}/status", "get", new[] { 1, 2 }),
+                     ("activities", "activity", "/{instance}/input/int32", "post", new[] { 1 }),
+                     ("activities", "activity", "/{instance}/output/string", "get", new[] { 2 }),
+                     ("activities", "activity", "/input/boolean", "post", new[] { 1, 2 }),
+                     ("activities", "activity", "/input/oldPin", "post", new[] { 1 }),
+                     ("activities", "activity", "/{instance}/input/sharedPin", "post", new[] { 1, 2 }),
+                     ("actions", "action", "/{instance}/status", "get", new[] { 1, 2 }),
+                     ("actions", "action", "/{instance}/versionedNewEvent", "post", new[] { 2 }),
+                     ("actions", "custom-action", "/{instance}/old-action", "get", new[] { 1 }),
+                     ("entities", "entity", "/{instance}/status", "get", new[] { 1, 2 }),
+                     ("entities", "entity", "/{instance}/oldValue", "get", new[] { 1 }),
+                     ("entities", "entity", "/{instance}/sharedValue", "get", new[] { 1, 2 }),
+                 })
+        {
+            var behaviorName = name == "custom-action" ? "versioned-custom-action" : $"versioned-http-{name}";
+            var path = $"/stateflows/{family}/{behaviorName}{suffix}";
+            Assert.IsTrue(paths.TryGetProperty(path, out var item), $"Missing OpenAPI path: {path}");
+            Assert.IsTrue(item.TryGetProperty(method, out var operation), $"Missing OpenAPI method: {method} {path}");
+            foreach (var parameter in operation.GetProperty("parameters").EnumerateArray())
+            {
+                var parameterName = parameter.GetProperty("name").GetString();
+                if (parameterName is not ("instance" or "implicitInitialization" or "stream"))
+                    continue;
+
+                Assert.IsTrue(parameter.TryGetProperty("description", out var description) &&
+                    !string.IsNullOrWhiteSpace(description.GetString()), $"{path}: {parameterName}");
+                StringAssert.Contains(description.GetString()!,
+                    parameterName == "stream" ? "server-sent events" : parameterName == "instance" ? "instance" : "initialization");
+            }
+
+            var header = operation.GetProperty("parameters").EnumerateArray().Single(parameter =>
+                parameter.GetProperty("in").GetString() == "header" &&
+                parameter.GetProperty("name").GetString() == EventHeaderNames.BehaviorVersion);
+            CollectionAssert.AreEqual(expected,
+                header.GetProperty("schema").GetProperty("enum").EnumerateArray().Select(value => value.GetInt32()).ToArray(), path);
+            Assert.AreEqual("integer", header.GetProperty("schema").GetProperty("type").GetString(), path);
+            Assert.IsFalse(header.TryGetProperty("required", out var required) && required.GetBoolean(), path);
+            StringAssert.Contains(operation.GetProperty("description").GetString()!,
+                $"Supported behavior definition versions: {string.Join(", ", expected)}.", path);
+        }
+
+        foreach (var (suffix, method, expectedDefault) in new[]
+                 {
+                     ("status", "get", false),
+                     ("versionedSharedEvent", "post", true)
+                 })
+        {
+            var parameter = paths.GetProperty($"/stateflows/stateMachines/versioned-http-machine/{{instance}}/{suffix}")
+                .GetProperty(method).GetProperty("parameters").EnumerateArray()
+                .Single(parameter => parameter.GetProperty("name").GetString() == "implicitInitialization");
+            Assert.AreEqual(expectedDefault, parameter.GetProperty("schema").GetProperty("default").GetBoolean(), suffix);
+        }
+
+        using var scope = app.Services.CreateScope();
+        var locator = scope.ServiceProvider.GetRequiredService<IBehaviorLocator>();
+        foreach (var behaviorClass in new BehaviorClass[]
+                 {
+                     new StateMachineClass("versioned-http-machine"), new ActivityClass("versioned-http-activity"),
+                     new ActionClass("versioned-http-action"), new EntityClass("versioned-http-entity")
+                 })
+        {
+            Assert.IsTrue(locator.TryLocateBehavior(behaviorClass.ToId("old"), out var oldBehavior));
+            Assert.AreEqual(1, (await oldBehavior.GetStatusAsync(new Dictionary<string, object> { [EventHeaderNames.NoImplicitInitialization] = true })).Response.DefinitionVersion);
+            Assert.IsTrue(locator.TryLocateBehavior(behaviorClass.ToId("new"), out var newBehavior));
+            Assert.AreEqual(2, (await newBehavior.GetStatusAsync(new Dictionary<string, object> { [EventHeaderNames.NoImplicitInitialization] = true })).Response.DefinitionVersion);
+        }
+
+        foreach (var (instance, own, other) in new[] { ("old", "old", "new"), ("new", "new", "old") })
+        {
+            var machine = $"/stateflows/stateMachines/versioned-http-machine/{instance}";
+            var machineLinks = await GetLinkPaths(http, machine + "/status?implicitInitialization=true");
+            CollectionAssert.Contains(machineLinks, $"{machine}/{own}-custom");
+            CollectionAssert.Contains(machineLinks, $"{machine}/{own}-state");
+            CollectionAssert.Contains(machineLinks, $"{machine}/shared-custom");
+            CollectionAssert.DoesNotContain(machineLinks, "/stateflows/stateMachines/versioned-http-machine/shared-custom");
+            CollectionAssert.Contains(machineLinks, $"{machine}/versioned{(instance == "old" ? "Old" : "New")}Event");
+            CollectionAssert.Contains(machineLinks, $"{machine}/versionedSharedEvent");
+            CollectionAssert.DoesNotContain(machineLinks, $"{machine}/{other}-custom");
+            CollectionAssert.DoesNotContain(machineLinks, $"{machine}/{other}-state");
+            CollectionAssert.DoesNotContain(machineLinks, $"{machine}/versioned{(instance == "old" ? "New" : "Old")}Event");
+            var contextLinks = await GetLinkPaths(http, machine + "/context");
+            CollectionAssert.Contains(contextLinks, $"{machine}/{own}-custom");
+            CollectionAssert.DoesNotContain(contextLinks, $"{machine}/{other}-custom");
+
+            var activity = $"/stateflows/activities/versioned-http-activity/{instance}";
+            var activityLinks = await GetLinkPaths(http, activity + "/status");
+            CollectionAssert.Contains(activityLinks, $"{activity}/input/{(instance == "old" ? "int32" : "string")}");
+            CollectionAssert.Contains(activityLinks, $"{activity}/input/boolean");
+            CollectionAssert.Contains(activityLinks, $"{activity}/input/{own}Pin");
+            CollectionAssert.Contains(activityLinks, $"{activity}/input/sharedPin");
+            CollectionAssert.DoesNotContain(activityLinks, $"{activity}/input/{(instance == "old" ? "string" : "int32")}");
+            CollectionAssert.DoesNotContain(activityLinks, $"{activity}/input/{other}Pin");
+
+            var action = $"/stateflows/actions/versioned-custom-action/{instance}";
+            var actionLinks = await GetLinkPaths(http, action + "/status?implicitInitialization=true");
+            CollectionAssert.Contains(actionLinks, $"{action}/{own}-action");
+            CollectionAssert.DoesNotContain(actionLinks, $"{action}/{other}-action");
+
+            var entity = $"/stateflows/entities/versioned-http-entity/{instance}";
+            Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync(entity + $"/{own}Value?implicitInitialization=true")).StatusCode);
+            var entityLinks = await GetLinkPaths(http, entity + "/status");
+            CollectionAssert.Contains(entityLinks, $"{entity}/{own}Value");
+            CollectionAssert.Contains(entityLinks, $"{entity}/sharedValue");
+            CollectionAssert.DoesNotContain(entityLinks, $"{entity}/{other}Value");
+        }
+        var defaultMachineLinks = await GetLinkPaths(http, "/stateflows/stateMachines/versioned-http-machine/status?implicitInitialization=true");
+        Assert.IsTrue(defaultMachineLinks.Any(link => link.EndsWith("/new-custom")));
+        Assert.IsFalse(defaultMachineLinks.Any(link => link.EndsWith("/old-custom")));
+        CollectionAssert.Contains(defaultMachineLinks, "/stateflows/stateMachines/versioned-http-machine/shared-custom");
+        CollectionAssert.Contains(defaultMachineLinks, "/stateflows/stateMachines/versioned-http-machine/status");
+        CollectionAssert.DoesNotContain(defaultMachineLinks, "/stateflows/stateMachines/versioned-http-machine//shared-custom");
+        CollectionAssert.DoesNotContain(defaultMachineLinks, "/stateflows/stateMachines/versioned-http-machine//status");
+        var defaultActivityLinks = await GetLinkPaths(http, "/stateflows/activities/versioned-http-activity/status");
+        CollectionAssert.Contains(defaultActivityLinks, "/stateflows/activities/versioned-http-activity/input/string");
+        CollectionAssert.Contains(defaultActivityLinks, "/stateflows/activities/versioned-http-activity/input/sharedPin");
+        CollectionAssert.DoesNotContain(defaultActivityLinks, "/stateflows/activities/versioned-http-activity/input/int32");
+        CollectionAssert.DoesNotContain(defaultActivityLinks, "/stateflows/activities/versioned-http-activity//input/string");
+
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows/stateMachines/versioned-http-machine/old/status")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await http.PostAsJsonAsync("/stateflows/stateMachines/versioned-http-machine/old/versionedNewEvent", new { })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await http.PostAsJsonAsync("/stateflows/stateMachines/versioned-http-machine/new/versionedOldEvent", new { })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync("/stateflows/stateMachines/versioned-http-machine/old/versionedSharedEvent", new { })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync("/stateflows/stateMachines/versioned-http-machine/new/versionedSharedEvent", new { })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await http.GetAsync("/stateflows/stateMachines/versioned-http-machine/old/new-custom")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await http.GetAsync("/stateflows/stateMachines/versioned-http-machine/new/old-custom")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows/stateMachines/versioned-http-machine/old/old-custom")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows/stateMachines/versioned-http-machine/new/new-custom")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows/stateMachines/versioned-http-machine/old/shared-custom")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows/stateMachines/versioned-http-machine/new/shared-custom")).StatusCode);
+
+        Assert.AreEqual(HttpStatusCode.NotFound, (await http.PostAsJsonAsync("/stateflows/activities/versioned-http-activity/old/input/string", new { tokens = new[] { "x" } })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await http.PostAsJsonAsync("/stateflows/activities/versioned-http-activity/new/input/int32", new { tokens = new[] { 1 } })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync("/stateflows/activities/versioned-http-activity/old/input/int32", new { tokens = new[] { 1 } })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync("/stateflows/activities/versioned-http-activity/new/input/string", new { tokens = new[] { "x" } })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await http.PostAsJsonAsync("/stateflows/actions/versioned-http-action/old/versionedNewEvent", new { })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await http.PostAsJsonAsync("/stateflows/actions/versioned-http-action/new/versionedOldEvent", new { })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync("/stateflows/actions/versioned-http-action/old/versionedOldEvent", new { })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync("/stateflows/actions/versioned-http-action/new/versionedNewEvent", new { })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await http.GetAsync("/stateflows/entities/versioned-http-entity/old/newValue")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await http.GetAsync("/stateflows/entities/versioned-http-entity/new/oldValue")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows/entities/versioned-http-entity/old/oldValue?implicitInitialization=true")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows/entities/versioned-http-entity/new/newValue?implicitInitialization=true")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows/entities/versioned-http-entity/old/sharedValue?implicitInitialization=true")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows/entities/versioned-http-entity/new/sharedValue?implicitInitialization=true")).StatusCode);
+    }
+
+    private static async Task<string[]> GetLinkPaths(HttpClient http, string path)
+    {
+        using var response = await http.GetAsync(path);
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var links = body.RootElement.GetProperty("links").EnumerateArray().ToArray();
+        foreach (var link in links)
+            CollectionAssert.AreEquivalent(new[] { "rel", "href", "method" }, link.EnumerateObject().Select(property => property.Name).ToArray());
+        return links.Select(link => link.GetProperty("href").GetString()!).ToArray();
+    }
+
+    [TestMethod]
+    public async Task SharedEventLinksRespectEachVersionsLifecycle()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime()
+            .AddPayloads(payloads => payloads.AddPayload("rolePayload", _ => { }))
+            .AddStateMachines(m => m
+            .AddStateMachine("versioned-event-role", 1, s => s
+                .AddInitializer<VersionedRoleEvent>(_ => Task.FromResult(true))
+                .AddPayloadInitializer(["rolePayload"], _ => Task.FromResult(true))
+                .AddInitialState("start"))
+            .AddStateMachine("versioned-event-role", 2, s => s
+                .AddInitialState("start", state => state
+                    .AddTransition<VersionedRoleEvent>("end")
+                    .AddPayloadTransition(["rolePayload"], "end"))
+                .AddState("end"))));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        app.Services.GetRequiredService<ITenantAccessor>().CurrentTenantId = "host";
+        await app.Services.GetRequiredService<IStateflowsStorage>().DehydrateAsync(
+            new StateflowsContext(new StateMachineId("versioned-event-role", "old")) { Version = 1 });
+        await app.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        var oldLinks = await GetLinkPaths(http, "/stateflows/stateMachines/versioned-event-role/old/status");
+        var newLinks = await GetLinkPaths(http, "/stateflows/stateMachines/versioned-event-role/new/status?implicitInitialization=true");
+        CollectionAssert.Contains(oldLinks, "/stateflows/stateMachines/versioned-event-role/old/versionedRoleEvent");
+        CollectionAssert.Contains(newLinks, "/stateflows/stateMachines/versioned-event-role/new/versionedRoleEvent");
+        CollectionAssert.Contains(oldLinks, "/stateflows/stateMachines/versioned-event-role/old/rolePayload");
+        CollectionAssert.Contains(newLinks, "/stateflows/stateMachines/versioned-event-role/new/rolePayload");
+    }
+
+    [TestMethod]
+    public void IncompatibleEntityFieldsFailMapping()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddEntities(e => e
+            .AddEntity<IVersionedEntityV1>("versioned-http-conflict", 1)
+            .AddEntity<IVersionedEntityConflict>("versioned-http-conflict", 2)));
+        using var app = builder.Build();
+        var exception = Assert.ThrowsExactly<InvalidOperationException>(() => app.MapStateflowsMinimalAPIsEndpoints());
+        StringAssert.Contains(exception.Message, "incompatible endpoint");
+    }
+
+    [TestMethod]
+    public void ConflictingCustomRoutesFailMapping()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(m => m
+            .AddStateMachine("versioned-http-custom-conflict", 1, s => s
+                .AddEndpoints(e => e.AddGet("/same", () => "one"))
+                .AddInitialState("start"))
+            .AddStateMachine("versioned-http-custom-conflict", 2, s => s
+                .AddEndpoints(e => e.AddGet("/same", () => "two"))
+                .AddInitialState("start"))));
+        using var app = builder.Build();
+        var exception = Assert.ThrowsExactly<InvalidOperationException>(() => app.MapStateflowsMinimalAPIsEndpoints());
+        StringAssert.Contains(exception.Message, "conflicts");
+    }
+
+    [TestMethod]
+    public void FluentCustomEndpointsAreIsolatedBetweenHosts()
+    {
+        var firstBuilder = WebApplication.CreateBuilder();
+        firstBuilder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(m => m
+            .AddStateMachine("host-isolation", s => s
+                .AddEndpoints(e => e.AddGet("/first", () => "first"))
+                .AddInitialState("start"))));
+        using var first = firstBuilder.Build();
+        first.MapStateflowsMinimalAPIsEndpoints();
+
+        var secondBuilder = WebApplication.CreateBuilder();
+        secondBuilder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(m => m
+            .AddStateMachine("host-isolation", s => s
+                .AddEndpoints(e => e.AddGet("/second", () => "second"))
+                .AddInitialState("start"))));
+        using var second = secondBuilder.Build();
+        second.MapStateflowsMinimalAPIsEndpoints();
+
+        var routes = ((IEndpointRouteBuilder)second).DataSources.SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>().Select(endpoint => endpoint.RoutePattern.RawText).ToArray();
+        CollectionAssert.Contains(routes, "/stateflows/stateMachines/host-isolation/{instance}/second");
+        CollectionAssert.DoesNotContain(routes, "/stateflows/stateMachines/host-isolation/{instance}/first");
+    }
+}

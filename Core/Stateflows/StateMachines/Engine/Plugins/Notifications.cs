@@ -51,6 +51,7 @@ namespace Stateflows.StateMachines.Engine
             var notification = new BehaviorInfo()
             {
                 Id = executor.Context.Id,
+                DefinitionVersion = executor.Graph.Version,
                 BehaviorStatus = BehaviorStatus.Initialized,
                 ExpectedEvents = executor.GetExpectedEventNames()
             };
@@ -70,6 +71,7 @@ namespace Stateflows.StateMachines.Engine
             var notification = new BehaviorInfo()
             {
                 Id = context.Behavior.Id,
+                DefinitionVersion = context.Behavior.GetExecutor().Graph.Version,
                 BehaviorStatus = BehaviorStatus.Finalized
             };
 
@@ -170,6 +172,7 @@ namespace Stateflows.StateMachines.Engine
                 var notification = new StateMachineInfo()
                 {
                     Id = executor.Context.Id,
+                    DefinitionVersion = executor.Graph.Version,
                     BehaviorStatus = executor.BehaviorStatus,
                     CurrentStates = executor.GetStatesTree(),
                     ExpectedEvents = executor.GetExpectedEventNames(),

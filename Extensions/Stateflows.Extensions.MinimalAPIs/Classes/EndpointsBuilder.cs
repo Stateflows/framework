@@ -22,6 +22,8 @@ internal class EndpointsBuilder(
         var instanceHandler = handler;
         var route = $"/{behaviorClass.Type.ToResource()}/{behaviorClass.Name}/{{instance}}{pattern}";
         var endpointEnabled = interceptor.BeforeCustomEndpointDefinition(behaviorClass, isDefaultInstance: false, ref methods, ref route);
+        interceptor.TrackCustomRoute(methods, route);
+        EndpointRouteRegistry.EnsureCustomUnique(routeBuilder, methods, route);
 
         var requireContext = instanceHandler.Method.GetParameters().Any(parameter =>
             parameter.ParameterType == typeof(IBehaviorEndpointContext) ||
@@ -44,7 +46,8 @@ internal class EndpointsBuilder(
                 {
                     Rel = "custom",
                     Href = route,
-                    Method = string.Join(',', methods)
+                    Method = string.Join(',', methods),
+                    IsDefaultInstance = false
                 },
                 [BehaviorStatus.Initialized],
                 scopeName ?? "",
@@ -54,7 +57,7 @@ internal class EndpointsBuilder(
         var group = routeBuilder.MapGroup("");
 
         var endpoint = group
-                .MapMethods(
+                .MapBehaviorMethods(
                     route,
                     methods,
                     instanceHandler
@@ -65,6 +68,9 @@ internal class EndpointsBuilder(
                     Pattern = pattern,
                     RequireContext = requireContext,
                     ScopeName = scopeName,
+                    ActivityNodeType = visitor is ActivityVisitor activityVisitor
+                        ? (version, name) => activityVisitor.GetNodeType(behaviorClass.Name, version, name)
+                        : null,
                     HateoasLinks = visitor.HateoasLinks
                 })
                 .WithTags($"{behaviorClass.Type} {behaviorClass.Name}")
@@ -84,14 +90,16 @@ internal class EndpointsBuilder(
                 _ => endpoint
             };
 
-            interceptor.AfterCustomEndpointDefinition(behaviorClass, hasDefaultInstance, methods, route, endpoint);
+            interceptor.AfterCustomEndpointDefinition(behaviorClass, isDefaultInstance: false, methods, route, endpoint);
         }
 
         if (hasDefaultInstance)
         {
             var defaultHandler = handler;
-            route = $"/{behaviorClass.Type.ToResource()}/{behaviorClass.Name}/{pattern}";
+            route = $"/{behaviorClass.Type.ToResource()}/{behaviorClass.Name}{pattern}";
             endpointEnabled = interceptor.BeforeCustomEndpointDefinition(behaviorClass, isDefaultInstance: true, ref methods, ref route);
+            interceptor.TrackCustomRoute(methods, route);
+            EndpointRouteRegistry.EnsureCustomUnique(routeBuilder, methods, route);
 
             requireContext = defaultHandler.Method.GetParameters().Any(parameter =>
                 parameter.ParameterType == typeof(IBehaviorEndpointContext) ||
@@ -114,7 +122,8 @@ internal class EndpointsBuilder(
                     {
                         Rel = "custom",
                         Href = route,
-                        Method = string.Join(',', methods)
+                        Method = string.Join(',', methods),
+                        IsDefaultInstance = true
                     },
                     [BehaviorStatus.Initialized],
                     scopeName ?? "",
@@ -123,7 +132,7 @@ internal class EndpointsBuilder(
             }
 
             endpoint = group
-                    .MapMethods(
+                    .MapBehaviorMethods(
                         route,
                         methods,
                         defaultHandler
@@ -134,6 +143,9 @@ internal class EndpointsBuilder(
                         Pattern = pattern,
                         RequireContext = requireContext,
                         ScopeName = scopeName,
+                        ActivityNodeType = visitor is ActivityVisitor defaultActivityVisitor
+                            ? (version, name) => defaultActivityVisitor.GetNodeType(behaviorClass.Name, version, name)
+                            : null,
                         HateoasLinks = visitor.HateoasLinks
                     })
                     .WithTags($"{behaviorClass.Type} {behaviorClass.Name}")
@@ -153,7 +165,7 @@ internal class EndpointsBuilder(
                     _ => endpoint
                 };
 
-                interceptor.AfterCustomEndpointDefinition(behaviorClass, hasDefaultInstance, methods, route, endpoint);
+                interceptor.AfterCustomEndpointDefinition(behaviorClass, isDefaultInstance: true, methods, route, endpoint);
             }
         }
 

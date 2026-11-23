@@ -227,6 +227,7 @@ namespace Stateflows.Activities.Registration.Builders
 
         public BehaviorClass BehaviorClass => Graph.Class;
         public int BehaviorVersion => Graph.Version;
+        public Microsoft.Extensions.DependencyInjection.IServiceCollection RegistrationServices => Graph.StateflowsBuilder.ServiceCollection;
         public string Name => Node.Name;
         public NodeType Type => Node.Type;
 

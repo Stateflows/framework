@@ -38,6 +38,27 @@ public sealed class BehaviorPlacementResilienceTests
 
     [TestMethod]
     [Timeout(180_000)]
+    public async Task DiscoveredBehaviorVersionsCombineSilosAndDropDepartedVersions()
+    {
+        await using var cluster = new PlacementCluster();
+        var primary = await cluster.StartHostAsync("primary", _ => { });
+        await cluster.StartHostAsync("old", WorkflowVersions("old", 1, 3));
+        var next = await cluster.StartHostAsync("next", WorkflowVersions("next", 2, 3));
+        var discovery = (IVersionedBehaviorProvider)primary.Services.GetRequiredService<ClusterBehaviorProvider>();
+        var behaviorClass = new BehaviorClass(BehaviorType.StateMachine, Workflow);
+        await WaitUntilAsync(() => discovery.BehaviorVersions.TryGetValue(behaviorClass, out var versions) &&
+            versions.SequenceEqual(new[] { 1, 2, 3 }), "All registered versions must be discovered without duplicates.");
+        var classes = (IVersionedBehaviorProvider)primary.Services.GetRequiredService<IBehaviorClassesProvider>();
+        CollectionAssert.AreEqual(new[] { 1, 2, 3 }, classes.BehaviorVersions[behaviorClass]);
+
+        await cluster.StopHostAsync(next);
+        await WaitUntilAsync(() => discovery.BehaviorVersions.TryGetValue(behaviorClass, out var versions) &&
+            versions.SequenceEqual(new[] { 1, 3 }), "Versions no longer hosted must disappear from discovery.");
+        CollectionAssert.AreEqual(new[] { 1, 3 }, classes.BehaviorVersions[behaviorClass]);
+    }
+
+    [TestMethod]
+    [Timeout(180_000)]
     public async Task LosingLastHostingSiloFailsFastKeepsStateAndResumesWhenHostRejoins()
     {
         await using var cluster = new PlacementCluster();

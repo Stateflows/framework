@@ -21,9 +21,13 @@ internal class StateMachineVisitor(
 {
     public IEndpointRouteBuilder RouteBuilder => routeBuilder;
     public Interceptor Interceptor => interceptor;
-    private readonly Dictionary<string, bool> Initializers = new();
-    private readonly Dictionary<string, List<Type>> Triggers = new();
-    private readonly HashSet<(string BehaviorName, string EventName)> PayloadTriggers = new();
+    private bool hasInitializers;
+    private int currentVersion;
+    private readonly VersionedEndpointGroups<(string BehaviorName, Type EventType)> Triggers = new();
+    private readonly VersionedEndpointGroups<(string BehaviorName, string EventName)> PayloadTriggers = new();
+    private readonly VersionedEndpointGroups<string> standardEndpoints = new();
+    private readonly Dictionary<BehaviorClass, (HashSet<int> Versions, bool HasDefault)> definitions = new();
+    private readonly VersionedEndpointGroups<(BehaviorClass Class, string? Scope, object Definition)> customEndpoints = new();
     private readonly Dictionary<string, string> VertexNames = new();
     private static readonly MethodInfo RegisterRequestMethod = typeof(StateMachineVisitor).GetMethod(
         nameof(RegisterRequestEndpoint),
@@ -38,16 +42,16 @@ internal class StateMachineVisitor(
 
     public void Visit<T>()
     {
-        RegisterEventEndpoint<T>(CurrentStateMachineName);
+        RegisterEventEndpoint<T>(CurrentStateMachineName, SupportedStatuses);
     }
 
-    public static Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; } = new();
+    public Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; } = new();
 
     Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> IBehaviorClassVisitor.HateoasLinks => HateoasLinks;
 
     public override Task InitializerAddedAsync<TInitializationEvent>(string id, string stateMachineName, int stateMachineVersion, IReadOnlyList<string> eventNames)
     {
-        Initializers[stateMachineName] = true;
+        hasInitializers = true;
 
         CurrentStateMachineName = stateMachineName;
         SupportedStatuses = [BehaviorStatus.NotInitialized];
@@ -79,9 +83,12 @@ internal class StateMachineVisitor(
         }
         var events = routeBuilder.ServiceProvider.GetRequiredService<IPayloadsRegister>();
         foreach (var name in eventNames)
-            if (PayloadTriggers.Add((stateMachineName, name)))
-                routeBuilder.RegisterPayloadEndpoint(interceptor, BehaviorType.StateMachine, stateMachineName,
-                    events.GetPayload(name), HateoasLinks, HasDefaultInstance, SupportedStatuses);
+        {
+            PayloadTriggers.Register((stateMachineName, name), currentVersion, routeBuilder,
+                new StateMachineClass(stateMachineName), HateoasLinks, group =>
+                    group.RegisterPayloadEndpoint(interceptor, BehaviorType.StateMachine, stateMachineName,
+                        events.GetPayload(name), HateoasLinks, HasDefaultInstance, SupportedStatuses), SupportedStatuses);
+        }
     }
 
     public override Task HostedBehaviorEventAddedAsync<TEvent>(string id, string stateMachineName, int stateMachineVersion,
@@ -91,19 +98,35 @@ internal class StateMachineVisitor(
         BehaviorClass? owner, BehaviorClass? parent, bool hasDefaultInstance)
     {
         HasDefaultInstance = hasDefaultInstance;
+        currentVersion = stateMachineVersion;
+        hasInitializers = false;
+        var behaviorClass = new StateMachineClass(stateMachineName).BehaviorClass;
+        if (!definitions.TryGetValue(behaviorClass, out var definition))
+            definitions.Add(behaviorClass, definition = (new HashSet<int>(), hasDefaultInstance));
+        definition.Versions.Add(stateMachineVersion);
 
         return Task.CompletedTask;
     }
 
     public override Task StateMachineAddedAsync(string id, string stateMachineName, int stateMachineVersion)
     {
-        RegisterStandardEndpoints(stateMachineName);
-        RegisterRemainingEndpoints(stateMachineName);
-
-        if (HasDefaultInstance)
+        standardEndpoints.Register(stateMachineName, stateMachineVersion, routeBuilder,
+            new StateMachineClass(stateMachineName), HateoasLinks, group =>
         {
-            RegisterDefaultInstanceEndpoints(stateMachineName);
-        }
+            var previous = routeBuilder;
+            routeBuilder = group;
+            try
+            {
+                RegisterStandardEndpoints(stateMachineName);
+                if (HasDefaultInstance)
+                    RegisterDefaultInstanceEndpoints(stateMachineName);
+            }
+            finally
+            {
+                routeBuilder = previous;
+            }
+        }, standardEndpoints: true);
+        RegisterRemainingEndpoints(stateMachineName);
         
         return Task.CompletedTask;
     }
@@ -121,16 +144,9 @@ internal class StateMachineVisitor(
             return;
         }
 
-        if (!Triggers.TryGetValue(stateMachineName, out var triggers))
+        Triggers.Register((stateMachineName, eventType), currentVersion,
+            routeBuilder, new StateMachineClass(stateMachineName), HateoasLinks, group =>
         {
-            triggers = new List<Type>();
-            Triggers.Add(stateMachineName, triggers);
-        }
-
-        if (!triggers.Contains(typeof(TEvent)))
-        {
-            triggers.Add(eventType);
-
             if (eventType.IsRequest())
             {
                 var responseType = eventType
@@ -144,20 +160,20 @@ internal class StateMachineVisitor(
                     this,
                     BindingFlags.Instance | BindingFlags.NonPublic,
                     null,
-                    [stateMachineName, routeBuilder, supportedStatuses],
+                    [stateMachineName, group, supportedStatuses],
                     null
                 );
             }
             else
             {
-                RegisterEventEndpoint<TEvent>(stateMachineName, routeBuilder, supportedStatuses);
+                RegisterEventEndpoint<TEvent>(stateMachineName, group, supportedStatuses);
             }
-        }
+        }, supportedStatuses ?? [BehaviorStatus.Initialized]);
     }
 
     private void RegisterRemainingEndpoints(string stateMachineName)
     {
-        if (Initializers.TryGetValue(stateMachineName, out var hasInitializers) && hasInitializers)
+        if (hasInitializers)
         {
             return;
         }
@@ -180,7 +196,7 @@ internal class StateMachineVisitor(
         var route = $"/stateMachines/{stateMachineName}";
         if (interceptor.BeforeGetInstancesEndpointDefinition(behaviorClass, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(route, [method], async (IStateflowsStorage storage, ITenantAccessor tenantAccessor) =>
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(route, [method], async (IStateflowsStorage storage, ITenantAccessor tenantAccessor) =>
             {
                 BehaviorClass[] actionClasses = [new StateMachineClass(stateMachineName)];
                 tenantAccessor.CurrentTenantId ??= "host";
@@ -196,7 +212,7 @@ internal class StateMachineVisitor(
         method = HttpMethods.Get;
         if (interceptor.BeforeEventEndpointDefinition<StateMachineInfoRequest>(behaviorClass, isDefaultInstance: false, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
@@ -228,11 +244,10 @@ internal class StateMachineVisitor(
                         else
                         {
                             var result =
-                                await behavior.GetStatusAsync(implicitInitialization
-                                    ? []
-                                    : new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } });
+                                await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: !implicitInitialization));
                             // workaround for return code 200 regardless behavior actual status
-                            result.Status = EventStatus.Consumed;
+                            if (result.Status != EventStatus.Rejected)
+                                result.Status = EventStatus.Consumed;
                             return result.ToResult(method ?? "[no method]", route ?? "[no path]", [], result.Response, HateoasLinks);
                         }
                     }
@@ -250,7 +265,8 @@ internal class StateMachineVisitor(
                 {
                     Rel = "status",
                     Href = route,
-                    Method = method
+                    Method = method,
+                    IsDefaultInstance = false
                 },
                 [BehaviorStatus.NotInitialized, BehaviorStatus.Initialized, BehaviorStatus.Finalized]
             );
@@ -260,7 +276,7 @@ internal class StateMachineVisitor(
         method = HttpMethods.Get;
         if (interceptor.BeforeEventEndpointDefinition<NotificationsRequest>(behaviorClass, isDefaultInstance: false, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
@@ -298,7 +314,7 @@ internal class StateMachineVisitor(
                             period ??= TimeSpan.FromSeconds(60);
                         
                             var notifications = (await behavior.GetNotificationsAsync(names, DateTime.Now - period.Value)).ToArray();
-                            var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response;
+                            var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true))).Response;
                         
                             var sendResult = new SendResult(EventStatus.Consumed, new EventValidation(true));
                             return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", notifications, behaviorInfo, HateoasLinks);
@@ -318,7 +334,8 @@ internal class StateMachineVisitor(
                 {
                     Rel = "notifications",
                     Href = route,
-                    Method = method
+                    Method = method,
+                    IsDefaultInstance = false
                 },
                 [BehaviorStatus.Initialized, BehaviorStatus.Finalized]
             );
@@ -328,18 +345,19 @@ internal class StateMachineVisitor(
         method = HttpMethods.Post;
         if (interceptor.BeforeEventEndpointDefinition<Finalize>(behaviorClass, isDefaultInstance: false, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
                     string instance,
-                    IStateMachineLocator locator
+                    IStateMachineLocator locator,
+                    HttpContext httpContext
                 ) =>
                 {
                     if (locator.TryLocateStateMachine(new StateMachineId(stateMachineName, instance), out var behavior))
                     {
-                        var sendResult = await behavior.FinalizeAsync();
-                        var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response;
+                        var sendResult = await behavior.FinalizeAsync(headers: HttpBehaviorVersion.Headers(httpContext));
+                        var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true))).Response;
                         return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
                     }
 
@@ -356,7 +374,8 @@ internal class StateMachineVisitor(
                 {
                     Rel = "finalize",
                     Href = route,
-                    Method = method
+                    Method = method,
+                    IsDefaultInstance = false
                 },
                 [BehaviorStatus.Initialized]
             );
@@ -366,18 +385,19 @@ internal class StateMachineVisitor(
         method = HttpMethods.Delete;
         if (interceptor.BeforeEventEndpointDefinition<Reset>(behaviorClass, isDefaultInstance: false, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
                     string instance,
-                    IStateMachineLocator locator
+                    IStateMachineLocator locator,
+                    HttpContext httpContext
                 ) =>
                 {
                     if (locator.TryLocateStateMachine(new StateMachineId(stateMachineName, instance), out var behavior))
                     {
-                        var sendResult = await behavior.ResetAsync();
-                        var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response;
+                        var sendResult = await behavior.ResetAsync(headers: HttpBehaviorVersion.Headers(httpContext));
+                        var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true))).Response;
                         return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
                     }
 
@@ -394,7 +414,8 @@ internal class StateMachineVisitor(
                 {
                     Rel = "reset",
                     Href = route,
-                    Method = method
+                    Method = method,
+                    IsDefaultInstance = false
                 },
                 [BehaviorStatus.Initialized, BehaviorStatus.Finalized]
             );
@@ -410,7 +431,7 @@ internal class StateMachineVisitor(
         var method = HttpMethods.Get;
         if (interceptor.BeforeEventEndpointDefinition<StateMachineInfoRequest>(behaviorClass, isDefaultInstance: true, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
@@ -440,9 +461,10 @@ internal class StateMachineVisitor(
                         else
                         {
                             var result =
-                                await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } });
+                                await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true));
                             // workaround for return code 200 regardless behavior actual status
-                            result.Status = EventStatus.Consumed;
+                            if (result.Status != EventStatus.Rejected)
+                                result.Status = EventStatus.Consumed;
                             return result.ToResult(method ?? "[no method]", route ?? "[no path]", [], result.Response, HateoasLinks);
                         }
                     }
@@ -460,7 +482,8 @@ internal class StateMachineVisitor(
                 {
                     Rel = "status",
                     Href = route,
-                    Method = method
+                    Method = method,
+                    IsDefaultInstance = true
                 },
                 [BehaviorStatus.NotInitialized, BehaviorStatus.Initialized, BehaviorStatus.Finalized]
             );
@@ -470,7 +493,7 @@ internal class StateMachineVisitor(
         method = HttpMethods.Get;
         if (interceptor.BeforeEventEndpointDefinition<NotificationsRequest>(behaviorClass, isDefaultInstance: true, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
@@ -507,7 +530,7 @@ internal class StateMachineVisitor(
                             period ??= TimeSpan.FromSeconds(60);
                         
                             var notifications = (await behavior.GetNotificationsAsync(names, DateTime.Now - period.Value)).ToArray();
-                            var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response;
+                            var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true))).Response;
                         
                             var sendResult = new SendResult(EventStatus.Consumed, new EventValidation(true));
                             return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", notifications, behaviorInfo, HateoasLinks);
@@ -527,7 +550,8 @@ internal class StateMachineVisitor(
                 {
                     Rel = "notifications",
                     Href = route,
-                    Method = method
+                    Method = method,
+                    IsDefaultInstance = true
                 },
                 [BehaviorStatus.Initialized, BehaviorStatus.Finalized]
             );
@@ -538,9 +562,12 @@ internal class StateMachineVisitor(
         var stateMachineType = typeof(TStateMachine);
         if (typeof(IStateMachineEndpoints).IsAssignableFrom(stateMachineType))
         {
-            var endpointsBuilder = new EndpointsBuilder(routeBuilder, this, interceptor, new StateMachineClass(stateMachineName), HasDefaultInstance);
-
-            stateMachineType.CallStaticMethod(nameof(IStateMachineEndpoints.RegisterEndpoints), [typeof(IEndpointsBuilder)], [endpointsBuilder]);
+            var behaviorClass = new StateMachineClass(stateMachineName).BehaviorClass;
+            customEndpoints.Register((behaviorClass, null, stateMachineType), stateMachineVersion, routeBuilder, behaviorClass, HateoasLinks, group =>
+            {
+                var endpointsBuilder = new EndpointsBuilder(group, this, interceptor, behaviorClass, HasDefaultInstance);
+                stateMachineType.CallStaticMethod(nameof(IStateMachineEndpoints.RegisterEndpoints), [typeof(IEndpointsBuilder)], [endpointsBuilder]);
+            });
         }
 
         return Task.CompletedTask;
@@ -561,10 +588,9 @@ internal class StateMachineVisitor(
         {
             var behaviorClass = new StateMachineClass(stateMachineName);
 
-            DependencyInjection.StateMachineEndpointBuilders.Add(visitor =>
+            customEndpoints.Register((behaviorClass, vertexName, vertexType), stateMachineVersion, routeBuilder, behaviorClass, HateoasLinks, group =>
             {
-                var endpointsBuilder = new EndpointsBuilder(routeBuilder, visitor, interceptor, behaviorClass, HasDefaultInstance, vertexName);
-
+                var endpointsBuilder = new EndpointsBuilder(group, this, interceptor, behaviorClass, HasDefaultInstance, vertexName);
                 vertexType.CallStaticMethod(nameof(IStateEndpoints.RegisterEndpoints), [typeof(IEndpointsBuilder)], [endpointsBuilder]);
             });
         }
@@ -572,4 +598,15 @@ internal class StateMachineVisitor(
         return Task.CompletedTask;
     }
 
+    internal void RegisterCustomEndpoints(DependencyInjection.CustomEndpointRegistration registration)
+    {
+        if (!definitions.TryGetValue(registration.BehaviorClass, out var definition) ||
+            !definition.Versions.Contains(registration.Version))
+            return;
+
+        customEndpoints.Register((registration.BehaviorClass, registration.Scope, registration.Configure),
+            registration.Version, routeBuilder, registration.BehaviorClass, HateoasLinks, group =>
+            registration.Configure(new EndpointsBuilder(group, this, interceptor, registration.BehaviorClass,
+                definition.HasDefault, registration.Scope)));
+    }
 }

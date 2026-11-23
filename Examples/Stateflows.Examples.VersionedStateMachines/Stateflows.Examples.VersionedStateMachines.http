@@ -1,0 +1,107 @@
+@host = http://localhost:5158
+@api = {{host}}/stateflows/stateMachines/DocumentPublishing
+@v1 = document-v1
+@v2 = document-v2
+
+### Discover all behavior classes, including supported versions.
+GET {{host}}/stateflows/classes
+
+### Discover state machines only. DocumentPublishing advertises versions [1, 2].
+GET {{host}}/stateflows/classes/stateMachines
+
+### Preview version 1 without initializing or pinning this instance.
+GET {{api}}/preview/status
+x-stateflows-behavior-version: 1
+
+### The same uninitialized instance previews the newest definition (2) without a header.
+GET {{api}}/preview/status
+
+### Initialize version 1 by submitting its first event. Expected state: ReadyToPublish.
+POST {{api}}/{{v1}}/submit
+Content-Type: application/json
+x-stateflows-behavior-version: 1
+
+{}
+
+### Initialize the newest version (2) without a header. Expected state: InReview.
+POST {{api}}/{{v2}}/submit
+Content-Type: application/json
+
+{}
+
+### Both instances keep their selected definition without subsequent headers.
+GET {{api}}/{{v1}}/status
+
+###
+GET {{api}}/{{v2}}/status
+
+### Shared custom endpoint; inspect metadata.definitionVersion and links.
+GET {{api}}/{{v1}}/summary
+
+###
+GET {{api}}/{{v2}}/summary
+
+### Version-specific custom endpoints.
+GET {{api}}/{{v1}}/direct-publishing
+
+###
+GET {{api}}/{{v2}}/review-policy
+
+### A route from version 2 cannot run against version 1: expect 404.
+GET {{api}}/{{v1}}/review-policy
+
+### Version 2 only, and only while InReview.
+GET {{api}}/{{v2}}/review-checklist
+
+### A mismatched version header rejects even a shared endpoint: expect 409.
+GET {{api}}/{{v1}}/summary
+x-stateflows-behavior-version: 2
+
+### A mismatched event cannot advance the instance: expect 409.
+POST {{api}}/{{v1}}/publish
+Content-Type: application/json
+x-stateflows-behavior-version: 2
+
+{}
+
+### A version-2-only event is not available on version 1: expect 404.
+POST {{api}}/{{v1}}/approve
+Content-Type: application/json
+
+{}
+
+### Version 1 publishes directly. Expected state: Published.
+POST {{api}}/{{v1}}/publish
+Content-Type: application/json
+
+{}
+
+### Version 2 cannot publish before approval: expect 409, state unchanged.
+POST {{api}}/{{v2}}/publish
+Content-Type: application/json
+
+{}
+
+### Approve version 2. Expected state: ReadyToPublish.
+POST {{api}}/{{v2}}/approve
+Content-Type: application/json
+x-stateflows-behavior-version: 2
+
+{}
+
+### No longer InReview: expect 404 and no checklist link in status/summary.
+GET {{api}}/{{v2}}/review-checklist
+
+### Publish the approved version 2 document. Expected state: Published.
+POST {{api}}/{{v2}}/publish
+Content-Type: application/json
+
+{}
+
+### Invalid or unavailable definition versions are rejected: expect 409.
+GET {{api}}/invalid/status
+x-stateflows-behavior-version: not-a-version
+
+###
+GET {{api}}/unavailable/status
+x-stateflows-behavior-version: 99

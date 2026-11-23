@@ -31,6 +31,7 @@ public interface IBaseBehaviorTypeEndpointsConfiguration<out TReturn> : IEventsC
     /// <summary>
     /// Configures the endpoint listing registered classes of this behavior family, such as GET "/classes/stateMachines".
     /// </summary>
+    /// <remarks>Each entry contains type, name, and a sorted versions array. An empty array means the provider does not report definition versions.</remarks>
     /// <param name="configureEndpointAction">Configuration action</param>
     /// <returns>This behavior-family configuration.</returns>
     TReturn ConfigureGetClassesEndpoint(System.Action<IEndpointConfiguration> configureEndpointAction);

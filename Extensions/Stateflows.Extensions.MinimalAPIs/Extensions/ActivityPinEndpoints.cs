@@ -38,21 +38,21 @@ internal static class ActivityPinEndpoints
             var endpointRoute = route;
             var endpoint = input
                 ? isDefault
-                    ? routes.MapMethods(route, [method], (
+                    ? routes.MapBehaviorMethods(route, [method], (
                         HttpContext context, IBehaviorLocator locator,
                         [FromQuery] bool implicitInitialization = true, [FromQuery] bool sendAsStream = false)
                         => SendPayloadInputAsync(context, locator, activityName, string.Empty, definition,
                             implicitInitialization, sendAsStream, endpointMethod, endpointRoute, links))
-                    : routes.MapMethods(route, [method], (
+                    : routes.MapBehaviorMethods(route, [method], (
                         HttpContext context, IBehaviorLocator locator, string instance,
                         [FromQuery] bool implicitInitialization = true, [FromQuery] bool sendAsStream = false)
                         => SendPayloadInputAsync(context, locator, activityName, instance, definition,
                             implicitInitialization, sendAsStream, endpointMethod, endpointRoute, links))
                 : isDefault
-                    ? routes.MapMethods(route, [method], (
+                    ? routes.MapBehaviorMethods(route, [method], (
                         HttpContext context, IBehaviorLocator locator, [FromQuery] bool stream = false)
                         => WatchPayloadOutputAsync(context, locator, activityName, string.Empty, definition, stream))
-                    : routes.MapMethods(route, [method], (
+                    : routes.MapBehaviorMethods(route, [method], (
                         HttpContext context, IBehaviorLocator locator, string instance, [FromQuery] bool stream = false)
                         => WatchPayloadOutputAsync(context, locator, activityName, instance, definition, stream));
 
@@ -69,7 +69,8 @@ internal static class ActivityPinEndpoints
             {
                 Rel = $"{direction}/{segment}",
                 Href = route,
-                Method = method
+                Method = method,
+                IsDefaultInstance = isDefault
             }, input
                 ? [BehaviorStatus.NotInitialized, BehaviorStatus.Initialized]
                 : [BehaviorStatus.NotInitialized, BehaviorStatus.Initialized, BehaviorStatus.Finalized]);
@@ -92,12 +93,12 @@ internal static class ActivityPinEndpoints
             var endpointMethod = method;
             var endpointRoute = route;
             var endpoint = isDefault
-                ? routes.MapMethods(route, [method], (
+                ? routes.MapBehaviorMethods(route, [method], (
                     HttpContext context, IBehaviorLocator locator, [FromBody] ActivityInputBody<TToken> payload,
                     [FromQuery] bool implicitInitialization = true, [FromQuery] bool sendAsStream = false)
                     => SendInputAsync(context, locator, activityName, string.Empty, payload,
                         implicitInitialization, sendAsStream, endpointMethod, endpointRoute, links))
-                : routes.MapMethods(route, [method], (
+                : routes.MapBehaviorMethods(route, [method], (
                     HttpContext context, IBehaviorLocator locator, string instance, [FromBody] ActivityInputBody<TToken> payload,
                     [FromQuery] bool implicitInitialization = true, [FromQuery] bool sendAsStream = false)
                     => SendInputAsync(context, locator, activityName, instance, payload,
@@ -105,7 +106,7 @@ internal static class ActivityPinEndpoints
 
             endpoint.WithTags($"{BehaviorType.Activity} {activityName}");
             interceptor.AfterEventEndpointDefinition<TokensInput<TToken>>(behaviorClass, isDefault, method, route, endpoint);
-            links.AddLink(activityName, new HateoasLink { Rel = $"input/{segment}", Href = route, Method = method },
+            links.AddLink(activityName, new HateoasLink { Rel = $"input/{segment}", Href = route, Method = method, IsDefaultInstance = isDefault },
                 [BehaviorStatus.NotInitialized, BehaviorStatus.Initialized]);
         }
     }
@@ -122,11 +123,8 @@ internal static class ActivityPinEndpoints
             return Results.NotFound();
         using (behavior)
         {
-            var headers = new Dictionary<string, object>
-            {
-                [EventHeaderNames.HttpContext] = new HttpContextHeader { Context = context }
-            };
-            if (!implicitInitialization) headers[EventHeaderNames.NoImplicitInitialization] = true;
+            var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: !implicitInitialization);
+            headers[EventHeaderNames.HttpContext] = new HttpContextHeader { Context = context };
             if (sendAsStream) headers[EventHeaderNames.Stream] = true;
             var result = await behavior.SendAsync(new TokensInput<TToken>().AddRange(payload.Tokens), headers);
             // Admission must not be followed by a status request that queues behind regular work.
@@ -135,7 +133,7 @@ internal static class ActivityPinEndpoints
                 {
                     ["id"] = behavior.Id
                 })).ToResult(result.Status);
-            return result.ToResult(method, route, [], await behavior.GetBehaviorInfo(), links);
+            return result.ToResult(method, route, [], await behavior.GetBehaviorInfo(context), links);
         }
     }
 
@@ -159,12 +157,8 @@ internal static class ActivityPinEndpoints
 
         using (behavior)
         {
-            var headers = new Dictionary<string, object>
-            {
-                [EventHeaderNames.HttpContext] = new HttpContextHeader { Context = context }
-            };
-            if (!implicitInitialization)
-                headers[EventHeaderNames.NoImplicitInitialization] = true;
+            var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: !implicitInitialization);
+            headers[EventHeaderNames.HttpContext] = new HttpContextHeader { Context = context };
             if (sendAsStream)
                 headers[EventHeaderNames.Stream] = true;
 
@@ -174,7 +168,7 @@ internal static class ActivityPinEndpoints
                 {
                     ["id"] = behavior.Id
                 })).ToResult(result.Status);
-            return result.ToResult(method, route, [], await behavior.GetBehaviorInfo(), links);
+            return result.ToResult(method, route, [], await behavior.GetBehaviorInfo(context), links);
         }
     }
 
@@ -192,15 +186,15 @@ internal static class ActivityPinEndpoints
 
             EndpointRouteRegistry.EnsureUnique(routes, method, route, Event<TToken>.Name, isPayload: true);
             var endpoint = isDefault
-                ? routes.MapMethods(route, [method], (
+                ? routes.MapBehaviorMethods(route, [method], (
                     HttpContext context, IBehaviorLocator locator, [FromQuery] bool stream = false)
                     => WatchOutputAsync<TToken>(context, locator, activityName, string.Empty, stream))
-                : routes.MapMethods(route, [method], (
+                : routes.MapBehaviorMethods(route, [method], (
                     HttpContext context, IBehaviorLocator locator, string instance, [FromQuery] bool stream = false)
                     => WatchOutputAsync<TToken>(context, locator, activityName, instance, stream));
             endpoint.WithTags($"{BehaviorType.Activity} {activityName}");
             interceptor.AfterEventEndpointDefinition<TToken>(behaviorClass, isDefault, method, route, endpoint);
-            links.AddLink(activityName, new HateoasLink { Rel = $"output/{segment}", Href = route, Method = method },
+            links.AddLink(activityName, new HateoasLink { Rel = $"output/{segment}", Href = route, Method = method, IsDefaultInstance = isDefault },
                 [BehaviorStatus.NotInitialized, BehaviorStatus.Initialized, BehaviorStatus.Finalized]);
         }
     }

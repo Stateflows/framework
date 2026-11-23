@@ -16,11 +16,14 @@ public abstract class BehaviorVisitor(
 )
 {
     /// <summary>Records CLR event types already mapped for each behavior name.</summary>
-    protected readonly Dictionary<string, List<Type>> Triggers = new();
+    private protected readonly VersionedEndpointGroups<(string BehaviorType, string BehaviorName, Type EventType)> Triggers = new();
     /// <summary>Records payload names already mapped for each behavior name.</summary>
-    protected readonly HashSet<(string BehaviorName, string EventName)> PayloadTriggers = new();
+    private protected readonly VersionedEndpointGroups<(string BehaviorType, string BehaviorName, string EventName)> PayloadTriggers = new();
+
+    internal int CurrentVersion { get; set; }
+    protected abstract string CurrentBehaviorType { get; }
     
-    private static readonly MethodInfo RegisterRequestMethod = typeof(ActivityVisitor).GetMethod(
+    private static readonly MethodInfo RegisterRequestMethod = typeof(BehaviorVisitor).GetMethod(
         nameof(RegisterRequestEndpoint),
         BindingFlags.Instance | BindingFlags.NonPublic
     )!;
@@ -60,16 +63,10 @@ public abstract class BehaviorVisitor(
             return;
         }
 
-        if (!Triggers.TryGetValue(activityName, out var triggers))
+        var key = (CurrentBehaviorType, activityName, eventType);
+        var behaviorClass = new BehaviorClass(CurrentBehaviorType, activityName);
+        void Register(IEndpointRouteBuilder group)
         {
-            triggers = [];
-            Triggers.Add(activityName, triggers);
-        }
-
-        if (!triggers.Contains(typeof(TEvent)))
-        {
-            triggers.Add(eventType);
-
             if (eventType.IsRequest())
             {
                 var responseType = eventType
@@ -83,14 +80,18 @@ public abstract class BehaviorVisitor(
                     this,
                     BindingFlags.Instance | BindingFlags.NonPublic,
                     null,
-                    [activityName, routeBuilder, supportedStatuses],
+                    [activityName, group, supportedStatuses],
                     null
                 );
             }
             else
             {
-                RegisterEventEndpoint<TEvent>(activityName, routeBuilder, supportedStatuses);
+                RegisterEventEndpoint<TEvent>(activityName, group, supportedStatuses);
             }
         }
+
+        Triggers.Register(key, CurrentVersion, routeBuilder, behaviorClass,
+            this is IBehaviorClassVisitor visitor ? visitor.HateoasLinks : new(), Register,
+            supportedStatuses ?? [BehaviorStatus.Initialized]);
     }
 }

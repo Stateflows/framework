@@ -25,7 +25,7 @@ internal sealed class ClusterBehaviorProvider(
     IServiceProvider services,
     IOptions<BehaviorDiscoveryOptions> options,
     ILogger<ClusterBehaviorProvider> logger)
-    : BackgroundService, IBehaviorProvider
+    : BackgroundService, IBehaviorProvider, IVersionedBehaviorProvider
 {
     private sealed record Snapshot(
         ImmutableDictionary<SiloAddress, IReadOnlyDictionary<BehaviorClass, int[]>> Silos,
@@ -37,6 +37,12 @@ internal sealed class ClusterBehaviorProvider(
     public bool IsLocal => false;
 
     public IEnumerable<BehaviorClass> BehaviorClasses => System.Threading.Volatile.Read(ref snapshot).Classes;
+
+    public IReadOnlyDictionary<BehaviorClass, int[]> BehaviorVersions
+        => System.Threading.Volatile.Read(ref snapshot).Silos.Values
+            .SelectMany(capabilities => capabilities)
+            .GroupBy(entry => entry.Key)
+            .ToDictionary(group => group.Key, group => group.SelectMany(entry => entry.Value).Distinct().Order().ToArray());
 
     public event ActionAsync<IBehaviorProvider>? BehaviorClassesChanged;
 

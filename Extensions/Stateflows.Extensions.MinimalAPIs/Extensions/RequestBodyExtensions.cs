@@ -10,7 +10,6 @@ using Stateflows.Activities;
 using Stateflows.Common;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Extensions;
-using Stateflows.Common.Utilities;
 using Stateflows.Entities;
 using Stateflows.Extensions.MinimalAPIs.Attributes;
 using Stateflows.Extensions.MinimalAPIs.Headers;
@@ -20,14 +19,15 @@ namespace Stateflows.Extensions.MinimalAPIs;
 
 internal static class RequestBodyExtensions
 {
-    internal static async Task<BehaviorInfo> GetBehaviorInfo(this IBehavior behavior)
+    internal static async Task<BehaviorInfo> GetBehaviorInfo(this IBehavior behavior, HttpContext context)
     {
+        var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: true);
         var behaviorInfo = behavior.Id.Type switch
         {
-            BehaviorType.StateMachine => (await behavior.RequestAsync(new StateMachineInfoRequest(), new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response,
-            BehaviorType.Activity => (await behavior.RequestAsync(new ActivityInfoRequest(), new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response,
-            BehaviorType.Entity => (await behavior.RequestAsync(new EntityInfoRequest(), new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response,
-            _ => (await behavior.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })).Response
+            BehaviorType.StateMachine => (await behavior.RequestAsync(new StateMachineInfoRequest(), headers)).Response,
+            BehaviorType.Activity => (await behavior.RequestAsync(new ActivityInfoRequest(), headers)).Response,
+            BehaviorType.Entity => (await behavior.RequestAsync(new EntityInfoRequest(), headers)).Response,
+            _ => (await behavior.GetStatusAsync(headers)).Response
         };
         return behaviorInfo;
     }
@@ -54,7 +54,7 @@ internal static class RequestBodyExtensions
         {
             EndpointRouteRegistry.EnsureUnique(routeBuilder, method, route, Event<TEvent>.Name, isPayload: false);
             var routeHandlerBuilder = Utils.IsEventEmpty(eventType)
-                ? routeBuilder.MapMethods(
+                ? routeBuilder.MapBehaviorMethods(
                     route,
                     [method],
                     async (
@@ -97,7 +97,7 @@ internal static class RequestBodyExtensions
                         return await processingAction();
                     }
                 )
-                : routeBuilder.MapMethods(
+                : routeBuilder.MapBehaviorMethods(
                     route,
                     [method],
                     async (
@@ -175,7 +175,7 @@ internal static class RequestBodyExtensions
         {
             EndpointRouteRegistry.EnsureUnique(routeBuilder, method, defaultInstanceRoute, Event<TEvent>.Name, isPayload: false);
             var routeHandlerBuilder = Utils.IsEventEmpty(eventType)
-                ? routeBuilder.MapMethods(
+                ? routeBuilder.MapBehaviorMethods(
                     defaultInstanceRoute,
                     [method],
                     async (
@@ -216,7 +216,7 @@ internal static class RequestBodyExtensions
                         return await processingAction();
                     }
                 )
-                : routeBuilder.MapMethods(
+                : routeBuilder.MapBehaviorMethods(
                     defaultInstanceRoute,
                     [method],
                     async (
@@ -332,7 +332,7 @@ internal static class RequestBodyExtensions
         {
             EndpointRouteRegistry.EnsureUnique(routeBuilder, method, route, Event<TRequest>.Name, isPayload: false);
             var routeHandlerBuilder = Utils.IsEventEmpty(eventType)
-                ? routeBuilder.MapMethods(
+                ? routeBuilder.MapBehaviorMethods(
                     route,
                     [method],
                     async (
@@ -376,7 +376,7 @@ internal static class RequestBodyExtensions
                         return await processingAction();
                     }
                 )
-                : routeBuilder.MapMethods(
+                : routeBuilder.MapBehaviorMethods(
                     route,
                     [method],
                     async (
@@ -448,7 +448,7 @@ internal static class RequestBodyExtensions
             EndpointRouteRegistry.EnsureUnique(routeBuilder, method, defaultInstanceRoute, Event<TRequest>.Name, isPayload: false);
 
             var routeHandlerBuilder = Utils.IsEventEmpty(eventType)
-                ? routeBuilder.MapMethods(
+                ? routeBuilder.MapBehaviorMethods(
                     defaultInstanceRoute,
                     [method],
                     async (
@@ -488,7 +488,7 @@ internal static class RequestBodyExtensions
                         return await processingAction();
                     }
                 )
-                : routeBuilder.MapMethods(
+                : routeBuilder.MapBehaviorMethods(
                     defaultInstanceRoute,
                     [method],
                     async (
@@ -588,25 +588,15 @@ internal static class RequestBodyExtensions
                 new EventValidation(false, [new ValidationResult("Event not provided")])
             );
 
-            var behaviorInfo = await behavior.GetBehaviorInfo();
+            var behaviorInfo = await behavior.GetBehaviorInfo(context);
             return result.ToResult(method ?? "[no method]", path ?? "[no path]", [], behaviorInfo, customHateoasLinks);
         }
         else
         {
-            var result = await behavior.SendAsync(
-                @event,
-                implicitInitialization
-                    ? new Dictionary<string, object>
-                    {
-                        { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = context } }
-                    }
-                    : new Dictionary<string, object>
-                    {
-                        { EventHeaderNames.NoImplicitInitialization, true },
-                        { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = context } }
-                    }
-            );
-            var behaviorInfo = await behavior.GetBehaviorInfo();
+            var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: !implicitInitialization);
+            headers[EventHeaderNames.HttpContext] = new HttpContextHeader() { Context = context };
+            var result = await behavior.SendAsync(@event, headers);
+            var behaviorInfo = await behavior.GetBehaviorInfo(context);
             
             if (watcher != null)
                 await watcher.WaitForDeliveryAsync().WaitAsync(context.RequestAborted);
@@ -635,26 +625,16 @@ internal static class RequestBodyExtensions
                 new EventValidation(false, [new ValidationResult("Event not provided")])
             );
 
-            var behaviorInfo = await behavior.GetBehaviorInfo();
+            var behaviorInfo = await behavior.GetBehaviorInfo(context);
 
             return result.ToResult(method ?? "[no method]", path ?? "[no path]", [], behaviorInfo, customHateoasLinks);
         }
         else
         {
-            var requestResult = await behavior.RequestAsync(
-                request,
-                implicitInitialization
-                    ? new Dictionary<string, object>
-                    {
-                        { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = context } }
-                    }
-                    : new Dictionary<string, object>
-                    {
-                        { EventHeaderNames.NoImplicitInitialization, true },
-                        { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = context } }
-                    }
-            );
-            var behaviorInfo = await behavior.GetBehaviorInfo();
+            var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: !implicitInitialization);
+            headers[EventHeaderNames.HttpContext] = new HttpContextHeader() { Context = context };
+            var requestResult = await behavior.RequestAsync(request, headers);
+            var behaviorInfo = await behavior.GetBehaviorInfo(context);
 
             if (watcher != null)
                 await watcher.WaitForDeliveryAsync().WaitAsync(context.RequestAborted);

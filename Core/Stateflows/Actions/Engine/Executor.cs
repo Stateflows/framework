@@ -123,6 +123,7 @@ namespace Stateflows.Actions.Engine
                 behaviorInfoRequest.Payload.Respond(new BehaviorInfo()
                 {
                     Id = StateflowsContext.Id,
+                    DefinitionVersion = ActionModel.Version,
                     BehaviorStatus = StateflowsContext.Status,
                     ExpectedEvents = StateflowsContext.Status switch
                     {

@@ -6,6 +6,10 @@ public static class EventHeaderNames
     public const string OpenTelemetryActivity = "x-stateflows-opentelemetry-activity";
     public const string ActivitySessionExecution = "x-stateflows-activity-session-execution";
     public const string BehaviorEmbedding = "x-stateflows-behavior-embedding";
+    /// <summary>Selects or asserts the behavior instance's definition version.</summary>
+    public const string BehaviorVersion = "x-stateflows-behavior-version";
+    /// <summary>Constrains a streamed input to the definition versions exposing its endpoint.</summary>
+    public const string EndpointDefinitionVersions = "x-stateflows-endpoint-definition-versions";
     public const string Checkpoint = "x-stateflows-checkpoint";
     public const string DeferralGuardDelegation = "x-stateflows-deferral-guard-delegation";
     public const string DeferralGuardRequest = "x-stateflows-deferral-guard-request";

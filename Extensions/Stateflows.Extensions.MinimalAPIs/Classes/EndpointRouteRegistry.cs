@@ -5,31 +5,58 @@ namespace Stateflows.Extensions.MinimalAPIs;
 
 /// <summary>
 /// Detects event endpoints whose shortened route segments collide although their full event names differ.
-/// Collisions involving a payload or typed Activity pin fail fast; CLR-only collisions keep their previous behavior.
+/// Collisions between distinct events, payloads, typed Activity pins, and custom endpoints fail fast.
 /// </summary>
 internal static class EndpointRouteRegistry
 {
-    private static readonly ConditionalWeakTable<IEndpointRouteBuilder, Dictionary<string, (string EventName, bool IsPayload)>> MappedRoutes = new();
+    private static readonly ConditionalWeakTable<IEndpointRouteBuilder, Dictionary<string, (string EventName, bool IsPayload, bool IsCustom)>> MappedRoutes = new();
+    private static readonly ConditionalWeakTable<IEndpointRouteBuilder, IEndpointRouteBuilder> ParentRoutes = new();
+
+    public static void RegisterGroup(IEndpointRouteBuilder group, IEndpointRouteBuilder parent)
+        => ParentRoutes.Add(group, parent);
+
+    private static IEndpointRouteBuilder GetRoot(IEndpointRouteBuilder routeBuilder)
+    {
+        while (ParentRoutes.TryGetValue(routeBuilder, out var parent))
+            routeBuilder = parent;
+        return routeBuilder;
+    }
 
     public static void EnsureUnique(IEndpointRouteBuilder routeBuilder, string method, string route, string eventName, bool isPayload)
     {
+        if (EndpointMappingScope.Current != null)
+            return;
+        routeBuilder = GetRoot(routeBuilder);
         var routes = MappedRoutes.GetOrCreateValue(routeBuilder);
         var key = $"{method.ToUpperInvariant()} {route.ToLowerInvariant()}";
         lock (routes)
         {
-            if (routes.TryGetValue(key, out var existing) && existing.EventName != eventName)
+            if (routes.TryGetValue(key, out var existing) && (existing.IsCustom || existing.EventName != eventName))
             {
-                if (existing.IsPayload || isPayload)
-                {
-                    throw new InvalidOperationException(
-                        $"Events '{existing.EventName}' and '{eventName}' map to the same endpoint '{key}'. " +
-                        "Use ConfigureEventEndpoint(...) with UpdateRoute(...) to give one of them a distinct route.");
-                }
-
-                return;
+                throw new InvalidOperationException(
+                    $"Events '{existing.EventName}' and '{eventName}' map to the same endpoint '{key}'. " +
+                    "Use ConfigureEventEndpoint(...) with UpdateRoute(...) to give one of them a distinct route.");
             }
 
-            routes.TryAdd(key, (eventName, isPayload));
+            routes.TryAdd(key, (eventName, isPayload, false));
+        }
+    }
+
+    public static void EnsureCustomUnique(IEndpointRouteBuilder routeBuilder, IEnumerable<string> methods, string route)
+    {
+        if (EndpointMappingScope.Current != null)
+            return;
+        var routes = MappedRoutes.GetOrCreateValue(GetRoot(routeBuilder));
+        lock (routes)
+        {
+            foreach (var method in methods)
+            {
+                var key = $"{method.ToUpperInvariant()} {route.ToLowerInvariant()}";
+                if (routes.TryGetValue(key, out var existing))
+                    throw new InvalidOperationException(
+                        $"Custom endpoint '{key}' conflicts with endpoint '{existing.EventName}'. Configure distinct routes for conflicting definitions.");
+                routes.Add(key, ("custom endpoint", false, true));
+            }
         }
     }
 }

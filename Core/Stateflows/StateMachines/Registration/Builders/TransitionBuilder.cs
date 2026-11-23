@@ -48,6 +48,8 @@ namespace Stateflows.StateMachines.Registration.Builders
 
         int IBehaviorBuilder.BehaviorVersion => Edge.Source.Graph.Version;
 
+        Microsoft.Extensions.DependencyInjection.IServiceCollection IBehaviorBuilder.RegistrationServices => Edge.Source.Graph.StateflowsBuilder.ServiceCollection;
+
         public TransitionBuilder(Edge edge)
         {
             Edge = edge;

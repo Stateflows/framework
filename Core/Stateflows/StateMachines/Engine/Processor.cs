@@ -47,11 +47,15 @@ namespace Stateflows.StateMachines.Engine
 
                 var serviceProvider = serviceScope.ServiceProvider;
 
-                var forcedReset = EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.ForcedReset);
-                if (forcedReset)
+                if (!BehaviorVersionSelection.TrySelect(eventHolder.Headers, execution.Context.Version, out var selectedVersion))
                 {
-                    await valueStorage.ClearAsync(id);
+                    execution.Persist = false;
+                    return EventStatus.Rejected;
                 }
+
+                var forcedReset = EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.ForcedReset);
+                if (forcedReset && !eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion))
+                    selectedVersion = 0;
 
                 var stateflowsContext = forcedReset
                     ? new StateflowsContext(id)
@@ -60,14 +64,18 @@ namespace Stateflows.StateMachines.Engine
 
                 stateflowsContext.ExecutionTriggerHolder = eventHolder;
 
-                var key = stateflowsContext.Version != 0
-                    ? $"{id.Name}.{stateflowsContext.Version}"
+                var key = selectedVersion != 0
+                    ? $"{id.Name}.{selectedVersion}"
                     : $"{id.Name}.current";
 
                 if (!register.StateMachines.TryGetValue(key, out var graph))
                 {
-                    return result;
+                    execution.Persist = false;
+                    return eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion) ? EventStatus.Rejected : result;
                 }
+
+                if (forcedReset)
+                    await valueStorage.ClearAsync(id);
 
                 var embedding = EventHeaderValues.Get<BehaviorEmbedding>(eventHolder.Headers, EventHeaderNames.BehaviorEmbedding);
                 if (embedding != null)

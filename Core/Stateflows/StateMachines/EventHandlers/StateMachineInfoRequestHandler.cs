@@ -21,6 +21,7 @@ namespace Stateflows.StateMachines.EventHandlers
                     var response = new StateMachineInfo()
                     {
                         Id = executor.Context.Id,
+                        DefinitionVersion = executor.Graph.Version,
                         CurrentStates = executor.GetStatesTree(),
                         ExpectedEvents = executor.GetExpectedEventNames(),
                         BehaviorStatus = executor.BehaviorStatus

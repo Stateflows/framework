@@ -56,6 +56,8 @@ namespace Stateflows.StateMachines.Registration.Builders
 
         int IBehaviorBuilder.BehaviorVersion => Vertex.Graph.Version;
 
+        Microsoft.Extensions.DependencyInjection.IServiceCollection IBehaviorBuilder.RegistrationServices => Graph.StateflowsBuilder.ServiceCollection;
+
         public StateBuilder(Vertex vertex)
         {
             Vertex = vertex;

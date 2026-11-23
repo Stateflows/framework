@@ -34,6 +34,7 @@ public interface IMinimalAPIsBuilder : IEventsConfiguration<IMinimalAPIsBuilder>
     /// <summary>
     /// Configures an endpoint that returns all behavior classes (GET "/classes" by default)
     /// </summary>
+    /// <remarks>Each entry contains type, name, and a sorted versions array. An empty array means the provider does not report definition versions.</remarks>
     /// <param name="configureEndpointAction">Configuration action</param>
     /// <returns>This API mapping builder.</returns>
     IMinimalAPIsBuilder ConfigureGetAllClassesEndpoint(Action<IEndpointConfiguration> configureEndpointAction);

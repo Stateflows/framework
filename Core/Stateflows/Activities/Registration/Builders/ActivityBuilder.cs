@@ -300,6 +300,7 @@ namespace Stateflows.Activities.Registration.Builders
 
         public BehaviorClass BehaviorClass => Graph.Class;
         public int BehaviorVersion => Graph.Version;
+        public Microsoft.Extensions.DependencyInjection.IServiceCollection RegistrationServices => Graph.StateflowsBuilder.ServiceCollection;
         public IOverridenActivityBuilder UseActivity<TActivity>(OverridenActivityBuildAction buildAction)
             where TActivity : class, IActivity
         {

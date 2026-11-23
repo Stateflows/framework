@@ -43,7 +43,7 @@ internal static class PayloadEndpoints
             var endpointMethod = method;
             var endpointRoute = route;
             EndpointRouteRegistry.EnsureUnique(routeBuilder, method, route, definition.Name, isPayload: true);
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 (
@@ -87,7 +87,7 @@ internal static class PayloadEndpoints
             var endpointMethod = method;
             var endpointRoute = defaultInstanceRoute;
             EndpointRouteRegistry.EnsureUnique(routeBuilder, method, defaultInstanceRoute, definition.Name, isPayload: true);
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 defaultInstanceRoute,
                 [method],
                 (
@@ -160,7 +160,7 @@ internal static class PayloadEndpoints
             }
 
             var result = new SendResult(EventStatus.Invalid, new EventValidation(false, errors));
-            var behaviorInfo = await behavior.GetBehaviorInfo();
+            var behaviorInfo = await behavior.GetBehaviorInfo(context);
             return result.ToResult(method, route, [], behaviorInfo, customHateoasLinks);
         }
 
@@ -188,16 +188,8 @@ internal static class PayloadEndpoints
         Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks
     )
     {
-        var headers = implicitInitialization
-            ? new Dictionary<string, object>
-            {
-                { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = context } }
-            }
-            : new Dictionary<string, object>
-            {
-                { EventHeaderNames.NoImplicitInitialization, true },
-                { EventHeaderNames.HttpContext, new HttpContextHeader() { Context = context } }
-            };
+        var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: !implicitInitialization);
+        headers[EventHeaderNames.HttpContext] = new HttpContextHeader() { Context = context };
 
         var notifications = new ConcurrentQueue<EventHolder>();
         var notificationNames = requestBody.RequestedNotifications?.Where(n => !string.IsNullOrEmpty(n)).ToArray() ?? [];
@@ -210,7 +202,7 @@ internal static class PayloadEndpoints
             if (!definition.IsRequest)
             {
                 var result = await behavior.SendAsync(@event, headers);
-                var behaviorInfo = await behavior.GetBehaviorInfo();
+                var behaviorInfo = await behavior.GetBehaviorInfo(context);
                 if (watcher != null)
                     await watcher.WaitForDeliveryAsync().WaitAsync(context.RequestAborted);
                 return result.ToResult(method, route, notifications.ToArray(), behaviorInfo, customHateoasLinks);
@@ -225,7 +217,7 @@ internal static class PayloadEndpoints
             var responseType = payloadRequest.ResponseType ?? typeof(Payload);
             return await (Task<IResult>)RequestMethod
                 .MakeGenericMethod(responseType)
-                .Invoke(null, [behavior, @event, headers, method, route, notifications, watcher, context.RequestAborted, customHateoasLinks])!;
+                .Invoke(null, [behavior, @event, headers, method, route, notifications, watcher, context, customHateoasLinks])!;
         }
         finally
         {
@@ -244,14 +236,14 @@ internal static class PayloadEndpoints
         string route,
         ConcurrentQueue<EventHolder> notifications,
         IWatcher? watcher,
-        CancellationToken cancellationToken,
+        HttpContext context,
         Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks
     )
     {
         var result = await PayloadExtensions.RequestAsync<TResponse>(behavior, request, headers);
-        var behaviorInfo = await behavior.GetBehaviorInfo();
+        var behaviorInfo = await behavior.GetBehaviorInfo(context);
         if (watcher != null)
-            await watcher.WaitForDeliveryAsync().WaitAsync(cancellationToken);
+            await watcher.WaitForDeliveryAsync().WaitAsync(context.RequestAborted);
         return result.ToResult(method, route, notifications.ToArray(), behaviorInfo, customHateoasLinks);
     }
 }

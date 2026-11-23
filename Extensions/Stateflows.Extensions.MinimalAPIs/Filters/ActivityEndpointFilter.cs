@@ -59,7 +59,7 @@ internal class ActivityEndpointFilter(
                 ? new ActivityNodeContext()
                 {
                     Name = metadata.ScopeName,
-                    NodeType = ActivityVisitor.GetNodeType(metadata.BehaviorClass.Name, metadata.ScopeName)
+                    NodeType = metadata.ActivityNodeType!(info.DefinitionVersion, metadata.ScopeName)
                 }
                 : null;
         }
@@ -81,6 +81,11 @@ internal class ActivityEndpointFilter(
         endpointContext.Locator = behaviorLocator;
         endpointContext.Behavior = behaviorContext;
         endpointContext.Status = info.BehaviorStatus;
+        endpointContext.DefinitionVersion = info.DefinitionVersion;
+        if (endpointContext is ActivityEndpointContext activityContext)
+        {
+            activityContext.GetNodeType = metadata.ActivityNodeType!;
+        }
         endpointContext.ExpectedEventNames = info.ExpectedEvents ?? [];
         endpointContext.HateoasLinks = metadata.HateoasLinks;
         endpointContext.ElementsTree = info.ActiveNodes ?? new Tree<string>();

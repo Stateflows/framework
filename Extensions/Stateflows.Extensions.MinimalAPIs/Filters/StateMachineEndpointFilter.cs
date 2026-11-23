@@ -77,6 +77,7 @@ internal class StateMachineEndpointFilter(
         endpointContext.Locator = behaviorLocator;
         endpointContext.Behavior = behaviorContext;
         endpointContext.Status = info.BehaviorStatus;
+        endpointContext.DefinitionVersion = info.DefinitionVersion;
         endpointContext.ExpectedEventNames = info.ExpectedEvents ?? [];
         endpointContext.HateoasLinks = metadata.HateoasLinks;
         endpointContext.ElementsTree = info.CurrentStates ?? new Tree<string>();

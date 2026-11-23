@@ -215,6 +215,7 @@ namespace Stateflows.Entities.Engine
             => new EntityInfo()
             {
                 Id = new EntityId(context.Id),
+                DefinitionVersion = registration.Version,
                 BehaviorStatus = ReportedStatus,
                 ExpectedEvents = GetExpectedEventNames()
             };
@@ -314,6 +315,7 @@ namespace Stateflows.Entities.Engine
                 behaviorInfoRequestHolder.Payload.Respond(new BehaviorInfo()
                 {
                     Id = entityInfo.Id,
+                    DefinitionVersion = entityInfo.DefinitionVersion,
                     BehaviorStatus = entityInfo.BehaviorStatus,
                     ExpectedEvents = entityInfo.ExpectedEvents
                 });
