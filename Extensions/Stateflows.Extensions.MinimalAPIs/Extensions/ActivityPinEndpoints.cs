@@ -40,14 +40,16 @@ internal static class ActivityPinEndpoints
                 ? isDefault
                     ? routes.MapBehaviorMethods(route, [method], (
                         HttpContext context, IBehaviorLocator locator,
-                        [FromQuery] bool implicitInitialization = true, [FromQuery] bool sendAsStream = false)
+                        [FromQuery] bool implicitInitialization = true, [FromQuery] bool sendAsStream = false,
+                        [FromQuery] bool dispatchOnly = false, [FromQuery] bool stream = false)
                         => SendPayloadInputAsync(context, locator, activityName, string.Empty, definition,
-                            implicitInitialization, sendAsStream, endpointMethod, endpointRoute, links))
+                            implicitInitialization, sendAsStream, dispatchOnly, stream, endpointMethod, endpointRoute, links))
                     : routes.MapBehaviorMethods(route, [method], (
                         HttpContext context, IBehaviorLocator locator, string instance,
-                        [FromQuery] bool implicitInitialization = true, [FromQuery] bool sendAsStream = false)
+                        [FromQuery] bool implicitInitialization = true, [FromQuery] bool sendAsStream = false,
+                        [FromQuery] bool dispatchOnly = false, [FromQuery] bool stream = false)
                         => SendPayloadInputAsync(context, locator, activityName, instance, definition,
-                            implicitInitialization, sendAsStream, endpointMethod, endpointRoute, links))
+                            implicitInitialization, sendAsStream, dispatchOnly, stream, endpointMethod, endpointRoute, links))
                 : isDefault
                     ? routes.MapBehaviorMethods(route, [method], (
                         HttpContext context, IBehaviorLocator locator, [FromQuery] bool stream = false)
@@ -95,14 +97,16 @@ internal static class ActivityPinEndpoints
             var endpoint = isDefault
                 ? routes.MapBehaviorMethods(route, [method], (
                     HttpContext context, IBehaviorLocator locator, [FromBody] ActivityInputBody<TToken> payload,
-                    [FromQuery] bool implicitInitialization = true, [FromQuery] bool sendAsStream = false)
+                    [FromQuery] bool implicitInitialization = true, [FromQuery] bool sendAsStream = false,
+                    [FromQuery] bool dispatchOnly = false, [FromQuery] bool stream = false)
                     => SendInputAsync(context, locator, activityName, string.Empty, payload,
-                        implicitInitialization, sendAsStream, endpointMethod, endpointRoute, links))
+                        implicitInitialization, sendAsStream, dispatchOnly, stream, endpointMethod, endpointRoute, links))
                 : routes.MapBehaviorMethods(route, [method], (
                     HttpContext context, IBehaviorLocator locator, string instance, [FromBody] ActivityInputBody<TToken> payload,
-                    [FromQuery] bool implicitInitialization = true, [FromQuery] bool sendAsStream = false)
+                    [FromQuery] bool implicitInitialization = true, [FromQuery] bool sendAsStream = false,
+                    [FromQuery] bool dispatchOnly = false, [FromQuery] bool stream = false)
                     => SendInputAsync(context, locator, activityName, instance, payload,
-                        implicitInitialization, sendAsStream, endpointMethod, endpointRoute, links));
+                        implicitInitialization, sendAsStream, dispatchOnly, stream, endpointMethod, endpointRoute, links));
 
             endpoint.WithTags($"{BehaviorType.Activity} {activityName}");
             interceptor.AfterEventEndpointDefinition<TokensInput<TToken>>(behaviorClass, isDefault, method, route, endpoint);
@@ -113,7 +117,7 @@ internal static class ActivityPinEndpoints
 
     private static async Task<IResult> SendInputAsync<TToken>(HttpContext context, IBehaviorLocator locator,
         string activityName, string instance, ActivityInputBody<TToken> payload, bool implicitInitialization,
-        bool sendAsStream, string method, string route, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> links)
+        bool sendAsStream, bool dispatchOnly, bool stream, string method, string route, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> links)
     {
         var (authorized, failure) = await Utils.AuthorizeEventAsync(typeof(TToken), context.RequestServices, context);
         if (!authorized) return failure!;
@@ -123,6 +127,9 @@ internal static class ActivityPinEndpoints
             return Results.NotFound();
         using (behavior)
         {
+            if (dispatchOnly)
+                return await behavior.DispatchEndpointAsync(new TokensInput<TToken>().AddRange(payload.Tokens),
+                    context, stream, implicitInitialization, sendAsStream);
             var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: !implicitInitialization);
             headers[EventHeaderNames.HttpContext] = new HttpContextHeader { Context = context };
             if (sendAsStream) headers[EventHeaderNames.Stream] = true;
@@ -139,11 +146,12 @@ internal static class ActivityPinEndpoints
 
     private static async Task<IResult> SendPayloadInputAsync(HttpContext context, IBehaviorLocator locator,
         string activityName, string instance, PayloadDefinition definition, bool implicitInitialization,
-        bool sendAsStream, string method, string route, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> links)
+        bool sendAsStream, bool dispatchOnly, bool stream, string method, string route, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> links)
     {
         var services = context.RequestServices;
         var payload = await PayloadRequestReader.ReadAsync(context.Request, definition,
-            services.GetRequiredService<IPayloadFactory>(), services.GetRequiredService<IPayloadsRegister>(), context.RequestAborted);
+            services.GetRequiredService<IPayloadFactory>(), services.GetRequiredService<IPayloadsRegister>(), context.RequestAborted,
+            ignoreRequestedNotifications: dispatchOnly);
         if (payload.Event == null)
         {
             var errors = payload.Errors
@@ -157,6 +165,9 @@ internal static class ActivityPinEndpoints
 
         using (behavior)
         {
+            if (dispatchOnly)
+                return await behavior.DispatchEndpointAsync(new TokensInput().Add(payload.Event),
+                    context, stream, implicitInitialization, sendAsStream);
             var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: !implicitInitialization);
             headers[EventHeaderNames.HttpContext] = new HttpContextHeader { Context = context };
             if (sendAsStream)

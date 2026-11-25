@@ -6,7 +6,13 @@ namespace Stateflows.Extensions.MinimalAPIs;
 
 internal static class HttpBehaviorVersion
 {
+    internal sealed record DispatchOnlyEndpoint(bool Enabled);
     internal static readonly object EndpointVersionsKey = new();
+
+    internal static bool IsDispatchOnly(HttpContext context)
+        => context.GetEndpoint()?.Metadata.GetMetadata<DispatchOnlyEndpoint>() is { Enabled: true } &&
+           context.Request.Query.TryGetValue("dispatchOnly", out var value) && value.Count == 1 &&
+           bool.TryParse(value[0], out var enabled) && enabled;
 
     internal static Dictionary<string, object> Headers(HttpContext context, bool noImplicitInitialization = false)
     {
@@ -32,7 +38,8 @@ internal static class HttpBehaviorVersion
         if (!locator.TryLocateBehavior(new BehaviorId(behaviorClass.Type, behaviorClass.Name, instance), out var behavior))
             return Results.NotFound();
 
-        var result = await behavior.GetStatusAsync(Headers(context.HttpContext, noImplicitInitialization: true));
+        var result = await behavior.RequestAsync(new BehaviorInfoRequest { DefinitionVersionOnly = IsDispatchOnly(context.HttpContext) },
+            Headers(context.HttpContext, noImplicitInitialization: true));
         if (result.Status == EventStatus.Rejected)
             return Results.Conflict();
         if (result.Response == null)

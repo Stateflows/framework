@@ -50,9 +50,10 @@ internal static class PayloadEndpoints
                     HttpContext context,
                     string instance,
                     [FromQuery] bool implicitInitialization = true,
-                    [FromQuery] bool stream = false
+                    [FromQuery] bool stream = false,
+                    [FromQuery] bool dispatchOnly = false
                 ) => HandleAsync(context, new BehaviorId(behaviorType, behaviorName, instance), definition,
-                    endpointMethod, endpointRoute, implicitInitialization, stream, customHateoasLinks)
+                    endpointMethod, endpointRoute, implicitInitialization, stream, dispatchOnly, customHateoasLinks)
             );
 
             ConfigureEndpoint(routeHandlerBuilder, behaviorClass, definition, interceptor.ValidationSchemaMappers);
@@ -92,9 +93,10 @@ internal static class PayloadEndpoints
                 [method],
                 (
                     HttpContext context,
-                    [FromQuery] bool stream = false
+                    [FromQuery] bool stream = false,
+                    [FromQuery] bool dispatchOnly = false
                 ) => HandleAsync(context, new BehaviorId(behaviorType, behaviorName, string.Empty), definition,
-                    endpointMethod, endpointRoute, true, stream, customHateoasLinks)
+                    endpointMethod, endpointRoute, true, stream, dispatchOnly, customHateoasLinks)
             );
 
             ConfigureEndpoint(routeHandlerBuilder, behaviorClass, definition, interceptor.ValidationSchemaMappers);
@@ -136,6 +138,7 @@ internal static class PayloadEndpoints
         string route,
         bool implicitInitialization,
         bool stream,
+        bool dispatchOnly,
         Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks
     )
     {
@@ -147,7 +150,8 @@ internal static class PayloadEndpoints
         }
 
         var payload = await PayloadRequestReader.ReadAsync(context.Request, definition,
-            services.GetRequiredService<IPayloadFactory>(), services.GetRequiredService<IPayloadsRegister>(), context.RequestAborted);
+            services.GetRequiredService<IPayloadFactory>(), services.GetRequiredService<IPayloadsRegister>(), context.RequestAborted,
+            ignoreRequestedNotifications: dispatchOnly);
         var requestBody = new RequestBody { RequestedNotifications = payload.RequestedNotifications };
 
         var @event = payload.Event;
@@ -160,9 +164,14 @@ internal static class PayloadEndpoints
             }
 
             var result = new SendResult(EventStatus.Invalid, new EventValidation(false, errors));
+            if (dispatchOnly)
+                return result.ToDispatchResult(behavior.Id, stream);
             var behaviorInfo = await behavior.GetBehaviorInfo(context);
             return result.ToResult(method, route, [], behaviorInfo, customHateoasLinks);
         }
+
+        if (dispatchOnly)
+            return await behavior.DispatchEndpointAsync(@event, context, stream, implicitInitialization);
 
         Func<Task<IResult>> processingAction = () => ProcessAsync(context, behavior, definition, @event, requestBody, method, route, implicitInitialization, customHateoasLinks);
 

@@ -374,7 +374,7 @@ namespace Entity.IntegrationTests.Tests
         }
 
         [TestMethod]
-        public async Task UnpublishedProjectionHasNoStreamParameter()
+        public async Task UnpublishedProjectionIgnoresStreamOutsideDispatchMode()
         {
             Assert.AreEqual(HttpStatusCode.Created, (await http.PostAsync("/stateflows/entities/counter/a/initialize", Body(new { }))).StatusCode);
 

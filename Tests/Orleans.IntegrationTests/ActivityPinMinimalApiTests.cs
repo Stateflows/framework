@@ -237,6 +237,52 @@ public sealed class ActivityPinMinimalApiTests
         Assert.AreEqual(HttpStatusCode.OK, current.StatusCode, await current.Content.ReadAsStringAsync());
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(60_000)]
+    public async Task DispatchOnlyUsesLiveDefinitionWithoutWaitingForEarlierWork(bool stream)
+    {
+        const string root = "/stateflows/activities/pin-dispatch/a/input/shared";
+        using var request = new HttpRequestMessage(HttpMethod.Post, root) { Content = Batch(-1) };
+        request.Headers.Add(EventHeaderNames.BehaviorVersion, "1");
+        var ordinary = http.SendAsync(request);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            using var dispatch = new HttpRequestMessage(HttpMethod.Post, root + $"?dispatchOnly=true&stream={stream}")
+            {
+                Content = Batch(5)
+            };
+            dispatch.Headers.Add(EventHeaderNames.BehaviorVersion, "1");
+            using var response = await http.SendAsync(dispatch).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync());
+            if (stream)
+                Assert.AreEqual("", await response.Content.ReadAsStringAsync());
+            else
+            {
+                using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                Assert.AreEqual("Dispatched", body.RootElement.GetProperty("statusText").GetString());
+                Assert.IsFalse(body.RootElement.TryGetProperty("notifications", out _));
+                Assert.IsFalse(body.RootElement.TryGetProperty("response", out _));
+            }
+            Assert.IsFalse(ordinary.IsCompleted);
+            using var mismatch = new HttpRequestMessage(HttpMethod.Post, root + "?dispatchOnly=true")
+            {
+                Content = Batch("wrong")
+            };
+            mismatch.Headers.Add(EventHeaderNames.BehaviorVersion, "2");
+            using var rejected = await http.SendAsync(mismatch).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.AreEqual(HttpStatusCode.Conflict, rejected.StatusCode);
+            Assert.IsFalse(ordinary.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
+            using var completed = await ordinary.WaitAsync(TimeSpan.FromSeconds(15));
+        }
+    }
+
     private static async Task<JsonElement> ReadSseAsync(StreamReader reader, CancellationToken token)
     {
         while (await reader.ReadLineAsync(token) is { } line)

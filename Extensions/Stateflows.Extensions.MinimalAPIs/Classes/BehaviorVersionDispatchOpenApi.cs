@@ -18,7 +18,7 @@ internal sealed class BehaviorVersionDispatchOpenApi : IOpenApiDocumentTransform
 {
     private const string VersionsExtension = "x-stateflows-behavior-versions";
     private sealed record Branch(BehaviorVersionDispatchGroup Group, string? Method, OpenApiOperation Operation, IReadOnlySet<int> Versions);
-    private sealed record ContentBranch(IDictionary<string, OpenApiMediaType> Content, IReadOnlySet<int> Versions);
+    private sealed record ContentBranch(IDictionary<string, OpenApiMediaType>? Content, IReadOnlySet<int> Versions);
     private static readonly ConditionalWeakTable<OpenApiDocument, List<Branch>> Captured = new();
 
     public static void Capture(OpenApiOperation operation, OpenApiOperationTransformerContext context,
@@ -125,7 +125,7 @@ internal sealed class BehaviorVersionDispatchOpenApi : IOpenApiDocumentTransform
     }
 
     private static Dictionary<string, OpenApiMediaType> MergeContent(IEnumerable<ContentBranch> branches)
-        => branches.SelectMany(branch => branch.Content.Select(content => (content.Key, Media: content.Value, branch.Versions)))
+        => branches.SelectMany(branch => branch.Content?.Select(content => (content.Key, Media: content.Value, branch.Versions)) ?? [])
             .GroupBy(entry => entry.Key)
             .ToDictionary(group => group.Key, group => new OpenApiMediaType(group.First().Media)
             {

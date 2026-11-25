@@ -100,7 +100,9 @@ internal static class VersionedEndpointMapping
 
         var endpoint = routes.MapMethods(pattern, methods, handler)
             .WithMetadata(new BehaviorVersionOpenApi.DefinitionVersions(versions),
-                new BehaviorVersionDispatchBranch(group, scope.BehaviorClass, versions, scope.IsInstanceList));
+                new BehaviorVersionDispatchBranch(group, scope.BehaviorClass, versions, scope.IsInstanceList),
+                new HttpBehaviorVersion.DispatchOnlyEndpoint(customHandler == null &&
+                    handler.Method.GetParameters().Any(parameter => parameter.Name == "dispatchOnly" && parameter.ParameterType == typeof(bool))));
         endpoint.AddOpenApiOperationTransformer((operation, context, cancellationToken) =>
         {
             BehaviorVersionDispatchOpenApi.Capture(operation, context, group, versions);
@@ -108,23 +110,22 @@ internal static class VersionedEndpointMapping
         });
         if (!scope.IsInstanceList)
         {
-            var unrestrictedVersions = scope.StandardEndpoints
-                ? scope.Root.ServiceProvider.GetServices<IBehaviorProvider>()
+            var unrestrictedVersions = scope.Root.ServiceProvider.GetServices<IBehaviorProvider>()
                     .Where(provider => provider.IsLocal).OfType<IVersionedBehaviorProvider>()
                     .SelectMany(provider => provider.BehaviorVersions.TryGetValue(scope.BehaviorClass, out var values)
-                        ? values : Array.Empty<int>()).Distinct().ToArray()
-                : [];
-            AddVersionFilter(endpoint, scope.BehaviorClass, versions, scope.StreamInput, unrestrictedVersions);
+                        ? values : Array.Empty<int>()).Distinct().ToArray();
+            AddVersionFilter(endpoint, scope.BehaviorClass, versions, scope.StreamInput, unrestrictedVersions, scope.StandardEndpoints);
         }
         return endpoint;
     }
 
     private static void AddVersionFilter(RouteHandlerBuilder endpoint, BehaviorClass behaviorClass,
-        HashSet<int> supportedVersions, bool streamInput, int[] unrestrictedVersions)
+        HashSet<int> supportedVersions, bool streamInput, int[] unrestrictedVersions, bool standardEndpoints)
     {
         endpoint.AddEndpointFilter(async (context, next) =>
         {
-            if (unrestrictedVersions.Length > 0 && unrestrictedVersions.All(supportedVersions.Contains))
+            var dispatchOnly = HttpBehaviorVersion.IsDispatchOnly(context.HttpContext);
+            if ((standardEndpoints || dispatchOnly) && unrestrictedVersions.Length > 0 && unrestrictedVersions.All(supportedVersions.Contains))
                 return await next(context);
 
             if (streamInput && context.HttpContext.Request.Query.TryGetValue("sendAsStream", out var stream) &&
@@ -139,7 +140,8 @@ internal static class VersionedEndpointMapping
             if (!locator.TryLocateBehavior(new BehaviorId(behaviorClass.Type, behaviorClass.Name, instance), out var behavior))
                 return Results.NotFound();
 
-            var result = await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(context.HttpContext, noImplicitInitialization: true));
+            var result = await behavior.RequestAsync(new BehaviorInfoRequest { DefinitionVersionOnly = dispatchOnly },
+                HttpBehaviorVersion.Headers(context.HttpContext, noImplicitInitialization: true));
             if (result.Status == EventStatus.Rejected)
                 return Results.Conflict();
             if (result.Response == null || result.Response.DefinitionVersion <= 0)

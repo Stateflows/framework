@@ -316,11 +316,14 @@ internal class ActivityVisitor(
                     IActivityLocator locator,
                     HttpContext httpContext,
                     [FromQuery] bool implicitInitialization = false,
-                    [FromQuery] bool stream = false
+                    [FromQuery] bool stream = false,
+                    [FromQuery] bool dispatchOnly = false
                 ) =>
                 {
                     if (locator.TryLocateActivity(new ActivityId(activityName, instance), out var behavior))
                     {
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new ActivityInfoRequest(), httpContext, stream, implicitInitialization);
                         if (stream)
                         {
                             httpContext.Response.Headers.Append(HeaderNames.ContentType, "text/event-stream");
@@ -447,7 +450,9 @@ internal class ActivityVisitor(
                 async (
                     string instance,
                     IActivityLocator locator,
-                    HttpContext httpContext
+                    HttpContext httpContext,
+                    [FromQuery] bool dispatchOnly = false,
+                    [FromQuery] bool stream = false
                 ) =>
                 {
                     if (locator.TryLocateActivity(new ActivityId(activityName, instance), out var behavior))
@@ -462,6 +467,8 @@ internal class ActivityVisitor(
                         //
                         // return result.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
 
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new Finalize(), httpContext, stream);
                         var sendResult = await behavior.FinalizeAsync(headers: HttpBehaviorVersion.Headers(httpContext));
                         var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true))).Response;
                         return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
@@ -494,7 +501,8 @@ internal class ActivityVisitor(
             var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
-                async (string instance, IActivityLocator locator, HttpContext httpContext) =>
+                async (string instance, IActivityLocator locator, HttpContext httpContext,
+                    [FromQuery] bool dispatchOnly = false, [FromQuery] bool stream = false) =>
                 {
                     if (locator.TryLocateActivity(new ActivityId(activityName, instance), out var behavior))
                     {
@@ -508,6 +516,8 @@ internal class ActivityVisitor(
                         //
                         // return result.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
 
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new Reset(), httpContext, stream);
                         var sendResult = await behavior.ResetAsync(headers: HttpBehaviorVersion.Headers(httpContext));
                         var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true))).Response;
                         return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
@@ -565,11 +575,14 @@ internal class ActivityVisitor(
                     IActivityLocator locator,
                     HttpContext httpContext,
                     [FromQuery] bool implicitInitialization = false,
-                    [FromQuery] bool stream = false
+                    [FromQuery] bool stream = false,
+                    [FromQuery] bool dispatchOnly = false
                 ) =>
                 {
                     if (locator.TryLocateActivity(new ActivityId(activityName, instance), out var behavior))
                     {
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new ActivityInfoRequest(), httpContext, stream, implicitInitialization);
                         if (stream)
                         {
                             httpContext.Response.Headers.Append(HeaderNames.ContentType, "text/event-stream");

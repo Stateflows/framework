@@ -99,11 +99,14 @@ internal class ActionVisitor(
                     IBehaviorLocator locator,
                     HttpContext httpContext,
                     [FromQuery] bool implicitInitialization = false,
-                    [FromQuery] bool stream = false
+                    [FromQuery] bool stream = false,
+                    [FromQuery] bool dispatchOnly = false
                 ) =>
                 {
                     if (locator.TryLocateBehavior(new BehaviorId(behaviorClassType, actionName, instance), out var behavior))
                     {
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new BehaviorInfoRequest(), httpContext, stream, implicitInitialization);
                         if (stream)
                         {
                             httpContext.Response.Headers.Append(HeaderNames.ContentType, "text/event-stream");
@@ -227,11 +230,15 @@ internal class ActionVisitor(
                 async (
                     string instance,
                     IBehaviorLocator locator,
-                    HttpContext httpContext
+                    HttpContext httpContext,
+                    [FromQuery] bool dispatchOnly = false,
+                    [FromQuery] bool stream = false
                 ) =>
                 {
                     if (locator.TryLocateBehavior(new BehaviorId(behaviorClassType, actionName, instance), out var behavior))
                     {
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new Finalize(), httpContext, stream);
                         var sendResult = await behavior.FinalizeAsync(headers: HttpBehaviorVersion.Headers(httpContext));
                         var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true))).Response;
                         return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
@@ -267,11 +274,15 @@ internal class ActionVisitor(
                 async (
                     string instance,
                     IBehaviorLocator locator,
-                    HttpContext httpContext
+                    HttpContext httpContext,
+                    [FromQuery] bool dispatchOnly = false,
+                    [FromQuery] bool stream = false
                 ) =>
                 {
                     if (locator.TryLocateBehavior(new BehaviorId(behaviorClassType, actionName, instance), out var behavior))
                     {
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new Reset(), httpContext, stream);
                         var sendResult = await behavior.ResetAsync(headers: HttpBehaviorVersion.Headers(httpContext));
                         var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true))).Response;
                         return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
@@ -307,11 +318,15 @@ internal class ActionVisitor(
                     async (
                         string instance,
                         IBehaviorLocator locator,
-                        HttpContext httpContext
+                        HttpContext httpContext,
+                        [FromQuery] bool dispatchOnly = false,
+                        [FromQuery] bool stream = false
                     ) =>
                     {
                         if (locator.TryLocateBehavior(new BehaviorId(behaviorClassType, actionName, instance), out var behavior))
                         {
+                            if (dispatchOnly)
+                                return await behavior.DispatchEndpointAsync(new Initialize(), httpContext, stream);
                             var sendResult = await behavior.SendAsync(new Initialize(), HttpBehaviorVersion.Headers(httpContext));
                             var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true))).Response;
                             return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
@@ -369,11 +384,14 @@ internal class ActionVisitor(
                     IBehaviorLocator locator,
                     HttpContext httpContext,
                     [FromQuery] bool implicitInitialization = false,
-                    [FromQuery] bool stream = false
+                    [FromQuery] bool stream = false,
+                    [FromQuery] bool dispatchOnly = false
                 ) =>
                 {
                     if (locator.TryLocateBehavior(new BehaviorId(behaviorClassType, actionName, instance), out var behavior))
                     {
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new BehaviorInfoRequest(), httpContext, stream, implicitInitialization);
                         if (stream)
                         {
                             httpContext.Response.Headers.Append(HeaderNames.ContentType, "text/event-stream");

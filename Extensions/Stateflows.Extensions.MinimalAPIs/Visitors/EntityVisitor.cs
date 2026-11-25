@@ -352,7 +352,8 @@ internal class EntityVisitor(
                         IBehaviorLocator locator,
                         HttpContext httpContext,
                         [FromQuery] bool implicitInitialization = false,
-                        [FromQuery] bool stream = false
+                        [FromQuery] bool stream = false,
+                        [FromQuery] bool dispatchOnly = false
                     ) =>
                     {
                         if (!locator.TryLocateBehavior(new EntityClass(entityName).ToId(instance), out var behavior))
@@ -360,6 +361,8 @@ internal class EntityVisitor(
                             return Results.NotFound();
                         }
 
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new EntityInfoRequest(), httpContext, stream, implicitInitialization);
                         if (stream)
                         {
                             httpContext.Response.Headers.Append(HeaderNames.ContentType, "text/event-stream");
@@ -460,7 +463,9 @@ internal class EntityVisitor(
                     async (
                         string instance,
                         IBehaviorLocator locator,
-                        HttpContext httpContext
+                        HttpContext httpContext,
+                        [FromQuery] bool dispatchOnly = false,
+                        [FromQuery] bool stream = false
                     ) =>
                     {
                         if (!locator.TryLocateBehavior(new EntityClass(entityName).ToId(instance), out var behavior))
@@ -468,6 +473,8 @@ internal class EntityVisitor(
                             return Results.NotFound();
                         }
 
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new Reset(), httpContext, stream);
                         var sendResult = await behavior.ResetAsync(headers: HttpBehaviorVersion.Headers(httpContext));
                         var behaviorInfo = await behavior.GetBehaviorInfo(httpContext);
                         return sendResult.ToResult(resetMethod, resetRoute, [], behaviorInfo, HateoasLinks);
@@ -502,7 +509,7 @@ internal class EntityVisitor(
         }
 
         async Task<IResult> HandleAsync(HttpContext httpContext, IServiceProvider serviceProvider, string instance,
-            IBehaviorLocator locator, bool implicitInitialization, bool stream)
+            IBehaviorLocator locator, bool implicitInitialization, bool stream, bool dispatchOnly)
         {
             var (success, authorizationResult) = await Utils.AuthorizeEventAsync(projectionType, serviceProvider, httpContext);
             if (!success)
@@ -515,15 +522,16 @@ internal class EntityVisitor(
                 return Results.NotFound();
             }
 
-            return stream
+            if (dispatchOnly)
+                return await behavior.DispatchEndpointAsync(new ProjectionRequest<TProjection>(), httpContext, stream, implicitInitialization);
+            return streamable && stream
                 ? await StreamProjectionAsync<TProjection>(httpContext, behavior, implicitInitialization, method, route, HateoasLinks)
                 : await new RequestBody().RequestEndpointAsync<ProjectionRequest<TProjection>, TProjection>(method, route,
                     new ProjectionRequest<TProjection>(), behavior, implicitInitialization, HateoasLinks, httpContext);
         }
 
-        // Only projections published to the entity itself can be watched, so only they accept the "stream" parameter.
-        var routeHandlerBuilder = streamable
-            ? routeBuilder.MapBehaviorMethods(
+        // Unpublished projections use stream only to select the dispatch-only response format.
+        var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 (
@@ -532,19 +540,9 @@ internal class EntityVisitor(
                     string instance,
                     IBehaviorLocator locator,
                     [FromQuery] bool implicitInitialization = false,
-                    [FromQuery] bool stream = false
-                ) => HandleAsync(httpContext, serviceProvider, instance, locator, implicitInitialization, stream)
-            )
-            : routeBuilder.MapBehaviorMethods(
-                route,
-                [method],
-                (
-                    HttpContext httpContext,
-                    IServiceProvider serviceProvider,
-                    string instance,
-                    IBehaviorLocator locator,
-                    [FromQuery] bool implicitInitialization = false
-                ) => HandleAsync(httpContext, serviceProvider, instance, locator, implicitInitialization, false)
+                    [FromQuery] bool stream = false,
+                    [FromQuery] bool dispatchOnly = false
+                ) => HandleAsync(httpContext, serviceProvider, instance, locator, implicitInitialization, stream, dispatchOnly)
             );
 
         routeHandlerBuilder.WithTags($"{BehaviorType.Entity} {entityName}");
@@ -623,7 +621,9 @@ internal class EntityVisitor(
                     HttpContext httpContext,
                     string instance,
                     IBehaviorLocator locator,
-                    [FromQuery] bool implicitInitialization = false
+                    [FromQuery] bool implicitInitialization = false,
+                    [FromQuery] bool dispatchOnly = false,
+                    [FromQuery] bool stream = false
                 ) =>
                 {
                     if (!locator.TryLocateBehavior(new EntityClass(entityName).ToId(instance), out var behavior))
@@ -631,6 +631,9 @@ internal class EntityVisitor(
                         return Results.NotFound();
                     }
 
+                    if (dispatchOnly)
+                        return await behavior.DispatchEndpointAsync(new FieldStateRequest<TField> { Name = fieldName },
+                            httpContext, stream, implicitInitialization);
                     return await new RequestBody().RequestEndpointAsync<FieldStateRequest<TField>, FieldState<TField>>(method, route,
                         new FieldStateRequest<TField>() { Name = fieldName }, behavior, implicitInitialization, HateoasLinks, httpContext);
                 }
@@ -669,7 +672,9 @@ internal class EntityVisitor(
                     string instance,
                     IBehaviorLocator locator,
                     RequestBody<TField> payload,
-                    [FromQuery] bool implicitInitialization = true
+                    [FromQuery] bool implicitInitialization = true,
+                    [FromQuery] bool dispatchOnly = false,
+                    [FromQuery] bool stream = false
                 ) =>
                 {
                     if (!locator.TryLocateBehavior(new EntityClass(entityName).ToId(instance), out var behavior))
@@ -677,6 +682,9 @@ internal class EntityVisitor(
                         return Results.NotFound();
                     }
 
+                    if (dispatchOnly)
+                        return await behavior.DispatchEndpointAsync(new FieldState<TField> { Name = fieldName, Value = payload.Event },
+                            httpContext, stream, implicitInitialization);
                     return await payload.SendEndpointAsync(method, route,
                         new FieldState<TField>() { Name = fieldName, Value = payload.Event }, behavior, implicitInitialization, HateoasLinks, httpContext);
                 }

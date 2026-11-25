@@ -111,3 +111,20 @@ x-stateflows-behavior-version: not-a-version
 ###
 GET {{api}}/unavailable/status
 x-stateflows-behavior-version: 99
+
+### Dispatch Submit without waiting for processing: 202 with a dispatch-result envelope.
+POST {{api}}/dispatch-envelope/submit?dispatchOnly=true
+Content-Type: application/json
+x-stateflows-behavior-version: 1
+
+{ "requestedNotifications": ["ignored"] }
+
+### Dispatch Submit with an empty response: 202, not SSE.
+POST {{api}}/dispatch-empty/submit?dispatchOnly=true&stream=true
+Content-Type: application/json
+x-stateflows-behavior-version: 2
+
+{}
+
+### Query eventual state separately; dispatch acceptance is not processing completion.
+GET {{api}}/dispatch-empty/status

@@ -134,6 +134,37 @@ Version pre-checks and response snapshots are not atomic with a concurrent reset
 The standard reset/finalize endpoints remain enabled for experimentation; a full
 reset clears the version pin.
 
+## Dispatch without waiting for processing
+
+Generated event/request endpoints accept `dispatchOnly` (default `false`).
+With `dispatchOnly=true`, they call `IBehavior.DispatchAsync` rather than
+`SendAsync` or `RequestAsync`. Requests do not return their eventual response.
+`requestedNotifications` and notification-watch attributes are ignored; no
+notification subscription or SSE connection is created.
+
+| Parameters | Response |
+|---|---|
+| `dispatchOnly=true&stream=false` (default) | Standard envelope containing the dispatch result and `metadata.id` |
+| `dispatchOnly=true&stream=true` | Empty body |
+
+`EventStatus.Dispatched` returns **202 Accepted** in either mode, meaning
+dispatch started, not that processing or initialization succeeded. Other returned
+statuses retain their normal HTTP mappings. The envelope contains no response
+payload, notifications, fresh state snapshot, or HATEOAS links: fetching a snapshot
+could wait behind the work just dispatched. Query `/status` separately when needed.
+
+This applies to generated CLR/payload events and requests, lifecycle and status
+operations, entity field/projection operations, and activity input pins. Discovery,
+notification/output subscriptions, and arbitrary custom handlers are unchanged.
+For activity input pins, `sendAsStream` still controls runtime scheduling;
+`stream` only selects the dispatch-only HTTP response format.
+
+Version safety and authorization still apply before dispatch. Shared or
+version-constrained routes, and requests supplying a version header, may need an
+instance-version lookup first. Orleans serves a nonblocking definition projection;
+the legacy runtime's safe precheck may wait behind current work. Dispatch-only
+does not bypass that check or allow an endpoint from another definition version.
+
 ## Version-scoped endpoint configuration
 
 [Program.cs](Program.cs) uses `ConfigureVersions` to describe the version-2 approval endpoint:

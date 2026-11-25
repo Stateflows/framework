@@ -17,11 +17,13 @@ using Stateflows.Actions;
 using Stateflows.Activities;
 using Stateflows.Common;
 using Stateflows.Common.Context;
+using Stateflows.Common.Utilities;
 using Stateflows.Common.Interfaces;
 using Stateflows.Entities;
 using Stateflows.Entities.Attributes;
 using Stateflows.Entities.Enums;
 using Stateflows.Extensions.MinimalAPIs;
+using Stateflows.Extensions.MinimalAPIs.Attributes;
 using Stateflows.Extensions.MinimalAPIs.Interfaces;
 using Stateflows.Payloads;
 using Stateflows.StateMachines;
@@ -32,6 +34,11 @@ public sealed class VersionedOldEvent;
 public sealed class VersionedNewEvent;
 public sealed class VersionedSharedEvent;
 public sealed class VersionedRoleEvent;
+
+[NotificationWatch<BehaviorInfo>]
+public sealed class DispatchOnlyEvent;
+
+public sealed class DispatchOnlyEmptyQuery : IRequest<string>;
 
 [Event("dispatch")]
 public sealed class DispatchContractV1
@@ -102,6 +109,247 @@ public interface IVersionRulesHiddenInitializer
 [TestClass]
 public class VersionedMinimalApis
 {
+    private sealed class DispatchOnlyProbe
+    {
+        public List<(object Payload, Dictionary<string, object> Headers)> Dispatches { get; } = [];
+        public int Sends { get; set; }
+        public bool Dispatched { get; set; }
+        public EventStatus ResultStatus { get; set; } = EventStatus.Dispatched;
+    }
+
+    private sealed class DispatchOnlyProvider(DispatchOnlyProbe probe) : IBehaviorProvider
+    {
+        public bool IsLocal => true;
+        public IEnumerable<BehaviorClass> BehaviorClasses =>
+            [new StateMachineClass("dispatch-only"), new ActivityClass("dispatch-only"), new ActionClass("dispatch-only"), new EntityClass("dispatch-only")];
+        public event Stateflows.Common.Utilities.ActionAsync<IBehaviorProvider>? BehaviorClassesChanged { add { } remove { } }
+        public bool TryProvideBehavior(BehaviorId id, out IBehavior behavior)
+        {
+            behavior = new DispatchOnlyBehavior(id, probe);
+            return BehaviorClasses.Contains(id.BehaviorClass);
+        }
+    }
+
+    private sealed class DispatchOnlyBehavior(BehaviorId id, DispatchOnlyProbe probe) : IBehavior
+    {
+        public BehaviorId Id => id;
+        public void Dispose() { }
+        public Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
+        {
+            probe.Sends++;
+            return Task.FromResult(new SendResult(EventStatus.Initialized, new EventValidation(true)));
+        }
+        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
+        {
+            var payload = @event is EventHolder holder ? holder.BoxedPayload : (object)@event!;
+            probe.Dispatches.Add((payload, headers == null ? [] : new Dictionary<string, object>(headers)));
+            probe.Dispatched = true;
+            return Task.FromResult(new SendResult(probe.ResultStatus, new EventValidation(true)));
+        }
+        public Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, object>? headers = null)
+        {
+            if (probe.Dispatched || request is not BehaviorInfoRequest)
+                throw new InvalidOperationException("Dispatch-only execution must not await a response or query status after dispatch.");
+            var info = new BehaviorInfo { Id = Id, DefinitionVersion = 1, BehaviorStatus = BehaviorStatus.Initialized };
+            return Task.FromResult(new RequestResult<TResponse>(new RequestResult(info.ToEventHolder(), EventStatus.Consumed)));
+        }
+        public Task<IWatcher> WatchAsync<TNotification>(Func<TNotification, Task> handler, DateTime? replayNotificationsSince = null)
+            => throw new InvalidOperationException("Dispatch-only execution must not subscribe.");
+        public Task<IWatcher> WatchAsync(string[] names, Func<EventHolder, Task> handler, DateTime? replayNotificationsSince = null)
+            => throw new InvalidOperationException("Dispatch-only execution must not subscribe.");
+        public Task<IEnumerable<TNotification>> GetNotificationsAsync<TNotification>(DateTime? since = null)
+            => throw new InvalidOperationException("Dispatch-only execution must not retrieve notifications.");
+        public Task<IEnumerable<EventHolder>> GetNotificationsAsync(string[] names, DateTime? since = null)
+            => throw new InvalidOperationException("Dispatch-only execution must not retrieve notifications.");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DispatchOnlyUsesDispatchAcrossGeneratedEndpointsWithoutSubscriptionsOrResponseQueries(bool stream)
+    {
+        var probe = new DispatchOnlyProbe();
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Error);
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddSingleton<IBehaviorProvider>(new DispatchOnlyProvider(probe));
+        builder.Services.AddAuthentication("dispatch-only")
+            .AddScheme<AuthenticationSchemeOptions, DispatchAuthenticationHandler>("dispatch-only", _ => { });
+        builder.Services.AddAuthorization();
+        builder.Services.AddOpenApi();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime()
+            .AddDefaultInstance(new StateMachineClass("dispatch-only"))
+            .AddDefaultInstance(new ActivityClass("dispatch-only"))
+            .AddDefaultInstance(new ActionClass("dispatch-only"))
+            .AddPayloads(payloads => payloads
+                .AddPayload("dispatchPayload", _ => { })
+                .AddPayload("dispatchReply", _ => { })
+                .AddRequest("dispatchQuery", "dispatchReply", _ => { }))
+            .AddStateMachines(m => m.AddStateMachine("dispatch-only", s => s.AddInitialState("start", state => state
+                .AddInternalTransition<DispatchOnlyEvent>(_ => { })
+                .AddInternalTransition<DispatchContractV1>(_ => { })
+                .AddInternalTransition<DispatchQueryV1>(_ => { })
+                .AddInternalTransition<DispatchOnlyEmptyQuery>(_ => { })
+                .AddInternalTransition<AuthorizedMutation>(_ => { })
+                .AddInternalPayloadTransition(["dispatchPayload", "dispatchQuery"]))))
+            .AddActivities(a => a.AddActivity("dispatch-only", activity => activity
+                .AddInputPin<int>(_ => { }).AddPayloadInputPin(["dispatchPayload"], _ => { })))
+            .AddActions(a => a.AddAction("dispatch-only", _ => Task.CompletedTask))
+            .AddEntities(e => e.AddEntity<ICounterApiTemplate>("dispatch-only")));
+        await using var app = builder.Build();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        app.MapOpenApi();
+        await app.StartAsync();
+        var sends = probe.Sends;
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(5) };
+        http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "1");
+        var empty = new { requestedNotifications = new[] { "missing-notification" } };
+        var body = new { @event = new { value = 7 }, requestedNotifications = new[] { "missing-notification" } };
+        var cases = new List<(HttpMethod Method, string Path, object? Body, Type Event)>
+        {
+            (HttpMethod.Post, "stateMachines/dispatch-only/a/dispatchOnlyEvent", empty, typeof(DispatchOnlyEvent)),
+            (HttpMethod.Post, "stateMachines/dispatch-only/a/dispatch", body, typeof(DispatchContractV1)),
+            (HttpMethod.Post, "stateMachines/dispatch-only/a/query", body, typeof(DispatchQueryV1)),
+            (HttpMethod.Post, "stateMachines/dispatch-only/a/dispatchOnlyEmptyQuery", empty, typeof(DispatchOnlyEmptyQuery)),
+            (HttpMethod.Post, "stateMachines/dispatch-only/a/dispatchPayload", empty, typeof(Payload)),
+            (HttpMethod.Post, "stateMachines/dispatch-only/a/dispatchQuery", empty, typeof(PayloadRequest)),
+            (HttpMethod.Post, "stateMachines/dispatch-only/dispatchOnlyEvent", empty, typeof(DispatchOnlyEvent)),
+            (HttpMethod.Post, "stateMachines/dispatch-only/dispatch", body, typeof(DispatchContractV1)),
+            (HttpMethod.Post, "stateMachines/dispatch-only/query", body, typeof(DispatchQueryV1)),
+            (HttpMethod.Post, "stateMachines/dispatch-only/dispatchOnlyEmptyQuery", empty, typeof(DispatchOnlyEmptyQuery)),
+            (HttpMethod.Post, "stateMachines/dispatch-only/dispatchPayload", empty, typeof(Payload)),
+            (HttpMethod.Post, "stateMachines/dispatch-only/dispatchQuery", empty, typeof(PayloadRequest)),
+            (HttpMethod.Post, "stateMachines/dispatch-only/a/initialize", empty, typeof(Initialize)),
+            (HttpMethod.Post, "actions/dispatch-only/a/initialize", null, typeof(Initialize)),
+            (HttpMethod.Post, "entities/dispatch-only/a/initialize", empty, typeof(Initialize)),
+            (HttpMethod.Post, "entities/dispatch-only/a/counterIncrement", new { @event = new { amount = 1 } }, typeof(CounterIncrement)),
+            (HttpMethod.Put, "entities/dispatch-only/a/count", new { @event = 5, requestedNotifications = new[] { "missing" } }, typeof(FieldState<int>)),
+            (HttpMethod.Get, "entities/dispatch-only/a/count", null, typeof(FieldStateRequest<int>)),
+            (HttpMethod.Get, "entities/dispatch-only/a/counterView", null, typeof(ProjectionRequest<CounterView>)),
+            (HttpMethod.Get, "entities/dispatch-only/a/counterSummary", null, typeof(ProjectionRequest<CounterSummary>)),
+            (HttpMethod.Post, "activities/dispatch-only/a/input/int32?sendAsStream=true", new { tokens = new[] { 3 } }, typeof(TokensInput<int>)),
+            (HttpMethod.Post, "activities/dispatch-only/input/int32", new { tokens = new[] { 3 } }, typeof(TokensInput<int>)),
+            (HttpMethod.Post, "activities/dispatch-only/a/input/dispatchPayload", empty, typeof(TokensInput)),
+            (HttpMethod.Post, "activities/dispatch-only/input/dispatchPayload", empty, typeof(TokensInput)),
+        };
+        foreach (var (family, status) in new[]
+                 {
+                     ("stateMachines", typeof(StateMachineInfoRequest)), ("activities", typeof(ActivityInfoRequest)),
+                     ("actions", typeof(BehaviorInfoRequest)), ("entities", typeof(EntityInfoRequest))
+                 })
+        {
+            cases.Add((HttpMethod.Get, family + "/dispatch-only/a/status", null, status));
+            if (family != "entities")
+                cases.Add((HttpMethod.Get, family + "/dispatch-only/status", null, status));
+            cases.Add((HttpMethod.Delete, family + "/dispatch-only/a", null, typeof(Reset)));
+            if (family is "stateMachines" or "activities" or "actions")
+                cases.Add((HttpMethod.Post, family + "/dispatch-only/a/finalize", null, typeof(Finalize)));
+        }
+        foreach (var test in cases)
+        {
+            probe.Dispatched = false;
+            using var request = new HttpRequestMessage(test.Method, "/stateflows/" + test.Path +
+                (test.Path.Contains('?') ? "&" : "?") + $"dispatchOnly=true&stream={stream.ToString().ToLowerInvariant()}")
+            {
+                Content = test.Body == null ? null : JsonContent.Create(test.Body)
+            };
+            using var response = await http.SendAsync(request);
+            var json = await response.Content.ReadAsStringAsync();
+            Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, test.Path + ": " + json);
+            Assert.IsTrue(test.Event.IsInstanceOfType(probe.Dispatches.Last().Payload), test.Path);
+            Assert.IsTrue(probe.Dispatches.Last().Headers.ContainsKey(EventHeaderNames.HttpContext), test.Path);
+            Assert.AreEqual("1", probe.Dispatches.Last().Headers[EventHeaderNames.BehaviorVersion], test.Path);
+            Assert.AreEqual(test.Path.Contains("sendAsStream=true"),
+                probe.Dispatches.Last().Headers.ContainsKey(EventHeaderNames.Stream), test.Path);
+            if (stream)
+                Assert.AreEqual("", json, test.Path);
+            else
+            {
+                using var envelope = JsonDocument.Parse(json);
+                Assert.AreEqual("Dispatched", envelope.RootElement.GetProperty("statusText").GetString(), test.Path);
+                Assert.IsFalse(envelope.RootElement.TryGetProperty("response", out _), test.Path);
+                Assert.IsFalse(envelope.RootElement.TryGetProperty("notifications", out _), test.Path);
+                Assert.IsTrue(envelope.RootElement.GetProperty("metadata").TryGetProperty("id", out _), test.Path);
+            }
+        }
+        Assert.AreEqual(cases.Count, probe.Dispatches.Count);
+        Assert.AreEqual(sends, probe.Sends);
+        probe.Dispatched = false;
+        using var unauthorized = await http.PostAsJsonAsync(
+            "/stateflows/stateMachines/dispatch-only/a/authorizedMutation?dispatchOnly=true",
+            new { @event = new { amount = 1 } });
+        Assert.AreEqual(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        Assert.AreEqual(cases.Count, probe.Dispatches.Count);
+        probe.Dispatched = false;
+        using var missing = await http.PostAsJsonAsync(
+            $"/stateflows/stateMachines/dispatch-only/a/dispatch?dispatchOnly=true&stream={stream}", empty);
+        Assert.AreEqual(HttpStatusCode.BadRequest, missing.StatusCode);
+        Assert.AreEqual(cases.Count, probe.Dispatches.Count);
+        probe.Dispatched = false;
+        using var ignoredNames = await http.PostAsJsonAsync(
+            $"/stateflows/stateMachines/dispatch-only/a/dispatchPayload?dispatchOnly=true&stream={stream}",
+            new { requestedNotifications = 123 });
+        Assert.AreEqual(HttpStatusCode.Accepted, ignoredNames.StatusCode);
+        probe.Dispatched = false;
+        probe.ResultStatus = EventStatus.Undelivered;
+        using var failure = await http.PostAsJsonAsync($"/stateflows/stateMachines/dispatch-only/a/dispatchOnlyEvent?dispatchOnly=true&stream={stream}", empty);
+        Assert.AreEqual(HttpStatusCode.NotFound, failure.StatusCode);
+
+        using var document = JsonDocument.Parse(await http.GetStringAsync("/openapi/v1.json"));
+        foreach (var test in cases)
+        {
+            var path = "/stateflows/" + test.Path.Split('?')[0].Replace("/a/", "/{instance}/");
+            if (path.EndsWith("/a"))
+                path = path[..^2] + "/{instance}";
+            var operation = document.RootElement.GetProperty("paths").GetProperty(path).GetProperty(test.Method.Method.ToLowerInvariant());
+            var parameter = operation.GetProperty("parameters").EnumerateArray().Single(p => p.GetProperty("name").GetString() == "dispatchOnly");
+            Assert.IsFalse(parameter.GetProperty("schema").GetProperty("default").GetBoolean(), path);
+            StringAssert.Contains(parameter.GetProperty("description").GetString()!, "202");
+            Assert.IsTrue(operation.GetProperty("responses").TryGetProperty("202", out _), path);
+        }
+    }
+
+    [TestMethod]
+    public async Task DispatchOnlyReturnsWhileAnEarlierEventIsStillExecuting()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Error);
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(m =>
+            m.AddStateMachine("dispatch-busy", s => s.AddInitialState("start", state =>
+                state.AddInternalTransition<DispatchOnlyEvent>(transition => transition.AddEffect(async _ =>
+                {
+                    started.TrySetResult();
+                    await release.Task;
+                    finished.TrySetResult();
+                }))))));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        await app.StartAsync();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(5) };
+        const string path = "/stateflows/stateMachines/dispatch-busy/a/dispatchOnlyEvent?dispatchOnly=true";
+        try
+        {
+            using var first = await http.PostAsJsonAsync(path, new { requestedNotifications = new[] { "ignored" } });
+            Assert.AreEqual(HttpStatusCode.Accepted, first.StatusCode, await first.Content.ReadAsStringAsync());
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            using var second = await http.PostAsJsonAsync(path + "&stream=true", new { requestedNotifications = new[] { "ignored" } });
+            Assert.AreEqual(HttpStatusCode.Accepted, second.StatusCode);
+            Assert.AreEqual("", await second.Content.ReadAsStringAsync());
+            Assert.IsFalse(finished.Task.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
+            await finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
     private sealed class DispatchAuthenticationHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
@@ -728,7 +976,9 @@ public class VersionedMinimalApis
     }
 
     [TestMethod]
-    public async Task HttpHeaderSelectsVersionBeforeMappingAndRejectsMismatches()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task HttpHeaderSelectsVersionBeforeMappingAndRejectsMismatches(bool dispatchOnly)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -751,26 +1001,31 @@ public class VersionedMinimalApis
         app.MapStateflowsMinimalAPIsEndpoints();
         await app.StartAsync();
         using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()), Timeout = TimeSpan.FromSeconds(15) };
+        var dispatch = dispatchOnly ? "?dispatchOnly=true" : "";
+        var initialized = dispatchOnly ? HttpStatusCode.Accepted : HttpStatusCode.OK;
         http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "1");
-        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync("/stateflows/stateMachines/http-header/a/versionedOldEvent", new { @event = new { } })).StatusCode);
-        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsJsonAsync("/stateflows/activities/http-header-activity/a/input/int32", new { tokens = new[] { 1 } })).StatusCode);
-        Assert.AreEqual(HttpStatusCode.OK, (await http.PostAsync("/stateflows/actions/http-header-action/a/initialize", null)).StatusCode);
-        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows/entities/http-header-entity/a/oldValue?implicitInitialization=true")).StatusCode);
+        Assert.AreEqual(initialized, (await http.PostAsJsonAsync("/stateflows/stateMachines/http-header/a/versionedOldEvent" + dispatch, new { @event = new { } })).StatusCode);
+        Assert.AreEqual(initialized, (await http.PostAsJsonAsync("/stateflows/activities/http-header-activity/a/input/int32" + dispatch, new { tokens = new[] { 1 } })).StatusCode);
+        Assert.AreEqual(initialized, (await http.PostAsync("/stateflows/actions/http-header-action/a/initialize" + dispatch, null)).StatusCode);
+        Assert.AreEqual(initialized, (await http.GetAsync($"/stateflows/entities/http-header-entity/a/oldValue?implicitInitialization=true&dispatchOnly={dispatchOnly}")).StatusCode);
+        // A status read also waits for dispatched initialization to finish before checking mismatches.
+        Assert.AreEqual(HttpStatusCode.OK, (await http.GetAsync("/stateflows/entities/http-header-entity/a/status")).StatusCode);
         http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
         http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "2");
-        Assert.AreEqual(HttpStatusCode.Conflict, (await http.PostAsJsonAsync("/stateflows/stateMachines/http-header/a/versionedNewEvent", new { @event = new { } })).StatusCode);
-        Assert.AreEqual(HttpStatusCode.Conflict, (await http.PostAsJsonAsync("/stateflows/activities/http-header-activity/a/input/string", new { tokens = new[] { "wrong" } })).StatusCode);
-        Assert.AreEqual(HttpStatusCode.Conflict, (await http.PostAsync("/stateflows/actions/http-header-action/a/initialize", null)).StatusCode);
-        Assert.AreEqual(HttpStatusCode.Conflict, (await http.GetAsync("/stateflows/entities/http-header-entity/a/sharedValue")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.PostAsJsonAsync("/stateflows/stateMachines/http-header/a/versionedNewEvent" + dispatch, new { @event = new { } })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.PostAsJsonAsync("/stateflows/activities/http-header-activity/a/input/string" + dispatch, new { tokens = new[] { "wrong" } })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.PostAsync("/stateflows/actions/http-header-action/a/initialize" + dispatch, null)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.GetAsync("/stateflows/entities/http-header-entity/a/sharedValue" + dispatch)).StatusCode);
         http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await http.PostAsJsonAsync("/stateflows/stateMachines/http-header/a/versionedNewEvent" + dispatch, new { @event = new { } })).StatusCode);
         http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "invalid");
-        Assert.AreEqual(HttpStatusCode.Conflict, (await http.GetAsync("/stateflows/stateMachines/http-header/new/status")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.GetAsync("/stateflows/stateMachines/http-header/new/status" + dispatch)).StatusCode);
         http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
         http.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "99");
-        Assert.AreEqual(HttpStatusCode.Conflict, (await http.GetAsync("/stateflows/stateMachines/http-header/new/status")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.GetAsync("/stateflows/stateMachines/http-header/new/status" + dispatch)).StatusCode);
         http.DefaultRequestHeaders.Remove(EventHeaderNames.BehaviorVersion);
         http.DefaultRequestHeaders.TryAddWithoutValidation(EventHeaderNames.BehaviorVersion, new[] { "1", "2" });
-        Assert.AreEqual(HttpStatusCode.Conflict, (await http.GetAsync("/stateflows/stateMachines/http-header/new/status")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Conflict, (await http.GetAsync("/stateflows/stateMachines/http-header/new/status" + dispatch)).StatusCode);
     }
 
     [TestMethod]

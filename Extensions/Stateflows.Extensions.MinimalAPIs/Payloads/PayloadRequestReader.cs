@@ -20,7 +20,7 @@ internal sealed class PayloadRequestBody
 internal static class PayloadRequestReader
 {
     public static async Task<PayloadRequestBody> ReadAsync(HttpRequest request, PayloadDefinition definition,
-        IPayloadFactory factory, IPayloadsRegister register, CancellationToken cancellationToken)
+        IPayloadFactory factory, IPayloadsRegister register, CancellationToken cancellationToken, bool ignoreRequestedNotifications = false)
     {
         JsonDocument? document = null;
         try
@@ -44,11 +44,12 @@ internal static class PayloadRequestReader
 
         using (document)
         {
-            return Read(document?.RootElement, definition, factory, register);
+            return Read(document?.RootElement, definition, factory, register, ignoreRequestedNotifications);
         }
     }
 
-    internal static PayloadRequestBody Read(JsonElement? root, PayloadDefinition definition, IPayloadFactory factory, IPayloadsRegister register)
+    internal static PayloadRequestBody Read(JsonElement? root, PayloadDefinition definition, IPayloadFactory factory, IPayloadsRegister register,
+        bool ignoreRequestedNotifications = false)
     {
         string[] notifications = [];
         JsonElement? eventElement = null;
@@ -62,7 +63,7 @@ internal static class PayloadRequestReader
                 {
                     eventElement = property.Value;
                 }
-                else if (string.Equals(property.Name, "requestedNotifications", StringComparison.OrdinalIgnoreCase))
+                else if (!ignoreRequestedNotifications && string.Equals(property.Name, "requestedNotifications", StringComparison.OrdinalIgnoreCase))
                 {
                     if (property.Value.ValueKind == JsonValueKind.Array)
                     {

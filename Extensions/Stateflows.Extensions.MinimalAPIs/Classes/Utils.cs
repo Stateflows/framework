@@ -153,23 +153,30 @@ internal static class Utils
         return jsonResult.ToResult(result.Status);
     }
 
+    internal static IResult ToDispatchResult(this SendResult result, BehaviorId id, bool stream)
+        => stream
+            ? Results.StatusCode(result.Status.ToHttpStatusCode())
+            : PayloadJson.SerializeObject(new ResponseBody(result, [], [], new Dictionary<string, object>
+            {
+                ["id"] = id
+            })).ToResult(result.Status);
+
     internal static IResult ToResult(this string jsonResult, EventStatus eventStatus)
+        => Results.Content(jsonResult, "application/json", statusCode: eventStatus.ToHttpStatusCode());
+
+    internal static int ToHttpStatusCode(this EventStatus eventStatus)
         => eventStatus switch
         {
-            EventStatus.Initialized => Results.Content(jsonResult, "application/json", statusCode: 201), // 201 created
-            EventStatus.NotInitialized => Results.Content(jsonResult, "application/json", statusCode: 409),
-            EventStatus.Undelivered => Results.Content(jsonResult, "application/json", statusCode: 404),
-            EventStatus.Rejected => Results.Content(jsonResult, "application/json", statusCode: 409),
-            EventStatus.Invalid => Results.Content(jsonResult, "application/json", statusCode: 400),
-            EventStatus.Deferred => Results.Content(jsonResult, "application/json", statusCode: 202), // 202 accepted
-            EventStatus.Accepted => Results.Content(jsonResult, "application/json", statusCode: 202),
-            EventStatus.Consumed => Results.Content(jsonResult, "application/json", statusCode: 200),
-            EventStatus.Duplicated => Results.Content(jsonResult, "application/json", statusCode: 200),
-            EventStatus.NotConsumed => Results.Content(jsonResult, "application/json", statusCode: 409),
-            EventStatus.Failed => Results.Content(jsonResult, "application/json", statusCode: 500), // 500 server error
-            EventStatus.Forwarded => Results.Content(jsonResult, "application/json", statusCode: 202), // 202 accepted
-            EventStatus.Overloaded => Results.Content(jsonResult, "application/json", statusCode: 503), // 503 service unavailable, retryable
-            _ => Results.Content(jsonResult, "application/json", statusCode: 500), // 500 server error
+            EventStatus.Initialized => 201,
+            EventStatus.NotInitialized => 409,
+            EventStatus.Undelivered => 404,
+            EventStatus.Rejected => 409,
+            EventStatus.Invalid => 400,
+            EventStatus.Deferred or EventStatus.Accepted or EventStatus.Dispatched or EventStatus.Forwarded => 202,
+            EventStatus.Consumed or EventStatus.Duplicated => 200,
+            EventStatus.NotConsumed => 409,
+            EventStatus.Overloaded => 503,
+            _ => 500,
         };
 
     internal static string GetEventName<TEvent>()

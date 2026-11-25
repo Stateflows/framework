@@ -19,6 +19,24 @@ namespace Stateflows.Extensions.MinimalAPIs;
 
 internal static class RequestBodyExtensions
 {
+    internal static async Task<IResult> DispatchEndpointAsync<TEvent>(this IBehavior behavior, TEvent @event,
+        HttpContext context, bool stream, bool implicitInitialization = true, bool sendAsStream = false)
+    {
+        SendResult result;
+        if (EqualityComparer<TEvent>.Default.Equals(@event, default))
+            result = new SendResult(EventStatus.Invalid, new EventValidation(false, [new ValidationResult("Event not provided")]));
+        else
+        {
+            var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: !implicitInitialization);
+            headers[EventHeaderNames.HttpContext] = new HttpContextHeader { Context = context };
+            if (sendAsStream)
+                headers[EventHeaderNames.Stream] = true;
+            result = await behavior.DispatchAsync(@event, headers);
+        }
+
+        return result.ToDispatchResult(behavior.Id, stream);
+    }
+
     internal static async Task<BehaviorInfo> GetBehaviorInfo(this IBehavior behavior, HttpContext context)
     {
         var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: true);
@@ -65,7 +83,8 @@ internal static class RequestBodyExtensions
                         HttpContext httpContext,
                         RequestBody payload,
                         [FromQuery] bool implicitInitialization = true,
-                        [FromQuery] bool stream = false
+                        [FromQuery] bool stream = false,
+                        [FromQuery] bool dispatchOnly = false
                     ) =>
                     {
                         var (success, authorizationResult) =
@@ -81,6 +100,9 @@ internal static class RequestBodyExtensions
                             return Results.NotFound();
                         }
 
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(StateflowsActivator.CreateUninitializedInstance<TEvent>(),
+                                context, stream, implicitInitialization);
                         MergeNotificationNames(watchedNotificationTypes, payload);
                         
                         var processingAction = () => payload.SendEndpointAsync(method, route,
@@ -108,7 +130,8 @@ internal static class RequestBodyExtensions
                         HttpContext httpContext,
                         RequestBody<TEvent> payload,
                         [FromQuery] bool implicitInitialization = true,
-                        [FromQuery] bool stream = false
+                        [FromQuery] bool stream = false,
+                        [FromQuery] bool dispatchOnly = false
                     ) =>
                     {
                         var (success, authorizationResult) =
@@ -124,6 +147,8 @@ internal static class RequestBodyExtensions
                             return Results.NotFound();
                         }
 
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(payload.Event, context, stream, implicitInitialization);
                         MergeNotificationNames(watchedNotificationTypes, payload);
                         
                         var processingAction = () => payload.SendEndpointAsync(method, route, payload.Event, behavior, implicitInitialization,
@@ -184,7 +209,8 @@ internal static class RequestBodyExtensions
                         IBehaviorLocator locator,
                         HttpContext httpContext,
                         RequestBody payload,
-                        [FromQuery] bool stream = false
+                        [FromQuery] bool stream = false,
+                        [FromQuery] bool dispatchOnly = false
                     ) =>
                     {
                         var (success, authorizationResult) =
@@ -200,6 +226,8 @@ internal static class RequestBodyExtensions
                             return Results.NotFound();
                         }
 
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(StateflowsActivator.CreateUninitializedInstance<TEvent>(), context, stream);
                         MergeNotificationNames(watchedNotificationTypes, payload);
 
                         var processingAction = () => payload.SendEndpointAsync(method, route,
@@ -225,7 +253,8 @@ internal static class RequestBodyExtensions
                         IBehaviorLocator locator,
                         HttpContext httpContext,
                         RequestBody<TEvent> payload,
-                        [FromQuery] bool stream = false
+                        [FromQuery] bool stream = false,
+                        [FromQuery] bool dispatchOnly = false
                     ) =>
                     {
                         var (success, authorizationResult) = await Utils.AuthorizeEventAsync(eventType, serviceProvider, context);
@@ -240,6 +269,8 @@ internal static class RequestBodyExtensions
                             return Results.NotFound();
                         }
 
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(payload.Event, context, stream);
                         MergeNotificationNames(watchedNotificationTypes, payload);
 
                         var processingAction = () => payload.SendEndpointAsync(method, route, payload.Event, behavior, true,
@@ -343,7 +374,8 @@ internal static class RequestBodyExtensions
                         HttpContext httpContext,
                         RequestBody payload,
                         [FromQuery] bool implicitInitialization = true,
-                        [FromQuery] bool stream = false
+                        [FromQuery] bool stream = false,
+                        [FromQuery] bool dispatchOnly = false
                     ) =>
                     {
                         var (success, authorizationResult) =
@@ -359,6 +391,9 @@ internal static class RequestBodyExtensions
                             return Results.NotFound();
                         }
 
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(StateflowsActivator.CreateUninitializedInstance<TRequest>(),
+                                context, stream, implicitInitialization);
                         MergeNotificationNames(watchedNotificationTypes, payload);
                         
                         var processingAction = () => payload.RequestEndpointAsync<TRequest, TResponse>(
@@ -387,7 +422,8 @@ internal static class RequestBodyExtensions
                         HttpContext httpContext,
                         RequestBody<TRequest> payload,
                         [FromQuery] bool implicitInitialization = true,
-                        [FromQuery] bool stream = false
+                        [FromQuery] bool stream = false,
+                        [FromQuery] bool dispatchOnly = false
                     ) =>
                     {
                         var (success, authorizationResult) = await Utils.AuthorizeEventAsync(eventType, serviceProvider, context);
@@ -402,6 +438,8 @@ internal static class RequestBodyExtensions
                             return Results.NotFound();
                         }
 
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(payload.Event, context, stream, implicitInitialization);
                         MergeNotificationNames(watchedNotificationTypes, payload);
 
                         var processingAction = () => payload.RequestEndpointAsync<TRequest, TResponse>(method, route, payload.Event, behavior,
@@ -457,7 +495,8 @@ internal static class RequestBodyExtensions
                         IBehaviorLocator locator,
                         HttpContext httpContext,
                         RequestBody payload,
-                        [FromQuery] bool stream = false
+                        [FromQuery] bool stream = false,
+                        [FromQuery] bool dispatchOnly = false
                     ) =>
                     {
                         var (success, authorizationResult) =
@@ -472,6 +511,8 @@ internal static class RequestBodyExtensions
                             return Results.NotFound();
                         }
 
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(StateflowsActivator.CreateUninitializedInstance<TRequest>(), context, stream);
                         MergeNotificationNames(watchedNotificationTypes, payload);
 
                         var processingAction = () => payload.RequestEndpointAsync<TRequest, TResponse>(
@@ -497,7 +538,8 @@ internal static class RequestBodyExtensions
                         IBehaviorLocator locator,
                         HttpContext httpContext,
                         RequestBody<TRequest> payload,
-                        [FromQuery] bool stream = false
+                        [FromQuery] bool stream = false,
+                        [FromQuery] bool dispatchOnly = false
                     ) =>
                     {
                         var (success, authorizationResult) = await Utils.AuthorizeEventAsync(eventType, serviceProvider, context);
@@ -512,6 +554,8 @@ internal static class RequestBodyExtensions
                             return Results.NotFound();
                         }
 
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(payload.Event, context, stream);
                         MergeNotificationNames(watchedNotificationTypes, payload);
 
                         var processingAction = () => payload.RequestEndpointAsync<TRequest, TResponse>(method, route, payload.Event, behavior, true, customHateoasLinks, context);

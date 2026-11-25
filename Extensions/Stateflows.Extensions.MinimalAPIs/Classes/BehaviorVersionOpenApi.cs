@@ -27,9 +27,21 @@ internal static class BehaviorVersionOpenApi
                     (ParameterLocation.Query, "implicitInitialization") =>
                         "When true, allows automatic initialization of an uninitialized behavior before processing the request. When false, prevents implicit initialization. The default is endpoint-specific.",
                     (ParameterLocation.Query, "stream") =>
-                        "When true, returns server-sent events (SSE) using text/event-stream for notifications or updates supported by this endpoint. The connection remains open until the client disconnects. When false, returns a non-streaming response.",
+                        "When true, returns server-sent events (SSE) using text/event-stream for notifications or updates supported by this endpoint. The connection remains open until the client disconnects. With dispatchOnly=true, returns immediately without a body or subscription instead. When false, returns a non-streaming response.",
+                    (ParameterLocation.Query, "dispatchOnly") =>
+                        "When true, dispatches the event asynchronously without waiting for processing or a request response, and ignores requestedNotifications. No notification subscriptions are created. Dispatched returns HTTP 202. With stream=true the response has no body; otherwise the standard envelope contains the dispatch result and instance id, with no notifications, response payload, or state snapshot. Defaults to false.",
                     _ => parameter.Description
                 };
+            }
+
+            if (context.Description.ActionDescriptor.EndpointMetadata
+                .OfType<HttpBehaviorVersion.DispatchOnlyEndpoint>().Any(metadata => metadata.Enabled))
+            {
+                operation.Responses ??= new OpenApiResponses();
+                operation.Responses.TryAdd("202", new OpenApiResponse
+                {
+                    Description = "The event was dispatched without waiting for processing. With stream=true the response is empty; otherwise it contains the standard dispatch-result envelope."
+                });
             }
 
             var endpointVersions = context.Description.ActionDescriptor.EndpointMetadata
