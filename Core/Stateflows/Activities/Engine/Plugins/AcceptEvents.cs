@@ -72,7 +72,7 @@ namespace Stateflows.Activities.Engine
 
         public void RegisterAcceptEventNode(Node node, Guid threadId)
         {
-            lock (Context)
+            lock (Context.ActiveNodes)
             {
                 if (Context.ActiveNodes.Keys.Contains(node.Identifier))
                 {
@@ -95,7 +95,7 @@ namespace Stateflows.Activities.Engine
 
         private void UnregisterAcceptEventNodes(IEnumerable<Node> nodes)
         {
-            lock (Context)
+            lock (Context.ActiveNodes)
             {
                 foreach (var node in nodes)
                 {
@@ -110,7 +110,7 @@ namespace Stateflows.Activities.Engine
 
         public void UnregisterAcceptEventNode(Node node)
         {
-            lock (Context)
+            lock (Context.ActiveNodes)
             {
                 Context.ActiveNodes.Remove(node.Identifier);
 

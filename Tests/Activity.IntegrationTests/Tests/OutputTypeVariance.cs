@@ -83,9 +83,9 @@ namespace Activity.IntegrationTests.Tests
                                 .AddFlow<string, OutputPin<string>>()
                                 .AddControlFlow<FinalNode>()
                         )
-                        .AddOutputPin<IAnimal>(pin => pin.SetTimeToLive(300))
-                        .AddOutputPin<Dog>(pin => pin.SetTimeToLive(300))
-                        .AddOutputPin<string>(pin => pin.SetTimeToLive(300))
+                        .AddOutputPin<IAnimal>()
+                        .AddOutputPin<Dog>()
+                        .AddOutputPin<string>()
                         .AddFinal()
                     )
                 )
@@ -106,40 +106,19 @@ namespace Activity.IntegrationTests.Tests
         }
 
         [TestMethod]
-        public async Task GetOutputAsyncQueriesDeclaredNotificationTypes()
+        public async Task RequestOutputPreservesRuntimeTokenTypes()
         {
-            IEnumerable<EventHolder>? outputResult = null;
-            IEnumerable<Dog>? dogOutputResult = null;
-            IEnumerable<IAnimal>? iAnimalOutputResult = null;
-
-            if (ActivityLocator.TryLocateActivity(new ActivityId("runtime-output-variance", "x"), out var activity))
-            {
-                await activity.SendAsync(new Initialize());
-                outputResult = await activity.GetOutputAsync([Event<Dog>.Name], DateTime.MinValue);
-                dogOutputResult = await activity.GetOutputAsync<Dog>(DateTime.MinValue);
-                iAnimalOutputResult = await activity.GetOutputAsync<IAnimal>(DateTime.MinValue);
-            }
-
-            Assert.IsNotNull(outputResult);
-            Assert.IsNotNull(dogOutputResult);
-            Assert.IsNotNull(iAnimalOutputResult);
-
-            CollectionAssert.AreEqual(
-                new[] { "Rex" },
-                outputResult.Cast<EventHolder<Dog>>().Select(holder => holder.Payload.Name).ToArray()
-            );
-            CollectionAssert.AreEqual(
-                new[] { "Rex" },
-                dogOutputResult.Select(dog => dog.Name).ToArray()
-            );
-            CollectionAssert.AreEqual(
-                new[] { "Mittens", "Rex" },
-                iAnimalOutputResult.Select(animal => animal.Name).OrderBy(name => name).ToArray()
-            );
+            Assert.IsTrue(ActivityLocator.TryLocateActivity(new ActivityId("runtime-output-variance", "x"), out var activity));
+            var result = await activity.RequestAsync(new TokensInput());
+            Assert.IsNotNull(result.Response);
+            CollectionAssert.AreEqual(new[] { "Rex", "Rex" },
+                result.Response.GetOfType<Dog>().Select(dog => dog.Name).ToArray());
+            CollectionAssert.AreEqual(new[] { "Mittens", "Rex", "Rex" },
+                result.Response.GetOfType<IAnimal>().Select(animal => animal.Name).OrderBy(name => name).ToArray());
         }
 
         [TestMethod]
-        public async Task WatchOutputAsyncReceivesIndividualNotificationPayloads()
+        public async Task StandaloneOutputIsNotPublishedToWatchers()
         {
             if (ActivityLocator.TryLocateActivity(new ActivityId("runtime-output-variance", "x"), out var activity))
             {
@@ -158,8 +137,8 @@ namespace Activity.IntegrationTests.Tests
                 await animals.WaitForDeliveryAsync();
             }
 
-            CollectionAssert.AreEqual(new[] { "Rex" }, watchedDogNames);
-            CollectionAssert.AreEquivalent(new[] { "Mittens", "Rex" }, watchedIAnimalNames);
+            Assert.IsEmpty(watchedDogNames);
+            Assert.IsEmpty(watchedIAnimalNames);
         }
     }
 }

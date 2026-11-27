@@ -104,11 +104,18 @@ public sealed class ActivityPinMinimalApiTests
                             started.TrySetResult();
                             await release.Task;
                         }
+                        foreach (var value in values) context.Behavior.Publish(value);
                         context.PassTokensOfTypeOn<int>();
                     }, node => node.AddFlow<int, OutputPin<int>>().Reentrant())
                     .AddInputPin<HiddenPin>(_ => { }).AddOutputPin<HiddenPin>())
                 .AddActivity("pin-default", activity => activity
-                    .AddInputPin<int>(pin => pin.AddFlow<OutputPin<int>>()).AddOutputPin<int>())
+                    .AddInputPin<int>(pin => pin.AddFlow("publish"))
+                    .AddAction("publish", context =>
+                    {
+                        foreach (var value in context.GetTokensOfType<int>()) context.Behavior.Publish(value);
+                        context.PassAllTokensOn();
+                        return Task.CompletedTask;
+                    }, node => node.AddFlow<int, OutputPin<int>>()).AddOutputPin<int>())
                 .AddActivity("pin-nested", activity => activity
                     .AddInputPin<int>(pin => pin.AddFlow("inner"))
                     .AddStructuredActivity("inner", scope => scope
@@ -148,11 +155,23 @@ public sealed class ActivityPinMinimalApiTests
                 .AddActivity("pin-removed", 2, activity => activity
                     .AddInitial(initial => initial.AddControlFlow<FinalNode>()).AddFinal())
                 .AddActivity("pin-secure", activity => activity
-                    .AddInputPin<SecurePin>(pin => pin.AddFlow<OutputPin<SecurePin>>()).AddOutputPin<SecurePin>())
+                    .AddInputPin<SecurePin>(pin => pin.AddFlow("publish"))
+                    .AddAction("publish", context =>
+                    {
+                        foreach (var value in context.GetTokensOfType<SecurePin>()) context.Behavior.Publish(value);
+                        context.PassAllTokensOn();
+                        return Task.CompletedTask;
+                    }, node => node.AddFlow<SecurePin, OutputPin<SecurePin>>()).AddOutputPin<SecurePin>())
                 .AddActivity("pin-configured", activity => activity
                     .AddInputPin<int>(pin => pin.AddFlow<OutputPin<int>>()).AddOutputPin<int>())
                 .AddActivity("pin-payload", activity => activity
-                    .AddPayloadInputPin(["pinMessage"], pin => pin.AddFlow("pin-message-output"))
+                    .AddPayloadInputPin(["pinMessage"], pin => pin.AddFlow("publish"))
+                    .AddAction("publish", context =>
+                    {
+                        foreach (var value in context.GetTokensOfType<Payload>()) context.Behavior.Publish(value);
+                        context.PassAllTokensOn();
+                        return Task.CompletedTask;
+                    }, node => node.AddPayloadFlow(["pinMessage"], "pin-message-output"))
                     .AddPayloadOutputPin(["pinMessage"], "pin-message-output", _ => { })
                     .AddPayloadInputPin(["pinQuery"], _ => { }))));
 

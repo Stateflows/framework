@@ -37,7 +37,8 @@ public sealed class PublishEventActions : StateflowsTestClass
                 .AddPublishEventAction<Notice, PublishNone>())
             .AddActivity("output-retained", activity => activity
                 .AddInputPin<int>(pin => pin.AddFlow<OutputPin<int>>())
-                .AddOutputPin<int>(pin => pin.SetRetain(true).SetTimeToLive(0)))
+                .AddPublishEventAction<int, PublishTokens>(OutputPin<int>.Name,
+                    pin => pin.SetRetain(true).SetTimeToLive(0)))
             .AddActivity("output-default", activity => activity
                 .AddInputPin<int>(pin => pin.AddFlow<OutputPin<int>>())
                 .AddOutputPin<int>())
@@ -49,7 +50,7 @@ public sealed class PublishEventActions : StateflowsTestClass
                     context.Output(int.Parse(context.GetTokensOfType<string>().Single()));
                     return Task.CompletedTask;
                 }, node => node.AddFlow<int, OutputPin<int>>())
-                .AddOutputPin<int>(pin => pin.SetTimeToLive(300))));
+                .AddOutputPin<int>()));
 
     private IActivityBehavior Locate(string name, string instance = "a")
     {
@@ -85,7 +86,7 @@ public sealed class PublishEventActions : StateflowsTestClass
     }
 
     [TestMethod]
-    public async Task OutputRetentionIsOptInAndSurvivesFinalization()
+    public async Task ExplicitPublicationRetentionSurvivesFinalization()
     {
         using var activity = Locate("output-retained");
         await activity.SendAsync(new TokensInput().Add(1).Add(2));
@@ -95,14 +96,14 @@ public sealed class PublishEventActions : StateflowsTestClass
     }
 
     [TestMethod]
-    public async Task DefaultOutputIsRawAndDoesNotCreateActivityOutputStorage()
+    public async Task DefaultOutputDoesNotPublishOrCreateActivityOutputStorage()
     {
         using var activity = Locate("output-default");
         var received = new List<int>();
         await using var watcher = await activity.WatchOutputAsync<int>(received.Add);
         await activity.SendAsync(new TokensInput().Add(1).Add(2));
         await watcher.WaitForDeliveryAsync();
-        CollectionAssert.AreEqual(new[] { 1, 2 }, received);
+        Assert.IsEmpty(received);
         Assert.AreEqual(0, (await activity.GetOutputAsync<int>()).Count());
         Assert.AreEqual(0, (await activity.GetOutputAsync<int>(DateTime.MinValue)).Count());
         Assert.AreEqual(0, (await activity.GetNotificationsAsync<TokensOutput<int>>(DateTime.MinValue)).Count());
@@ -112,9 +113,10 @@ public sealed class PublishEventActions : StateflowsTestClass
     public async Task OutputPinDoesNotJoinIndependentIncomingFlows()
     {
         using var activity = Locate("output-independent");
-        await activity.SendAsync(new TokensInput().Add(1));
-        await activity.SendAsync(new TokensInput().Add("2"));
-        CollectionAssert.AreEqual(new[] { 1, 2 }, (await activity.GetOutputAsync<int>(DateTime.MinValue)).ToArray());
+        var first = await activity.RequestAsync(new TokensInput().Add(1));
+        var second = await activity.RequestAsync(new TokensInput().Add("2"));
+        CollectionAssert.AreEqual(new[] { 1, 2 },
+            first.Response.GetOfType<int>().Concat(second.Response.GetOfType<int>()).ToArray());
     }
 
     [TestMethod]
@@ -220,7 +222,7 @@ public sealed class PublishEventActions : StateflowsTestClass
             activity.AddInitial(initial => initial.AddControlFlow("publish"))
                 .AddPublishEventAction<Notice, PublishMany>("publish", node =>
                     node.SetPublishScope(PublishScope.Parent | PublishScope.Owner))
-                .AddOutputPin<int>("root-result", pin => pin.SetPublishScope(PublishScope.None))
+                .AddOutputPin<int>("root-result")
                 .AddInputPin<int>(pin => pin.AddFlow("scope"))
                 .AddStructuredActivity("scope", scope => scope
                     .AddInputPin<int>(pin => pin.AddFlow("scope-result"))
@@ -229,8 +231,7 @@ public sealed class PublishEventActions : StateflowsTestClass
         var publish = graph!.Nodes.Values.Single(node => node.Name == "publish");
         Assert.AreEqual(PublishScope.Parent | PublishScope.Owner, publish.PublishScope);
         var output = graph.OutputPins.Single();
-        Assert.AreEqual(NodeType.PublishEventAction, output.Type);
-        Assert.AreEqual(PublishScope.None, output.PublishScope);
+        Assert.AreEqual(NodeType.OutputPin, output.Type);
         Assert.AreEqual(NodeOptions.None, output.Options);
         Assert.IsFalse(output.Retain);
         Assert.AreEqual(0, output.TimeToLive);
@@ -238,6 +239,11 @@ public sealed class PublishEventActions : StateflowsTestClass
     }
 
     public sealed record Notice(int Value);
+
+    public sealed class PublishTokens(IInputTokens<int> tokens) : IPublishEventActionNode<int>
+    {
+        public Task<IEnumerable<int>> GenerateEventsAsync() => Task.FromResult<IEnumerable<int>>([.. tokens]);
+    }
 
     public sealed class PublishMany : IPublishEventActionNode<Notice>
     {

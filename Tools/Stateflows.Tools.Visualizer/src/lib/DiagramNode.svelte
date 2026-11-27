@@ -123,7 +123,7 @@
                   class:filtered={data.hiddenEdges.has(operation.target.elementId)}
                   class:operation-selected={data.selectedOperation === operation.selectionId}
                   role="button" tabindex={data.hiddenEdges.has(operation.target.elementId) ? -1 : 0} aria-pressed={data.selectedOperation === operation.selectionId}
-                  aria-label={`Select ${operation.target.operation} of ${data.model.label}`}
+                  aria-label={`Select ${operation.target.operation} of ${data.model.label}${operation.target.actionIndex == null ? '' : ` action ${operation.target.actionIndex + 1}`}`}
                   data-operation={operation.target.operation}
                   onclick={event => { event.stopPropagation(); data.onselectoperation(operation); }}
                   onkeydown={event => {

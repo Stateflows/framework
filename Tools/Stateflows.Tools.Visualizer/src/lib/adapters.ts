@@ -69,8 +69,8 @@ export function fromStateMachine(definition: StateMachineDefinition): DiagramDoc
           ['finalization', state.finalizeActions, state.finalizeNames, 'state.finalize']
         ] as const) {
           operationText(operation, count, names, state.stateType).forEach((label, index) => operations.push({
-            id: JSON.stringify([state.id, runtimeOperation, index]), selectionId: operationId(state.id, runtimeOperation),
-            label, target: { elementId: state.id, operation: runtimeOperation }
+            id: JSON.stringify([state.id, runtimeOperation, index]), selectionId: operationId(state.id, runtimeOperation, index),
+            label, target: { elementId: state.id, operation: runtimeOperation, actionIndex: index }
           }));
         }
         for (const trigger of state.deferredEvents) {

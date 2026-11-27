@@ -5,7 +5,7 @@ using Stateflows.StateMachines;
 namespace Stateflows.Tools.Visualizer.DevHost;
 
 public sealed record DebugScope(string Family, string Name, int Version, string Instance);
-public sealed record BreakpointTarget(string ElementId, string Operation);
+public sealed record BreakpointTarget(string ElementId, string Operation, int? ActionIndex = null);
 public sealed record BreakpointChange(DebugScope Scope, BreakpointTarget Target, bool Enabled);
 public sealed record DebugPause(Guid Id, BreakpointTarget Target, DateTimeOffset At, Guid? EventId);
 public sealed record DebugSnapshot(long Revision, BreakpointTarget[] Breakpoints, DebugPause[] Pauses);
@@ -29,6 +29,18 @@ public sealed class DebugSession(DefinitionCatalog catalog, IHostApplicationLife
         if (machine is null) return "Unknown state-machine definition/version.";
         var state = machine.States.SingleOrDefault(state => state.Id == change.Target.ElementId);
         var transition = machine.Transitions.SingleOrDefault(edge => edge.Id == change.Target.ElementId);
+        if (change.Target.ActionIndex is int index)
+        {
+            var count = change.Target.Operation switch
+            {
+                "state.entry" => state?.EntryActions,
+                "state.exit" => state?.ExitActions,
+                "state.initialize" => state?.InitializeActions,
+                "state.finalize" => state?.FinalizeActions,
+                _ => null
+            };
+            return index >= 0 && index < count ? null : "The target does not identify a registered state action.";
+        }
         var valid = change.Target.Operation switch
         {
             "state.entry" => state is not null,
@@ -47,13 +59,14 @@ public sealed class DebugSession(DefinitionCatalog catalog, IHostApplicationLife
 
     public void Change(BreakpointChange change)
     {
+        var target = CanonicalTarget(change.Target);
         lock (gate)
         {
-            if (change.Enabled) breakpoints.Add((change.Scope, change.Target));
+            if (change.Enabled) breakpoints.Add((change.Scope, target));
             else
             {
-                breakpoints.Remove((change.Scope, change.Target));
-                foreach (var item in pending.Values.Where(item => item.Scope == change.Scope && item.Pause.Target == change.Target).ToArray())
+                breakpoints.Remove((change.Scope, target));
+                foreach (var item in pending.Values.Where(item => item.Scope == change.Scope && item.Pause.Target == target).ToArray())
                     Release(item.Pause.Id);
             }
             revision++;
@@ -80,9 +93,16 @@ public sealed class DebugSession(DefinitionCatalog catalog, IHostApplicationLife
         return true;
     }
 
-    public async Task BeforeAsync(IBehaviorActionContext context, string elementId, string operation)
+    public async Task BeforeAsync(IBehaviorActionContext context, string elementId, string operation, int? actionIndex = null)
     {
         if (context.Behavior.Id.Type != BehaviorType.StateMachine) return;
+        if (actionIndex is not null)
+        {
+            // The first entry handler shares the gate already checked by the state entry callback.
+            if (operation != "state.entry" || actionIndex != 0)
+                await BeforeTargetAsync(context, elementId, operation, actionIndex);
+            return;
+        }
         if (context is Stateflows.StateMachines.ITransitionContext transition)
         {
             await BeforeTargetAsync(context, transition.Identifier, operation);
@@ -110,11 +130,14 @@ public sealed class DebugSession(DefinitionCatalog catalog, IHostApplicationLife
         }
     }
 
-    private async Task BeforeTargetAsync(IBehaviorActionContext context, string elementId, string operation)
+    private static BreakpointTarget CanonicalTarget(BreakpointTarget target)
+        => target is { Operation: "state.entry", ActionIndex: 0 } ? target with { ActionIndex = null } : target;
+
+    private async Task BeforeTargetAsync(IBehaviorActionContext context, string elementId, string operation, int? actionIndex = null)
     {
         if (context.Behavior.Id.Type != BehaviorType.StateMachine) return;
         var scope = Scope(context);
-        var target = new BreakpointTarget(elementId, operation);
+        var target = new BreakpointTarget(elementId, operation, actionIndex);
         Pending item;
         lock (gate)
         {

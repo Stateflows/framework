@@ -20,6 +20,10 @@ public sealed record StateDefinition(
     public IReadOnlyList<string> ExitNames { get; init; } = [];
     public IReadOnlyList<string> InitializeNames { get; init; } = [];
     public IReadOnlyList<string> FinalizeNames { get; init; } = [];
+    public IReadOnlyList<string> InitializeActionIds { get; init; } = [];
+    public IReadOnlyList<string> FinalizeActionIds { get; init; } = [];
+    public IReadOnlyList<string> EntryActionIds { get; init; } = [];
+    public IReadOnlyList<string> ExitActionIds { get; init; } = [];
     public string? BehaviorImplementation { get; init; }
     public IReadOnlyList<DeferralDefinition> Deferrals { get; init; } = [];
 }

@@ -269,9 +269,14 @@ for (const [stateId, command] of [['Review', 'initialize'], ['Cancelled', 'cance
     await expect(add.locator('span')).toHaveCSS('opacity', '0.45');
     await add.click({ force: true });
     await expect(state.locator('.state-breakpoint button')).toHaveAttribute('aria-pressed', 'true');
-    for (const entry of await state.locator('.operation-row[data-operation="state.entry"] .breakpoint').all())
-      await expect(entry).toHaveAttribute('aria-pressed', 'true');
+    const entries = state.locator('.operation-row[data-operation="state.entry"] .breakpoint');
     if (stateId === 'Review') {
+      await expect(entries.first()).toHaveAttribute('aria-pressed', 'true');
+      await expect(entries.last()).toHaveAttribute('aria-pressed', 'false');
+      await entries.first().click();
+      await expect(state.locator('.state-breakpoint button')).toHaveAttribute('aria-pressed', 'false');
+      await entries.first().click();
+      await expect(state.locator('.state-breakpoint button')).toHaveAttribute('aria-pressed', 'true');
       await state.getByRole('button', { name: 'Collapse Review', exact: true }).click({ force: true });
       await expect(state.locator('.operation-details')).toHaveCount(0);
       await expect(state.locator('.state-breakpoint button')).toBeVisible();
@@ -281,6 +286,7 @@ for (const [stateId, command] of [['Review', 'initialize'], ['Cancelled', 'cance
       await expect(page.getByTestId('debug-pause')).toContainText(`${stateId} · state.entry`);
       await page.getByRole('button', { name: 'Resume', exact: true }).click();
       expect((await execution).ok()).toBe(true);
+      await expect(page.getByTestId('debug-pause')).toHaveCount(0);
     } finally {
       await request.post('/api/debug/breakpoints', { data: {
         scope, target: { elementId: vertexId(stateId), operation: 'state.entry' }, enabled: false
@@ -380,17 +386,18 @@ for (const [elementId, preparation, command] of [
   });
 }
 
-test('event rows select all handlers of an operation without selecting the state', async ({ page }) => {
+test('event rows select individual handlers without selecting the state', async ({ page }) => {
   await page.goto('/');
   await expect(page.locator('.canvas')).toHaveAttribute('data-layout-ready', 'true');
   const review = page.locator(`.shape[data-element-id="${vertexId('Review')}"]`);
   const entries = review.locator('.operation-row[data-operation="state.entry"]');
   await expect(entries).toHaveCount(2);
   await entries.last().click();
-  for (const entry of await entries.all()) await expect(entry).toHaveAttribute('aria-pressed', 'true');
+  await expect(entries.first()).toHaveAttribute('aria-pressed', 'false');
+  await expect(entries.last()).toHaveAttribute('aria-pressed', 'true');
   await expect(review).not.toHaveClass(/selected/);
   await expect(review.locator('.operation-row[data-operation="state.exit"]')).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator('aside pre')).toContainText('entry / onEntry()');
+  await expect(page.locator('aside pre')).not.toContainText('entry / onEntry()');
   await expect(page.locator('aside pre')).toContainText('entry / ReviewAudit');
   await review.locator('.operation-row[data-operation="state.exit"]').press('Enter');
   for (const entry of await entries.all()) await expect(entry).toHaveAttribute('aria-pressed', 'false');
@@ -405,38 +412,153 @@ test('breakpoints are opt-in, show hover circles, and pause execution until Resu
   const layouts = await page.getByTestId('layout-count').innerText();
   await page.getByRole('checkbox', { name: 'Enable breakpoints' }).check();
   const entries = page.locator(`.shape[data-element-id="${vertexId('Review')}"] .operation-row[data-operation="state.entry"]`);
-  const add = entries.first().getByRole('button', { name: 'Add breakpoint Review state.entry', exact: true });
+  const header = page.locator(`.shape[data-element-id="${vertexId('Review')}"] .state-breakpoint button`);
+  const add = entries.last().getByRole('button', { name: 'Add breakpoint Review state.entry action 2', exact: true });
   await expect(add.locator('span')).toHaveCSS('opacity', '0');
-  await entries.first().hover();
+  await entries.last().hover();
   await expect(add.locator('span')).toHaveCSS('opacity', '0.45');
   await add.click();
-  for (const button of await entries.locator('.breakpoint').all()) await expect(button).toHaveAttribute('aria-pressed', 'true');
+  await expect(entries.first().locator('.breakpoint')).toHaveAttribute('aria-pressed', 'false');
+  await expect(entries.last().locator('.breakpoint')).toHaveAttribute('aria-pressed', 'true');
+  await expect(header).toHaveAttribute('aria-pressed', 'false');
+  await entries.first().getByRole('button', { name: 'Add breakpoint Review state.entry action 1', exact: true }).click();
+  await expect(entries.first().locator('.breakpoint')).toHaveAttribute('aria-pressed', 'true');
+  await expect(entries.last().locator('.breakpoint')).toHaveAttribute('aria-pressed', 'true');
+  await expect(header).toHaveAttribute('aria-pressed', 'true');
+  await entries.first().getByRole('button', { name: 'Remove breakpoint Review state.entry action 1', exact: true }).click();
+  await expect(entries.first().locator('.breakpoint')).toHaveAttribute('aria-pressed', 'false');
+  await expect(entries.last().locator('.breakpoint')).toHaveAttribute('aria-pressed', 'true');
+  await expect(header).toHaveAttribute('aria-pressed', 'false');
   await page.getByRole('button', { name: 'initialize', exact: true }).click();
   try {
-    await expect(page.getByTestId('debug-pause')).toContainText('Review · state.entry');
+    await expect(page.getByTestId('debug-pause')).toContainText('Review · state.entry · action 2');
     await expect(page.getByTestId('command-status')).toHaveText('Executing...');
     const instance = await page.getByRole('textbox', { name: 'Instance', exact: true }).inputValue();
     const capture = await (await request.get('/api/capture')).json();
-    expect(capture.records.some((record: { instance: string; elementId: string; operation: string }) =>
-      record.instance === instance && record.elementId === vertexId('Review') && record.operation === 'state.entry')).toBe(false);
+    const observations = capture.records.filter((record: { instance: string; elementId: string; operation: string }) =>
+      record.instance === instance && record.elementId === vertexId('Review') && record.operation === 'state.entry');
+    expect(observations.some((record: { actionIndex: number | null; stage: string }) =>
+      record.actionIndex === 0 && record.stage === 'completed')).toBe(true);
+    expect(observations.some((record: { actionIndex: number | null }) => record.actionIndex === 1)).toBe(false);
     const other = await request.post(`/api/demo/machine/unrelated-${Date.now()}/initialize`);
     expect(other.ok()).toBe(true);
     await page.getByRole('button', { name: 'Resume', exact: true }).click();
     await expect(page.getByTestId('command-status')).toHaveText('Initialized');
     await expect(page.getByTestId('debug-pause')).toHaveCount(0);
-    await entries.first().getByRole('button', { name: 'Remove breakpoint Review state.entry', exact: true }).click();
+    const finished = await (await request.get('/api/capture')).json();
+    const definitions = await (await request.get('/api/definitions')).json();
+    const review = definitions.machines.find((item: { name: string }) => item.name === 'ReviewProcess')
+      .states.find((state: { id: string }) => state.id === vertexId('Review'));
+    for (const index of [0, 1]) {
+      expect(finished.records.some((record: { instance: string; elementId: string; operation: string;
+        actionIndex: number | null; actionId: string | null; stage: string }) =>
+        record.instance === instance && record.elementId === vertexId('Review') && record.operation === 'state.entry' &&
+        record.actionIndex === index && record.actionId === review.entryActionIds[index] && record.stage === 'completed')).toBe(true);
+    }
+    await entries.first().click();
+    await expect(page.locator('.timeline button')).toHaveCount(2);
+    await expect(page.locator('.timeline button').first()).toContainText('state.entry · action 1');
+    await entries.last().click();
+    await expect(page.locator('.timeline button')).toHaveCount(2);
+    await expect(page.locator('.timeline button').first()).toContainText('state.entry · action 2');
+    await page.getByRole('button', { name: 'Latest observations', exact: true }).click();
+    await page.locator('.timeline button').filter({ hasText: 'state.entry · action 1' }).first().click();
+    await expect(entries.first()).toHaveAttribute('aria-pressed', 'true');
+    await expect(entries.last()).toHaveAttribute('aria-pressed', 'false');
+    await entries.last().getByRole('button', { name: 'Remove breakpoint Review state.entry action 2', exact: true }).click();
     for (const button of await entries.locator('.breakpoint').all()) await expect(button).toHaveAttribute('aria-pressed', 'false');
     await page.getByRole('checkbox', { name: 'Enable breakpoints' }).uncheck();
     await expect(page.locator('.breakpoint')).toHaveCount(0);
     await expect(page.getByTestId('layout-count')).toHaveText(layouts);
   } finally {
     const instance = await page.getByRole('textbox', { name: 'Instance', exact: true }).inputValue();
-    await request.post('/api/debug/breakpoints', { data: {
+    for (const actionIndex of [0, 1]) await request.post('/api/debug/breakpoints', { data: {
       scope: { family: 'stateMachine', name: 'ReviewProcess', version: 1, instance },
-      target: { elementId: vertexId('Review'), operation: 'state.entry' }, enabled: false
+      target: { elementId: vertexId('Review'), operation: 'state.entry', actionIndex }, enabled: false
     } });
   }
 });
+
+test('reports an outdated host that discards handler breakpoint identity', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.canvas')).toHaveAttribute('data-layout-ready', 'true');
+  await page.getByRole('checkbox', { name: 'Enable breakpoints' }).check();
+  await page.route('**/api/debug/breakpoints', async route => {
+    const { target } = route.request().postDataJSON();
+    await route.fulfill({ json: { breakpoints: [{ elementId: target.elementId, operation: target.operation }] } });
+  });
+  await page.locator(`.shape[data-element-id="${vertexId('Review')}"] .operation-row[data-operation="state.exit"] .breakpoint`).click();
+  await expect(page.locator('.workspace > [role="alert"]')).toContainText('Rebuild and restart the host');
+});
+
+test('header and first entry handler use a single breakpoint registration', async ({ request }) => {
+  const scope = { family: 'stateMachine', name: 'ReviewProcess', version: 1, instance: `alias-${Date.now()}` };
+  const header = { elementId: vertexId('Review'), operation: 'state.entry' };
+  try {
+    for (const target of [header, { ...header, actionIndex: 0 }]) {
+      const response = await request.post('/api/debug/breakpoints', { data: { scope, target, enabled: true } });
+      expect(response.ok()).toBe(true);
+      expect((await response.json()).breakpoints).toEqual([{ ...header, actionIndex: null }]);
+    }
+    const removed = await request.post('/api/debug/breakpoints', {
+      data: { scope, target: { ...header, actionIndex: 0 }, enabled: false }
+    });
+    expect((await removed.json()).breakpoints).toEqual([]);
+  } finally {
+    await request.post('/api/debug/breakpoints', { data: { scope, target: header, enabled: false } });
+  }
+});
+
+test('rejects invalid handler breakpoint targets', async ({ request }) => {
+  const scope = { family: 'stateMachine', name: 'ReviewProcess', version: 1, instance: `validation-${Date.now()}` };
+  for (const target of [
+    { elementId: vertexId('Review'), operation: 'state.entry', actionIndex: -1 },
+    { elementId: vertexId('Review'), operation: 'state.entry', actionIndex: 2 },
+    { elementId: vertexId('Review'), operation: 'state.do', actionIndex: 0 },
+    { elementId: vertexId('Cancelled'), operation: 'state.entry', actionIndex: 0 }
+  ]) {
+    const response = await request.post('/api/debug/breakpoints', { data: { scope, target, enabled: true } });
+    expect(response.status()).toBe(400);
+  }
+});
+
+for (const [stateId, operation, actionIndex, command, initializeFirst] of [
+  ['Processing', 'state.initialize', 1, 'initialize', false],
+  ['Review', 'state.exit', 0, 'cancel', true]
+] as const) {
+  test(`individual ${operation} handler pauses independently`, async ({ page, request }) => {
+    await page.goto('/');
+    await expect(page.locator('.canvas')).toHaveAttribute('data-layout-ready', 'true');
+    await page.getByRole('button', { name: 'New instance', exact: true }).click();
+    const instance = await page.getByRole('textbox', { name: 'Instance', exact: true }).inputValue();
+    const scope = { family: 'stateMachine', name: 'ReviewProcess', version: 1, instance };
+    const target = { elementId: vertexId(stateId), operation, actionIndex };
+    if (initializeFirst) expect((await request.post(`/api/demo/machine/${instance}/initialize`)).ok()).toBe(true);
+    await page.getByRole('checkbox', { name: 'Enable breakpoints' }).check();
+    const row = page.locator(`.shape[data-element-id="${target.elementId}"] .operation-row[data-operation="${operation}"]`).nth(actionIndex);
+    const breakpoint = row.locator('.breakpoint');
+    await breakpoint.click();
+    await expect(breakpoint).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.workspace > [role="alert"]')).toHaveCount(0);
+    const execution = request.post(`/api/demo/machine/${instance}/${command}`);
+    try {
+      await expect(page.getByTestId('debug-pause')).toContainText(`${operation} · action ${actionIndex + 1}`);
+      const capture = await (await request.get('/api/capture')).json();
+      const observations = capture.records.filter((record: { instance: string; elementId: string; operation: string }) =>
+        record.instance === instance && record.elementId === target.elementId && record.operation === operation);
+      if (actionIndex > 0) expect(observations.some((record: { actionIndex: number | null; stage: string }) =>
+        record.actionIndex === actionIndex - 1 && record.stage === 'completed')).toBe(true);
+      expect(observations.some((record: { actionIndex: number | null }) => record.actionIndex === actionIndex)).toBe(false);
+      await page.getByRole('button', { name: 'Resume', exact: true }).click();
+      expect((await execution).ok()).toBe(true);
+      await breakpoint.click();
+      await expect(breakpoint).toHaveAttribute('aria-pressed', 'false');
+    } finally {
+      await request.post('/api/debug/breakpoints', { data: { scope, target, enabled: false } });
+      await execution;
+    }
+  });
+}
 
 for (const [elementId, operation, command, initializeFirst] of [
   ['Processing', 'state.initialize', 'initialize', false],

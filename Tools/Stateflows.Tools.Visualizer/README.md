@@ -32,10 +32,19 @@ definition or runtime state. Spline mode smoothly joins ELK's polyline waypoints
 with cubic bends, including external ancestor boundary loops, while preserving
 transition endpoints.
 
-**Find** focuses all matching node names, transition labels, and grouped operation
+Layout runs in a reusable worker. A new definition or presentation cancels obsolete
+work instead of queuing it. Identical pending requests share one computation, and
+the eight most recently used successful layouts are cached per visualizer instance.
+Cache keys include the complete definition and layout settings, so editing a
+definition without changing its ID still triggers layout. Cached results report
+`durationMs: 0`; selection, breakpoints, focus, and runtime overlays do not relayout.
+Routing assigns ports once, tries simple paths, and uses obstacle search only
+when necessary rather than repeatedly optimizing every transition.
+
+**Find** focuses all matching node names, transition labels, and operation
 rows without changing selection. **Clear focus** removes the highlight. Hosts can
 control the subset with `focusedIds` and receive `onfocuschange(ids)`; operation
-groups use their `selectionId`. Focus uses `--sfv-focus` and `--sfv-focus-bg`.
+rows use their `selectionId`. Focus uses `--sfv-focus` and `--sfv-focus-bg`.
 
 **Triggers** hides unchecked transitions without changing node positions, routes,
 or compartment heights. Internal-transition rows retain invisible space; generated
@@ -127,7 +136,8 @@ different models without depending on the visualizer's document shape.
 ## State-machine notation
 
 Initial selections appear as UML initial pseudostates and default arrows, not
-state-name bullets. Their circles match their routing bounds, and these generated
+state-name bullets. Their centers align with their target states across the flow
+direction. Their circles match their routing bounds, and these generated
 elements are not selectable. States separate names, textual internal work and nested
 configuration into compartments. A sole region is omitted visually; orthogonal
 regions are compartments separated by dashed lines, each independently collapsible
@@ -174,23 +184,83 @@ An action is displayed as a single opaque C# implementation, not a fabricated gr
 of its internals. Deferrals use `Trigger [guard] / defer`, omitting brackets when
 unconditional; typed names, negation and nested Boolean grouping are retained.
 
-Routing uses ELK's orthogonal router. `DiagramPresentation.direction` currently
+State-machine placement lets ELK slide transition ports along state borders to
+reduce unnecessary routing jogs while keeping state sizes fixed. Parallel
+transitions retain separate ports, and obstacle avoidance and local/external
+boundary semantics still apply. ELK keeps marker and self-loop ports fixed, and
+hierarchy-boundary crossings retain their semantics. Nested vertical diagrams
+retain the original placement strategy because ELK's flexible-port placer does
+not reliably support their hierarchy ports.
+
+Boundary-only leaves (nodes connected exclusively to nodes outside their parent)
+follow their external neighbours rather than always following the global arrow
+direction. If all connections enter from the downstream side, or leave towards the
+upstream side, a second layout reverses those dependencies for placement only.
+Displayed arrows keep their original direction and identities. This avoids
+hierarchy-induced return loops without special placement rules for history or
+other node kinds; leaves with internal connections retain ordinary flow placement.
+
+Transition attachment chooses source and target borders independently; placement
+direction does not restrict connections to opposite sides. After ELK placement,
+the router chooses sides using simple paths between border centers, then distributes
+each side's ports as a centered group, independently of labels. Initial arrows
+retain their target-center alignment. State ports stay away from corners by up
+to 24 layout units, scaled down on shorter sides.
+
+Routing tries straight lines, L-shaped paths, then doglegs, balancing length
+against a fixed bend penalty when choosing borders. Only transitions without a
+clear simple path use a single orthogonal visibility search between their assigned
+ports. There are no repeated centering, rebalancing, parallel-track crowding, or
+U-turn optimization passes. A lightweight track index reserves endpoint runs and
+rejects overlapping parallel strokes using their rendered geometry, including
+rounded-corner trimming. The fallback search adds nearby detour tracks only where
+needed; perpendicular crossings remain allowed. If earlier routes block a
+transition, one bounded repair routes the blocked transitions first, without
+moving ports or rerunning placement. Routes may be longer in exchange for
+faster, predictable layout. Unrelated neighbouring states have 12 layout units of
+clearance; descendants contained inside an endpoint do not obstruct its exterior.
+Perpendicular crossings of visible straight transition segments are marked with
+a small gap in one line when there is room, without changing the route or its
+endpoint clearance. Filtering a transition removes its crossing indicators.
+At rectangular state endpoints, the rendered line leaves the border
+perpendicularly and remains straight for at
+least twice the highlighted arrow's length. This includes space for rounded
+bends. Pseudostates and collapsed region compartments retain their own port rules.
+Nested state-machine scopes reserve space between layers so nearby endpoints can
+meet the clearance requirement without unnecessary turns.
+If the current placement cannot provide endpoint or neighbour clearance, layout
+retries once with more space; the retry may use orthogonal waypoints for polyline
+or spline rendering. An error is reported if the expanded layout still cannot
+satisfy the constraints.
+Port separation is best-effort where border space or routing constraints are limited.
+Local ancestor transitions may connect directly to a nearby enclosing
+border from inside; external ancestor transitions must still cross outside that
+state. Regions are presentation compartments rather than opaque routing obstacles.
+Transition labels are placed after routing, so their original positions do not
+influence ports. Placement searches for space beside the completed routes, avoiding
+states, headings, routes and other labels; where necessary it may place a label
+outside the transitions' common container. If no clear position is found, layout
+reports an error.
+
+Routing uses ELK's orthogonal router by default. `DiagramPresentation.direction` currently
 exposes `RIGHT` or `DOWN`; spacing, port constraints and other ELK options are
 internal layout policy. Per-edge waypoints and manual routing are not exposed.
 
 ## Operations and breakpoints
 
 `DiagramNode.operations` supplies semantic rows alongside the legacy `details`
-text. Rows sharing `selectionId` select together (for example, every entry handler).
-`onselect` reports `kind: 'operation'`, the owning node and the runtime operation.
+text. Each registered lifecycle handler has its own selection and `actionIndex`.
+`onselect` reports `kind: 'operation'`, the owning node, runtime operation and
+handler index where applicable.
 Internal transitions retain their transition identity and independent guard/effect
 parts, even though their labels appear inside a state.
 
 The reusable component defaults to `allowBreakpoints={false}`. A host opting in
 supplies controlled `breakpoints: BreakpointTarget[]` and
 `onbreakpointchange(target, enabled)`. Hover/focus previews a translucent red
-circle; installed breakpoints are solid. Lifecycle and deferral rows target their
-state operation; transition guard and effect parts target distinct operations.
+circle; installed breakpoints are solid. Lifecycle rows target individual handlers
+using their zero-based `actionIndex`; deferral rows target their state operation.
+Transition guard and effect parts target distinct operations.
 Every registered transition has a breakpoint before its trigger, including internal,
 default and regular transitions without handlers. This shares `transition.guard`
 with the guard-part control, pausing before guard evaluation, even when no guards
@@ -198,7 +268,8 @@ are registered. Effect-part controls remain independent.
 Default transitions show italic `default` while breakpoint
 controls are enabled. Generated initial arrows remain non-executable.
 Registered state headers also expose `state.entry` breakpoints, including states
-without entry handlers. These share the same target as entry rows and remain
+without entry handlers. The header and first entry handler share the same breakpoint
+and pause once before entry; later entry handlers remain independent. Headers remain
 available when compartments or the whole state are collapsed.
 `DiagramNode.entryBreakpoint` opts a node into this entry control; registered
 pseudostates expose it immediately before their name too. Regions do not.
@@ -219,7 +290,12 @@ operation, awaiting a gate outside Orleans; the SSE debugger stream reports the
 pause and **Resume** releases it through a direct Minimal API endpoint.
 Do-behavior breakpoints pause before dispatching the embedded behavior, not inside
 its C# implementation. Deferral breakpoints pause before evaluating the deferral
-rule. Multiple handlers of an operation pause together, not individually.
+rule. Individual lifecycle breakpoints pause immediately before their handler.
+Handler observations carry both the index and visitor-provided action ID; selecting
+a handler filters the timeline to that handler.
+Rebuild and restart the development host after backend changes; Vite hot reload
+updates only the frontend. A host that discards handler identity is reported as an
+error rather than silently displaying the wrong breakpoint.
 
 Pauses wait until Resume (or breakpoint removal or host shutdown), without an
 application safety timeout. Orleans request and transaction timeouts still apply:
@@ -228,6 +304,9 @@ debugging protocol or CLR debugger. Keep pauses short; closing the browser does
 not resume execution. Installed breakpoints remain active if setting controls are
 hidden. The host has no authentication and must not be exposed as a production
 debugging service.
+For independent local host instances, override `Visualizer:SiloPort` and
+`Visualizer:GatewayPort` (for example via `Visualizer__SiloPort` and
+`Visualizer__GatewayPort` environment variables).
 
 ## Synthetic laboratory
 

@@ -44,7 +44,9 @@ builder.Services.AddStateflows(stateflows => stateflows
         .AddActivity("NestedCalculation", SampleModels.BuildActivity)
         .AddActivity<TelemetryActivity>(TelemetryActivity.Name)));
 builder.Host.UseOrleans(silo => silo
-    .UseLocalhostClustering(11127, 30017, serviceId: "visualizer-development", clusterId: "visualizer-development")
+    .UseLocalhostClustering(builder.Configuration.GetValue("Visualizer:SiloPort", 11127),
+        builder.Configuration.GetValue("Visualizer:GatewayPort", 30017),
+        serviceId: "visualizer-development", clusterId: "visualizer-development")
     .AddMemoryGrainStorageAsDefault()
     .UseInMemoryReminderService()
     .AddStateflowsRuntime());

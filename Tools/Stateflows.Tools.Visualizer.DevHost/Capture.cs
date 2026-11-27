@@ -1,6 +1,7 @@
 using Stateflows;
 using Stateflows.Common;
 using Stateflows.Common.Interfaces;
+using Stateflows.StateMachines;
 using System.Collections;
 
 namespace Stateflows.Tools.Visualizer.DevHost;
@@ -9,7 +10,7 @@ public sealed record Observation(
     long Sequence, Guid InvocationId, DateTimeOffset At, string Family, string Name, int Version,
     string Instance, Guid? EventId, string ExecutionMode, string ElementId,
     string Operation, string Stage, string? Status, int? TokenCount, int? RequiredTokens,
-    string? ExceptionType, PayloadTokenSnapshot[]? PayloadTokens);
+    string? ExceptionType, PayloadTokenSnapshot[]? PayloadTokens, int? ActionIndex, string? ActionId);
 
 public sealed record PayloadTokenSnapshot(string Name, IReadOnlyDictionary<string, object?> Fields);
 
@@ -22,7 +23,7 @@ public sealed class Capture(DefinitionCatalog catalog, DebugSession debugger)
 
     public void Add(IBehaviorActionContext context, string? elementId, string operation, Guid invocation,
         string stage, string? status = null, int? tokens = null, int? required = null, Exception? exception = null,
-        PayloadTokenSnapshot[]? payloadTokens = null)
+        PayloadTokenSnapshot[]? payloadTokens = null, int? actionIndex = null, string? actionId = null)
     {
         if (elementId is null)
             throw new InvalidOperationException($"The execution provider did not expose an identity for {operation}.");
@@ -35,7 +36,8 @@ public sealed class Capture(DefinitionCatalog catalog, DebugSession debugger)
             records.Enqueue(new Observation(++sequence, invocation, DateTimeOffset.UtcNow,
                 id.Type == BehaviorType.StateMachine ? "stateMachine" : "activity",
                 id.Name, version, id.Instance, context.ExecutionTriggerId, context.ExecutionMode.ToString(),
-                elementId, operation, stage, status, tokens, required, exception?.GetType().FullName, payloadTokens));
+                elementId, operation, stage, status, tokens, required, exception?.GetType().FullName, payloadTokens,
+                actionIndex, actionId));
             if (records.Count > Capacity) records.Dequeue();
         }
     }
@@ -48,21 +50,47 @@ public sealed class Capture(DefinitionCatalog catalog, DebugSession debugger)
     }
 
     public async Task ObserveAsync(IBehaviorActionContext context, string? elementId, string operation,
-        Func<Task> next, string? completedStatus = null)
+        Func<Task> next, string? completedStatus = null, int? actionIndex = null, string? actionId = null)
     {
         var invocation = Guid.NewGuid();
-        if (elementId is not null) await debugger.BeforeAsync(context, elementId, operation);
-        Add(context, elementId, operation, invocation, "started", "running");
+        if (elementId is not null) await debugger.BeforeAsync(context, elementId, operation, actionIndex);
+        Add(context, elementId, operation, invocation, "started", "running", actionIndex: actionIndex, actionId: actionId);
         try
         {
             await next();
-            Add(context, elementId, operation, invocation, "completed", completedStatus ?? "executed");
+            Add(context, elementId, operation, invocation, "completed", completedStatus ?? "executed",
+                actionIndex: actionIndex, actionId: actionId);
         }
         catch (Exception exception)
         {
-            Add(context, elementId, operation, invocation, "failed", "failed", exception: exception);
+            Add(context, elementId, operation, invocation, "failed", "failed", exception: exception,
+                actionIndex: actionIndex, actionId: actionId);
             throw;
         }
+    }
+
+    public Task ObserveStateActionAsync(IStateMachineActionObservationContext context, Func<Task> next)
+    {
+        if (context.Operation == StateMachineOperation.Effect) return next();
+        if (context is not IStateflowsContextProvider provider)
+            throw new InvalidOperationException("The execution provider did not expose the selected definition version.");
+        var id = context.Behavior.Id;
+        var version = provider.Context.Version == 0 ? catalog.Version(id.Type, id.Name) : provider.Context.Version;
+        var machine = catalog.Machines.Single(model => model.Name == id.Name && model.Version == version);
+        var state = machine.States.SingleOrDefault(item => item.Id == context.OwnerId);
+        if (state is null) return next();
+        var (operation, actions) = context.Operation switch
+        {
+            StateMachineOperation.Initialize => ("state.initialize", state.InitializeActionIds),
+            StateMachineOperation.Finalize => ("state.finalize", state.FinalizeActionIds),
+            StateMachineOperation.Entry => ("state.entry", state.EntryActionIds),
+            StateMachineOperation.Exit => ("state.exit", state.ExitActionIds),
+            _ => throw new InvalidOperationException($"Unexpected state action kind {context.Operation}.")
+        };
+        var index = actions.ToList().IndexOf(context.Identifier);
+        if (index < 0)
+            throw new InvalidOperationException($"Unknown state action '{context.Identifier}' in {id.Name} v{version}.");
+        return ObserveAsync(context, context.OwnerId, operation, next, actionIndex: index, actionId: context.Identifier);
     }
 
     public async Task<T> ObserveAsync<T>(IBehaviorActionContext context, string? elementId, string operation,

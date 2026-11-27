@@ -4,6 +4,7 @@
     type DiagramOverlay, type DiagramPresentation, type StateMachineDefinition, type ActivityDefinition, type ActionDefinition, type EmbeddedBehavior, type BreakpointTarget } from '../src/lib/index.js';
   import { syntheticFixtures } from './fixtures.js';
   import { frame, matches, type Observation } from './capture.js';
+  import { sameBreakpointTarget } from '../src/lib/stateMachine.js';
 
   let documents = $state<DiagramDocument[]>(syntheticFixtures.map(fixture => fixture.document));
   let selectedDocument = $state(syntheticFixtures[0].document.id);
@@ -44,11 +45,19 @@
   });
   let selectedOperation = $derived(document?.nodes.flatMap(node => node.operations ?? []).find(operation => operation.selectionId === selectedId));
   let selectedElement = $derived(selectedOperation
-    ? document?.nodes.flatMap(node => node.operations ?? []).filter(operation => operation.selectionId === selectedId)
+    ? selectedOperation
     : document?.nodes.find(node => node.id === selectedId) ?? document?.edges.find(edge => edge.id === selectedId));
   let elementRecords = $derived(selectedOperation
-    ? relevant.filter(record => record.elementId === selectedOperation.target.elementId && record.operation === selectedOperation.target.operation)
+    ? relevant.filter(record => record.elementId === selectedOperation.target.elementId &&
+      record.operation === selectedOperation.target.operation &&
+      (record.actionIndex ?? null) === (selectedOperation.target.actionIndex ?? null))
     : selectedId ? relevant.filter(record => record.elementId === selectedId) : relevant);
+
+  function observationSelection(record: Observation) {
+    return document?.nodes.flatMap(node => node.operations ?? []).find(operation =>
+      operation.target.elementId === record.elementId && operation.target.operation === record.operation &&
+      (operation.target.actionIndex ?? null) === (record.actionIndex ?? null))?.selectionId ?? record.elementId;
+  }
 
   $effect(() => {
     breakpoints = []; pauses = [];
@@ -76,6 +85,8 @@
         body: JSON.stringify({ scope, target, enabled }) });
       if (!response.ok) throw new Error(`Breakpoint update failed: HTTP ${response.status}: ${await response.text()}`);
       const snapshot: { breakpoints: BreakpointTarget[] } = await response.json();
+      if (snapshot.breakpoints.some(item => sameBreakpointTarget(item, target)) !== enabled)
+        throw new Error('The development host did not apply the requested breakpoint target. Rebuild and restart the host.');
       if (document.name === scope.name && document.version === scope.version && instance === scope.instance)
         breakpoints = snapshot.breakpoints;
     } catch (error) { failure = error instanceof Error ? error.message : String(error); }
@@ -208,7 +219,7 @@
   {#if pauses.length}
     <div class="debug-pauses" role="status">
       {#each pauses as pause (pause.id)}
-        <div data-testid="debug-pause">Paused before {document?.nodes.find(node => node.id === pause.target.elementId)?.label ?? pause.target.elementId} · {pause.target.operation}
+        <div data-testid="debug-pause">Paused before {document?.nodes.find(node => node.id === pause.target.elementId)?.label ?? pause.target.elementId} · {pause.target.operation}{pause.target.actionIndex == null ? '' : ` · action ${pause.target.actionIndex + 1}`}
           <button disabled={resumeBusy} onclick={() => resume(pause.id)}>Resume</button>
         </div>
       {/each}
@@ -260,9 +271,9 @@
         {#each [...elementRecords].reverse().slice(0, 200) as record (record.sequence)}
           <div class="timeline-entry">
             <button class:chosen={cursor === record.sequence} onclick={() => {
-              mode = 'execution'; cursor = record.sequence; selectedId = record.elementId;
+              mode = 'execution'; cursor = record.sequence; selectedId = observationSelection(record);
             }}>
-              <span>#{record.sequence} {record.operation}</span>
+              <span>#{record.sequence} {record.operation}{record.actionIndex == null ? '' : ` · action ${record.actionIndex + 1}`}</span>
               <strong>{record.status} / {record.stage}</strong>
               <small title={record.elementId}>{document?.nodes.find(node => node.id === record.elementId)?.label ?? record.elementId}</small>
             </button>

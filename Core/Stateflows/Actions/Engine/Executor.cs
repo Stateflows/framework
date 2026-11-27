@@ -96,7 +96,17 @@ namespace Stateflows.Actions.Engine
                     InputTokens.TokensHolder.Value = context.InputTokens.ToList();
                     OutputTokens.TokensHolder.Value = context.OutputTokens;
 
-                    await InvokeActionAsync(context);
+                    try
+                    {
+                        await InvokeActionAsync(context);
+                    }
+                    catch (Exception exception)
+                    {
+                        if (EventHeaderValues.Get<BehaviorCall>(eventHolder.Headers, BehaviorCall.HeaderName) is { } failedCaller)
+                            await BehaviorOutputDelivery.DispatchAsync(ServiceProvider.GetRequiredService<IBehaviorLocator>(),
+                                StateflowsContext.Id, failedCaller, [], true, exception.Message);
+                        throw;
+                    }
 
                     Trace.WriteLine($"⦗→s⦘ {StateflowsContext.Id.Type} '{StateflowsContext.Id.Name}:{StateflowsContext.Id.Instance}': executed");
 
@@ -109,6 +119,9 @@ namespace Stateflows.Actions.Engine
                     {
                         ResponseHolder.Respond(request, tokensOutput.ToEventHolder(context.Behavior.Id));
                     }
+                    if (EventHeaderValues.Get<BehaviorCall>(eventHolder.Headers, BehaviorCall.HeaderName) is { } caller)
+                        await BehaviorOutputDelivery.DispatchAsync(ServiceProvider.GetRequiredService<IBehaviorLocator>(),
+                            StateflowsContext.Id, caller, tokensOutput.Tokens, true);
                 }
                 finally
                 {

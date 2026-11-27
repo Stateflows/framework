@@ -168,11 +168,11 @@ namespace Stateflows.Activities.Registration.Builders
 
         IActivityBuilder IInputBase<IActivityBuilder>.AddInputPin<TToken>(System.Action<IInputPinBuilder<TToken>> buildAction)
             => (IActivityBuilder)AddInputPin(buildAction);
-        IActivityBuilder IActivityOutputBase<IActivityBuilder>.AddOutputPin<TToken>(string? name, PublishEventActionBuildAction buildAction)
-            => (IActivityBuilder)AddRootOutputPin<TToken>(name, buildAction);
+        IActivityBuilder IActivityOutputBase<IActivityBuilder>.AddOutputPin<TToken>(string? name, System.Action<IOutputPinBuilder> buildAction)
+            => (IActivityBuilder)AddOutputPin<TToken>(name, buildAction);
 
-        IActivityBuilder IActivityOutputBase<IActivityBuilder>.AddOutputPin<TToken>(PublishEventActionBuildAction buildAction)
-            => (IActivityBuilder)AddRootOutputPin<TToken>(null, buildAction);
+        IActivityBuilder IActivityOutputBase<IActivityBuilder>.AddOutputPin<TToken>(System.Action<IOutputPinBuilder> buildAction)
+            => (IActivityBuilder)AddOutputPin<TToken>(null, buildAction);
 
         IOverridenActivityBuilder IReactiveActivityBase<IOverridenActivityBuilder>.AddStructuredActivity(string actionNodeName,
             ReactiveStructuredActivityBuildAction buildAction)
@@ -384,11 +384,11 @@ namespace Stateflows.Activities.Registration.Builders
 
         IOverridenActivityBuilder IInputBase<IOverridenActivityBuilder>.AddInputPin<TToken>(System.Action<IInputPinBuilder<TToken>> buildAction)
             => (IOverridenActivityBuilder)AddInputPin(buildAction);
-        IOverridenActivityBuilder IActivityOutputBase<IOverridenActivityBuilder>.AddOutputPin<TToken>(string? name, PublishEventActionBuildAction buildAction)
-            => (IOverridenActivityBuilder)AddRootOutputPin<TToken>(name, buildAction);
+        IOverridenActivityBuilder IActivityOutputBase<IOverridenActivityBuilder>.AddOutputPin<TToken>(string? name, System.Action<IOutputPinBuilder> buildAction)
+            => (IOverridenActivityBuilder)AddOutputPin<TToken>(name, buildAction);
 
-        IOverridenActivityBuilder IActivityOutputBase<IOverridenActivityBuilder>.AddOutputPin<TToken>(PublishEventActionBuildAction buildAction)
-            => (IOverridenActivityBuilder)AddRootOutputPin<TToken>(null, buildAction);
+        IOverridenActivityBuilder IActivityOutputBase<IOverridenActivityBuilder>.AddOutputPin<TToken>(System.Action<IOutputPinBuilder> buildAction)
+            => (IOverridenActivityBuilder)AddOutputPin<TToken>(null, buildAction);
 
         IOverridenActivityBuilder ISendEventBase<IOverridenActivityBuilder>.AddSendEventAction<TEvent>(string actionNodeName, SendEventActionDelegateAsync<TEvent> actionAsync,
             BehaviorIdSelectorAsync targetSelectorAsync, SendEventActionBuildAction buildAction)
