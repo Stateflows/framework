@@ -832,8 +832,9 @@ namespace Stateflows.Activities.Engine
                 resume: resume
             );
 
-            var output = node.OutputPins
-                .SelectMany(pin => Context.TakeOutputTokens(pin.Identifier, nodeScope.ThreadId)).ToList();
+            var output = node.Type == NodeType.StructuredActivity && !finalized
+                ? new List<TokenHolder>()
+                : node.OutputPins.SelectMany(pin => Context.TakeOutputTokens(pin.Identifier, nodeScope.ThreadId)).ToList();
 
             if (node.ExceptionHandlers.Any())
             {

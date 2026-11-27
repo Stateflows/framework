@@ -678,7 +678,7 @@ namespace Stateflows.Entities.Registration.Builders
 
         [DebuggerHidden]
         public IEntitiesBuilder AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IEntityInterceptor
+            where TInterceptor : class, IBehaviorInterceptor
         {
             register.AddInterceptor<TInterceptor>();
 

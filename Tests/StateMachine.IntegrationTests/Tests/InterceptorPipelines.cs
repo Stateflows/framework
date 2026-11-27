@@ -12,9 +12,6 @@ using Stateflows.Common.Utilities;
 using Stateflows.Entities;
 using Stateflows.Entities.Attributes;
 using Stateflows.StateMachines;
-using ActionEventContext = Stateflows.Actions.Context.Interfaces;
-using ActivityEventContext = Stateflows.Activities.Context.Interfaces;
-using MachineEventContext = Stateflows.StateMachines.Context.Interfaces;
 
 namespace StateMachine.IntegrationTests.Tests;
 
@@ -22,6 +19,7 @@ namespace StateMachine.IntegrationTests.Tests;
 public class InterceptorPipelines : StateflowsTestClass
 {
     private readonly ConcurrentQueue<string> trace = new();
+    private readonly ConcurrentQueue<string> callbacks = new();
     private readonly Exception original = new ApplicationException("interceptor pipeline failure");
     private string? mode;
     private string target = "g1";
@@ -30,6 +28,7 @@ public class InterceptorPipelines : StateflowsTestClass
 
     public record Advance;
     public record Query : IRequest<string>;
+    public record Published;
 
     public interface ITemplate
     {
@@ -51,7 +50,7 @@ public class InterceptorPipelines : StateflowsTestClass
         var locals = new[] { new Recorder(this, "l1"), new Recorder(this, "l2") };
         builder.AddActions(actions =>
         {
-            actions.AddAction("intercepted", _ => OperateAsync(), action =>
+            actions.AddAction("intercepted", context => OperateAsync(context.Behavior), action =>
             {
                 foreach (var interceptor in locals)
                     action.AddInterceptor(_ => interceptor);
@@ -64,7 +63,7 @@ public class InterceptorPipelines : StateflowsTestClass
             activities.AddActivity("intercepted", activity =>
             {
                 activity.AddInitial(initial => initial.AddControlFlow("work"))
-                    .AddAction("work", _ => OperateAsync(), node => node.AddControlFlow<FinalNode>())
+                    .AddAction("work", context => OperateAsync(context.Behavior), node => node.AddControlFlow<FinalNode>())
                     .AddFinal();
                 foreach (var interceptor in locals)
                     activity.AddInterceptor(_ => interceptor);
@@ -76,7 +75,7 @@ public class InterceptorPipelines : StateflowsTestClass
         {
             machines.AddStateMachine("intercepted", machine =>
             {
-                machine.AddInitialState("ready", state => state.AddOnEntry(_ => OperateAsync()));
+                machine.AddInitialState("ready", state => state.AddOnEntry(context => OperateAsync(context.Behavior)));
                 foreach (var interceptor in locals)
                     machine.AddInterceptor((_, _) => interceptor);
             });
@@ -103,8 +102,10 @@ public class InterceptorPipelines : StateflowsTestClass
         });
     }
 
-    private async Task OperateAsync()
+    private async Task OperateAsync(IBehaviorContext context)
     {
+        if (mode is "publish" or "publish-fail")
+            context.Publish(new Published());
         operations++;
         trace.Enqueue("operation");
         await Task.Delay(mode == "unfinished" ? 50 : 1);
@@ -289,21 +290,39 @@ public class InterceptorPipelines : StateflowsTestClass
         Assert.AreEqual("intercepted", result.Response);
         Assert.AreEqual(0, operations);
         Assert.AreEqual(1, responses);
+        CollectionAssert.AreEqual(new[] { "c1", "c2", "g1", "g2", "l1", "l2" }, callbacks.ToArray());
     }
 
-    private sealed class Recorder(InterceptorPipelines owner, string name) : BehaviorInterceptor,
-        IActionInterceptor, IActivityInterceptor, IStateMachineInterceptor, IEntityInterceptor
+    [TestMethod]
+    [DataRow(BehaviorType.Action)]
+    [DataRow(BehaviorType.Activity)]
+    [DataRow(BehaviorType.StateMachine)]
+    [DataRow(BehaviorType.Entity)]
+    public async Task PublicationCallbacksReachAllRegistrationScopes(string type)
+    {
+        mode = "publish";
+        var (status, exceptions) = await ExecuteAsync(type);
+        Assert.AreNotEqual(EventStatus.Failed, status);
+        Assert.IsEmpty(exceptions);
+        CollectionAssert.AreEqual(new[] { "c1", "c2", "g1", "g2", "l1", "l2" }, callbacks.ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(BehaviorType.Action)]
+    [DataRow(BehaviorType.Activity)]
+    [DataRow(BehaviorType.StateMachine)]
+    [DataRow(BehaviorType.Entity)]
+    public async Task LocalPublicationCallbackFailureFailsExecution(string type)
+    {
+        mode = "publish-fail";
+        var (status, exceptions) = await ExecuteAsync(type);
+        Assert.AreEqual(EventStatus.Failed, status);
+        Assert.IsTrue(exceptions.Any(exception => ReferenceEquals(exception, original)));
+    }
+
+    private sealed class Recorder(InterceptorPipelines owner, string name) : BehaviorInterceptor
     {
         public override Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
-            => InterceptAsync(context.Event, next);
-
-        public Task<EventStatus> ProcessEventAsync<TEvent>(ActionEventContext.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
-            => InterceptAsync(context.Event, next);
-
-        public Task<EventStatus> ProcessEventAsync<TEvent>(ActivityEventContext.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
-            => InterceptAsync(context.Event, next);
-
-        public Task<EventStatus> ProcessEventAsync<TEvent>(MachineEventContext.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
             => InterceptAsync(context.Event, next);
 
         private async Task<EventStatus> InterceptAsync<TEvent>(TEvent @event, Func<Task<EventStatus>> next)
@@ -354,10 +373,24 @@ public class InterceptorPipelines : StateflowsTestClass
         public override Task RequestRespondedAsync<TRequest, TResponse>(
             IBehaviorActionContext context, TRequest request, TResponse response)
         {
+            owner.callbacks.Enqueue(name);
             if (name == "c1")
             {
                 Assert.AreEqual<object>("intercepted", response);
                 owner.responses++;
+            }
+            return Task.CompletedTask;
+        }
+
+        public override Task NotificationPublishedAsync<TNotification>(
+            IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
+        {
+            if (owner.mode is "publish" or "publish-fail" &&
+                (notification is Published || typeof(TNotification) == typeof(EntityInfo)))
+            {
+                owner.callbacks.Enqueue(name);
+                if (owner.mode == "publish-fail" && name == "l1")
+                    throw owner.original;
             }
             return Task.CompletedTask;
         }

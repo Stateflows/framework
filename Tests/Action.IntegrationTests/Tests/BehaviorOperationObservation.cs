@@ -97,6 +97,8 @@ public class BehaviorOperationObservation : StateflowsTestClass
                 log.ReceivedIds.Enqueue(context.EventId);
             return next();
         }
+        public Task TokenOutputAsync<T>(IBehaviorActionContext context, T token)
+            => Task.CompletedTask;
         public Task NotificationPublishedAsync<T>(IBehaviorActionContext context, T notification, IDictionary<string, object> headers)
             => Task.CompletedTask;
         public Task RequestRespondedAsync<TRequest, TResponse>(IBehaviorActionContext context, TRequest request, TResponse response)

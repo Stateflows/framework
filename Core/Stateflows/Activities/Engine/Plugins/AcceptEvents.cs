@@ -12,7 +12,7 @@ namespace Stateflows.Activities.Engine
 {
     internal class AcceptEvents : ActivityPlugin
     {
-        private RootContext Context { get; set; }
+        private RootContext Context => Executor.Context;
 
         private void RegisterTimeEvent(Node node)
         {
@@ -122,20 +122,17 @@ namespace Stateflows.Activities.Engine
 
         public override async Task OnActivityFinalizeAsync(IActivityFinalizationContext context, Func<Task> next)
         {
-            Context = ((IRootContext)context).Context;
             await next();
-            UnregisterAcceptEventNodes(((IRootContext)context).Context.Executor.Graph.DanglingTimeEventActionNodes);
+            UnregisterAcceptEventNodes(Executor.Graph.DanglingTimeEventActionNodes);
         }
 
         public override async Task OnNodeFinalizeAsync(IActivityNodeContext context, Func<Task> next)
         {
-            // A resumed checkpoint continuation can finalize nodes without first processing an event.
-            Context = ((IRootContext)context).Context;
             await next();
             UnregisterAcceptEventNodes(((ActionContext)context).Node.DanglingTimeEventActionNodes);
         }
 
-        public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             if (!Before(context)) return EventStatus.Undelivered;
 
@@ -149,11 +146,9 @@ namespace Stateflows.Activities.Engine
                 After(context, status);
             }
 
-            bool Before(IEventContext<TEvent> context)
+            bool Before(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context)
             {
                 var result = true;
-
-                Context = ((IRootContext)context).Context;
 
                 if (context.Event is TimeEvent timeEvent)
                 {
@@ -173,11 +168,9 @@ namespace Stateflows.Activities.Engine
                 return result;
             }
 
-            void After(IEventContext<TEvent> context, EventStatus eventStatus)
+            void After(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, EventStatus eventStatus)
             {
                 Trace.WriteLine($"⦗→s⦘ Activity '{context.Behavior.Id.Name}:{context.Behavior.Id.Instance}': processed event '{Event.GetName(context.Event)}' with result '{eventStatus}'");
-
-                Context = ((BaseContext)context).Context;
 
                 if (Context.Context.PendingTimeEvents.Any())
                 {
@@ -201,7 +194,6 @@ namespace Stateflows.Activities.Engine
             if (!initialized) return;
 
             var rootContext = (IRootContext)context;
-            Context = rootContext.Context;
             var currentNode = rootContext.Context.Executor.Graph;
             foreach (var node in currentNode.DanglingAcceptEventActionNodes)
             {
@@ -216,7 +208,6 @@ namespace Stateflows.Activities.Engine
 
         public override async Task OnNodeInitializeAsync(IActivityNodeContext context, Func<Task> next)
         {
-            Context = ((IRootContext)context).Context;
             await next();
 
             var currentNode = ((ActionContext)context).Node;

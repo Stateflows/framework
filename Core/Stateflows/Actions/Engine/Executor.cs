@@ -53,6 +53,7 @@ namespace Stateflows.Actions.Engine
             {
                 inspector = new Inspector(this, Logger);
                 await inspector.BuildAsync();
+                CommonInterceptor.SetScopedInterceptors(StateflowsContext, inspector.Interceptors);
             }
 
             return inspector;
@@ -308,6 +309,10 @@ namespace Stateflows.Actions.Engine
                 await inspector.OnActionExceptionAsync(context, e);
                 throw;
             }
+
+            var interceptor = ServiceProvider.GetRequiredService<CommonInterceptor>();
+            foreach (var token in context.OutputTokens)
+                await interceptor.DoTokenOutputAsync(StateflowsContext, context, token);
 
             await Hub.PublishRangeAsync(context.OutputTokens.ToOutputNotifications(context.Behavior.Id));
         }

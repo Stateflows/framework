@@ -17,6 +17,8 @@ public static class AIAgentConstants
     public const string TransitionName = $"{AgenticExtensions}::{nameof(TransitionName)}";
     /// <summary>The metadata key for the prompt or description used to select a transition.</summary>
     public const string TransitionDescription = $"{AgenticExtensions}::{nameof(TransitionDescription)}";
+    /// <summary>The metadata key for a transition's agent exposure group.</summary>
+    public const string TransitionGroup = $"{AgenticExtensions}::{nameof(TransitionGroup)}";
     /// <summary>The metadata key identifying the transition guard value.</summary>
     public const string GuardKey = $"{AgenticExtensions}::{nameof(GuardKey)}";
     /// <summary>The metadata key containing the generated transition guard marker.</summary>

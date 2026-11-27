@@ -15,12 +15,12 @@ namespace Stateflows.Actions.Registration
     /// <summary>Asynchronously creates an action interceptor.</summary>
     /// <param name="serviceProvider">The service provider available to the action runtime.</param>
     /// <returns>A task containing the interceptor.</returns>
-    public delegate Task<IActionInterceptor> ActionInterceptorFactoryAsync(IServiceProvider serviceProvider);
+    public delegate Task<global::Stateflows.Common.IBehaviorInterceptor> ActionInterceptorFactoryAsync(IServiceProvider serviceProvider);
 
     /// <summary>Creates an action interceptor.</summary>
     /// <param name="serviceProvider">The service provider available to the action runtime.</param>
     /// <returns>The interceptor instance.</returns>
-    public delegate IActionInterceptor ActionInterceptorFactory(IServiceProvider serviceProvider);
+    public delegate global::Stateflows.Common.IBehaviorInterceptor ActionInterceptorFactory(IServiceProvider serviceProvider);
 
     /// <summary>Asynchronously creates an action observer.</summary>
     /// <param name="serviceProvider">The service provider available to the action runtime.</param>

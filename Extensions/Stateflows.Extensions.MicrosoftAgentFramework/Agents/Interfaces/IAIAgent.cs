@@ -110,11 +110,6 @@ namespace Stateflows.MAF.AIAgents
             => new(ToClass(), instance);
     }
 
-    /// <summary>Marker state type for a state-machine state that hosts a typed agent.</summary>
-    /// <typeparam name="TAIAgent">The agent behavior type hosted by the state.</typeparam>
-    public sealed class AgenticState<TAIAgent> : IState
-        where TAIAgent : class, IAIAgent;
-    
     //public static class AgenticState
     //{
     //    public static string GetName(Type aiAgentType) => State.GetName(typeof(AgenticState<>).MakeGenericType(aiAgentType));

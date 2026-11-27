@@ -6,9 +6,9 @@ using Stateflows.StateMachines;
 
 namespace Stateflows.Activities;
 
-internal class CompletionNotification : ActivityInterceptor
+internal class CompletionNotification : global::Stateflows.Common.Classes.BehaviorInterceptor
 {
-    public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+    public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
     {
         var status = EventStatus.Failed;
         try

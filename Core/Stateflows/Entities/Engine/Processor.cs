@@ -100,6 +100,7 @@ namespace Stateflows.Entities.Engine
                     if (eventHolder.IsRespondedTo())
                     {
                         await commonInterceptor.DoRequestRespondedAsync(
+                            stateflowsContext,
                             commonEventContext, eventHolder, eventHolder.GetResponseHolder());
                     }
                 }

@@ -246,7 +246,7 @@ namespace Stateflows.Entities.Registration.Builders
         }
 
         public IEntityBuilder<TTemplate> AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IEntityInterceptor
+            where TInterceptor : class, IBehaviorInterceptor
             => AddInterceptor(async (serviceProvider, context) =>
                 await EntitiesRegister.CreateModelElementInstanceAsync<TInterceptor>(serviceProvider, context, "interceptor")
             );

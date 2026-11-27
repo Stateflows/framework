@@ -78,22 +78,14 @@ internal class AIAgentContext(IBehaviorContext functionContext, IInput input, IO
         => output.PassPayloadTokensOn(tokenNames);
 
     public Task<bool> TryMutateAsync<TMutationEvent>(string entityName, TMutationEvent mutationEvent, IDictionary<string, object>? headers = null)
-    {
-        throw new NotImplementedException();
-    }
+        => functionContext.TryMutateAsync(entityName, mutationEvent, headers);
 
     public Task<(bool Success, TProjection Projection)> TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, object>? headers = null)
-    {
-        throw new NotImplementedException();
-    }
+        => functionContext.TryGetProjectionAsync<TProjection>(entityName, headers);
 
     public Task<bool> TrySetFieldAsync<T>(string entityName, string fieldName, T fieldValue, IDictionary<string, object>? headers = null)
-    {
-        throw new NotImplementedException();
-    }
+        => functionContext.TrySetFieldAsync(entityName, fieldName, fieldValue, headers);
 
     public Task<(bool Success, T Field)> TryGetFieldAsync<T>(string entityName, string fieldName, IDictionary<string, object>? headers = null)
-    {
-        throw new NotImplementedException();
-    }
+        => functionContext.TryGetFieldAsync<T>(entityName, fieldName, headers);
 }

@@ -5,6 +5,7 @@ using OneOf;
 using Stateflows.Actions;
 using Stateflows.Activities;
 using Stateflows.Common;
+using Stateflows.StateMachines.Context.Interfaces;
 using Stateflows.StateMachines.Json;
 using Stateflows.StateMachines.Registration.Interfaces;
 using StateMachine.IntegrationTests.Utils;
@@ -96,6 +97,15 @@ public class JsonExecutionTests : StateflowsTestClass
         }
     }
 
+    public sealed class ContextInterceptor(Trace trace, IStateMachineContext machine) : global::Stateflows.Common.Classes.BehaviorInterceptor
+    {
+        public override Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        {
+            trace.Entries.Enqueue($"interceptor:{machine.Id.Instance}:{context.Behavior.Id.Instance}");
+            return next();
+        }
+    }
+
     [TestInitialize]
     public override void Initialize() => base.Initialize();
 
@@ -127,10 +137,10 @@ public class JsonExecutionTests : StateflowsTestClass
                 .AddOutputPin<bool>()));
         var options = Options().AddType<TraceHandler>("trace").AddType<Predicate>("predicate")
             .AddType<Effect>("effect").AddType<UnionPredicate>("unionPredicate").AddType<Initializer>("initializer")
-            .AddType<DualConfiguration>("dual");
+            .AddType<DualConfiguration>("dual").AddType<ContextInterceptor>("contextInterceptor");
         builder.AddStateMachines(machines =>
         {
-            foreach (var name in new[] { "configured", "configured-multi", "union", "behavior", "behavior-activity", "hosted", "initializers", "deferral" })
+            foreach (var name in new[] { "configured", "configured-multi", "union", "behavior", "behavior-activity", "hosted", "initializers", "deferral", "interceptor-context" })
             {
                 var model = JObject.Parse("""
                     {
@@ -152,6 +162,8 @@ public class JsonExecutionTests : StateflowsTestClass
                     }
                     """);
                 model["name"] = name;
+                if (name == "interceptor-context")
+                    model["interceptors"] = JArray.Parse("""[{"clrType":"contextInterceptor"}]""");
                 var state = State(model);
                 var transition = state["transitions"]![0]!;
                 if (name == "configured-multi")
@@ -198,6 +210,14 @@ public class JsonExecutionTests : StateflowsTestClass
                 machines.AddStateMachineJson(model.ToString(), options);
             }
         });
+    }
+
+    [TestMethod]
+    public async Task JsonInterceptorFactoryReceivesMachineContext()
+    {
+        Assert.IsTrue(StateMachineLocator.TryLocateStateMachine(new StateMachineId("interceptor-context", "instance"), out var machine));
+        Assert.AreEqual(EventStatus.Initialized, (await machine.SendAsync(new Initialize())).Status);
+        CollectionAssert.Contains(trace.Entries.ToArray(), "interceptor:instance:instance");
     }
 
     [TestMethod]

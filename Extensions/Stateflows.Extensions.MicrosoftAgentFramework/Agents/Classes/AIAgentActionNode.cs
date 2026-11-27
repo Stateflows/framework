@@ -5,6 +5,9 @@ using Stateflows.Activities.Context.Interfaces;
 using Stateflows.Common;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Interfaces;
+using Stateflows.Common.Attributes;
+using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json;
 using Stateflows.Extensions.MicrosoftAgentFramework.AIAgents.Classes;
 using Stateflows.MAF.AIAgents.Registration;
 
@@ -18,33 +21,60 @@ namespace Stateflows.MAF.AIAgents.Classes;
 public class AIAgentActionNode(
     IActivityContext activityContext,
     IOutputTokens<AgentResponse> agentResponses,
-    IInputTokens<ChatMessage> chatMessages,
-    IInputTokens<string> stringMessages
+    IOptionalInputTokens<ChatMessage> chatMessages,
+    IOptionalInputTokens<AgenticMessage> agenticMessages,
+    IOptionalInputTokens<string> stringMessages
 ) : IActionNode,
     IConfigurable<AIAgentFactoryAsync>,
     IConfigurable<AIAgentBuildAction?>
 {
+    /// <summary>Gets or sets the behavior scope containing the session entity.</summary>
+    public EntityScope? SessionEntityScope { get; set; }
+    /// <summary>Gets or sets the registered session entity name.</summary>
+    public string? SessionEntityName { get; set; }
+
     /// <summary>Creates an agent, runs it with the available chat or string inputs, and adds its response token.</summary>
     /// <param name="cancellationToken">A token that can cancel action execution.</param>
     /// <returns>A task that completes after the response is added to the output token stream.</returns>
     public async Task ExecuteAsync(CancellationToken cancellationToken = default)
     {
-        // const string agentThreadKey = "system::agentThread";
-        // var agentThread = await activityContext.Values.GetOrDefaultAsync(agentThreadKey, new ChatHistoryAgentThread());
-        // var kernelBuilder = Kernel.CreateBuilder();
-        // kernelBuilder.Services.AddSingleton<IFunctionInvocationFilter, ApprovalFilterExample>();
         var agent = await AIAgentFactoryAsync(activityContext.ServiceProvider, []);
-        // var session = await agent.CreateSessionAsync(cancellationToken: cancellationToken);
+        var node = activityContext.ServiceProvider.GetRequiredService<INodeContext>();
+        var sessionKey = $"system::aiAgentSession::{node.Identifier ?? throw new InvalidOperationException("The agent node has no definition identifier.")}";
+        string? savedData;
+        if (SessionEntityScope is EntityScope.Parent)
+        {
+            await SessionEntityValidation.ValidateAsync(activityContext.ServiceProvider, activityContext.Id, SessionEntityName!);
+            var result = await activityContext.TryGetFieldAsync<string>(SessionEntityName!, nameof(AIAgentSessionEntity.AIAgentSessionData));
+            if (!result.Success)
+                throw new InvalidOperationException($"Unable to read session entity '{SessionEntityName}' in parent scope.");
+            savedData = result.Field;
+        }
+        else if (SessionEntityScope is EntityScope.Owner)
+        {
+            if (!activityContext.IsEmbedded)
+                throw new InvalidOperationException("The activity has no owner behavior.");
+            var owner = activityContext.ServiceProvider.GetRequiredService<IOwnerBehaviorContext>();
+            await SessionEntityValidation.ValidateAsync(activityContext.ServiceProvider, owner.Id, SessionEntityName!);
+            var result = await owner.TryGetFieldAsync<string>(SessionEntityName!, nameof(AIAgentSessionEntity.AIAgentSessionData));
+            if (!result.Success)
+                throw new InvalidOperationException($"Unable to read session entity '{SessionEntityName}' in owner scope.");
+            savedData = result.Field;
+        }
+        else
+            savedData = await activityContext.Values.GetOrDefaultAsync(sessionKey, string.Empty);
+
+        var session = string.IsNullOrWhiteSpace(savedData)
+            ? await agent.CreateSessionAsync(cancellationToken: cancellationToken)
+            : await agent.DeserializeSessionAsync(JsonElement.Parse(savedData), cancellationToken: cancellationToken);
         
-        // var sessionDataString = await activityContext.Values.GetOrDefaultAsync(agentThreadKey, string.Empty);
-        // var sessionData = JsonElement.Parse(sessionDataString ?? string.Empty);
-        // await agent.DeserializeSessionAsync(sessionData, cancellationToken: cancellationToken);
-        
-        var response = chatMessages.Any()
-            ? await agent.RunAsync(chatMessages.ToArray())
-            : stringMessages.Any()
-                ? await agent.RunAsync(stringMessages.Select(s => new ChatMessage(ChatRole.User, s)).ToArray())
-                : await agent.RunAsync();
+        var messages = chatMessages
+            .Concat(agenticMessages.Select(message => message.ToChatMessage()))
+            .Concat(stringMessages.Select(message => new ChatMessage(ChatRole.User, message)))
+            .ToArray();
+        var response = messages.Length > 0
+            ? await agent.RunAsync(messages, session, cancellationToken: cancellationToken)
+            : await agent.RunAsync(session, cancellationToken: cancellationToken);
                 
         // await foreach (var response in responseStream.WithCancellation(cancellationToken))
         {
@@ -52,9 +82,20 @@ public class AIAgentActionNode(
             // activityContext.Publish(response);
         }
         
-        // sessionData = await agent.SerializeSessionAsync(session, cancellationToken: cancellationToken);
-        // sessionDataString = sessionData.GetString();
-        // await activityContext.Values.SetAsync(agentThreadKey, sessionDataString);
+        var sessionData = (await agent.SerializeSessionAsync(session, cancellationToken: cancellationToken)).GetRawText();
+        if (SessionEntityScope is EntityScope.Parent)
+        {
+            if (!await activityContext.TrySetFieldAsync(SessionEntityName!, nameof(AIAgentSessionEntity.AIAgentSessionData), sessionData))
+                throw new InvalidOperationException($"Unable to write session entity '{SessionEntityName}' in parent scope.");
+        }
+        else if (SessionEntityScope is EntityScope.Owner)
+        {
+            var owner = activityContext.ServiceProvider.GetRequiredService<IOwnerBehaviorContext>();
+            if (!await owner.TrySetFieldAsync(SessionEntityName!, nameof(AIAgentSessionEntity.AIAgentSessionData), sessionData))
+                throw new InvalidOperationException($"Unable to write session entity '{SessionEntityName}' in owner scope.");
+        }
+        else
+            await activityContext.Values.SetAsync(sessionKey, sessionData);
                 
         // await activityContext.Values.SetAsync(agentThreadKey, agentThread);
     }
@@ -89,12 +130,12 @@ public class AIAgentActionNode(
 public class AIAgentActionNode<TAgent>(
     IActivityContext activityContext, 
     IOutputTokens<AgentResponse> agentResponses,
-    IInputTokens<ChatMessage> chatMessages,
-    IInputTokens<string> stringMessages,
-    IInput input,
-    IOutput output
+    IOptionalInputTokens<ChatMessage> chatMessages,
+    IOptionalInputTokens<AgenticMessage> agenticMessages,
+    IOptionalInputTokens<string> stringMessages,
+    IExecutionContext executionContext
 )
-    : AIAgentActionNode(activityContext, agentResponses, chatMessages, stringMessages),
+    : AIAgentActionNode(activityContext, agentResponses, chatMessages, agenticMessages, stringMessages),
     ITokenConsumer<string>,
     ITokenConsumer<ChatMessage>
     where TAgent : class, IAIAgent
@@ -103,7 +144,9 @@ public class AIAgentActionNode<TAgent>(
     protected override AIAgentFactoryAsync AIAgentFactoryAsync
         => async (_, tools) =>
         {
-            var agentContext = new AIAgentContext(activityContext, input, output);
+            var actionContext = executionContext as Stateflows.Activities.Context.Interfaces.IActionContext
+                ?? throw new InvalidOperationException("The agent must run in an activity action context.");
+            var agentContext = new AIAgentContext(activityContext, actionContext, actionContext);
             var agentBehavior = await StateflowsActivator.CreateModelElementInstanceAsync<TAgent>(activityContext.ServiceProvider);
             var agent = await agentBehavior.BuildAgentAsync(agentContext, tools);
 

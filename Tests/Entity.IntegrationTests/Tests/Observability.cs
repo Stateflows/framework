@@ -189,9 +189,9 @@ namespace Entity.IntegrationTests.Tests
     public sealed class GlobalEntityObserver(ObservationLog log) : RecordingEntityObserver(log, "global") { }
     public sealed class LocalEntityObserver(ObservationLog log) : RecordingEntityObserver(log, "local") { }
 
-    public class RecordingEntityInterceptor(ObservationLog log, string name) : IEntityInterceptor
+    public class RecordingEntityInterceptor(ObservationLog log, string name) : global::Stateflows.Common.Classes.BehaviorInterceptor
     {
-        public async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             Assert.IsNotNull(context.Behavior);
             Assert.AreNotEqual(Guid.Empty, context.EventId);

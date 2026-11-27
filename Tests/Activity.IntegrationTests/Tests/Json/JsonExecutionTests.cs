@@ -572,16 +572,16 @@ public class JsonExecutionTests : StateflowsTestClass
         }
     }
 
-    public sealed class Interceptor(Trace trace) : ActivityInterceptor, IConfigurable<string>
+    public sealed class Interceptor(Trace trace) : global::Stateflows.Common.Classes.BehaviorInterceptor, IConfigurable<string>
     {
         public string Configuration { private get; set; } = "";
-        public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             if (!Before(context)) return EventStatus.Rejected;
 
             return await next();
 
-            bool Before(IEventContext<TEvent> context)
+            bool Before(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context)
             {
                 trace.Entries.Enqueue("interceptor:" + Configuration);
                 return true;

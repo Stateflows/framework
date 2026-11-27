@@ -65,12 +65,12 @@ namespace Stateflows.Entities.Registration.Interfaces
     /// <param name="serviceProvider">The service provider for the current execution.</param>
     /// <param name="context">The current behavior action context.</param>
     /// <returns>The interceptor instance.</returns>
-    public delegate IEntityInterceptor EntityInterceptorFactory(IServiceProvider serviceProvider, IBehaviorActionContext context);
+    public delegate IBehaviorInterceptor EntityInterceptorFactory(IServiceProvider serviceProvider, IBehaviorActionContext context);
     /// <summary>Asynchronously creates an entity interceptor for the current execution.</summary>
     /// <param name="serviceProvider">The service provider for the current execution.</param>
     /// <param name="context">The current behavior action context.</param>
     /// <returns>A task producing the interceptor instance.</returns>
-    public delegate Task<IEntityInterceptor> EntityInterceptorFactoryAsync(IServiceProvider serviceProvider, IBehaviorActionContext context);
+    public delegate Task<IBehaviorInterceptor> EntityInterceptorFactoryAsync(IServiceProvider serviceProvider, IBehaviorActionContext context);
 
     /// <summary>Creates an entity exception handler using the current dependency-injection scope and behavior context.</summary>
     /// <param name="serviceProvider">The service provider for the current execution.</param>

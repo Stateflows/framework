@@ -7,7 +7,7 @@ using Stateflows.Extensions.PlantUml.Events;
 
 namespace Stateflows.Extensions.PlantUml.Classes
 {
-    internal class PlantUmlStateMachineInterceptor : StateMachineInterceptor
+    internal class PlantUmlStateMachineInterceptor : global::Stateflows.Common.Classes.BehaviorInterceptor
     {
         private readonly IStateMachineInspection Inspection;
 
@@ -16,7 +16,7 @@ namespace Stateflows.Extensions.PlantUml.Classes
             Inspection = inspection;
         }
 
-        public override async Task<EventStatus> ProcessEventAsync<TEvent>(StateMachines.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             var status = EventStatus.Failed;
             try
@@ -28,7 +28,7 @@ namespace Stateflows.Extensions.PlantUml.Classes
                 After(context, status);
             }
 
-            void After(StateMachines.Context.Interfaces.IEventContext<TEvent> context, EventStatus eventStatus)
+            void After(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, EventStatus eventStatus)
             {
                 try
                 {

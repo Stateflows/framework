@@ -60,7 +60,8 @@ namespace Stateflows.MAF.AIAgents.Registration.Builders
             {
                 b
                     .AddConfiguration(aiAgentFactoryAsync)
-                    .AddConfiguration(agentBuildAction);
+                    .AddConfiguration(agentBuildAction)
+                    .SetCustomBehaviorClassType(MAFBehaviorType.AIAgent);
                 agentBuildAction?.Invoke(new AIAgentBuilder(b));
             });
 

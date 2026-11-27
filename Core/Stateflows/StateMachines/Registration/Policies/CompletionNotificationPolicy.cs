@@ -5,9 +5,9 @@ using Stateflows.StateMachines.Context.Interfaces;
 
 namespace Stateflows.StateMachines;
 
-internal class CompletionNotification : StateMachineInterceptor
+internal class CompletionNotification : global::Stateflows.Common.Classes.BehaviorInterceptor
 {
-    public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+    public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
     {
         var status = EventStatus.Failed;
         try
@@ -16,10 +16,9 @@ internal class CompletionNotification : StateMachineInterceptor
         }
         finally
         {
-            var stateflowsContext = ((IRootContext)context).Context.Context;
             if (
-                stateflowsContext.ContextParentId != null &&
-                stateflowsContext.ContextParentId.Value.Type == BehaviorType.StateMachine &&
+                context.TryGetParentBehaviorContext(out var parentBehaviorContext) &&
+                parentBehaviorContext.Id.Type == BehaviorType.StateMachine &&
                 status is EventStatus.Consumed or EventStatus.Initialized
             )
             {

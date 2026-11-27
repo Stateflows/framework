@@ -238,6 +238,12 @@ namespace Stateflows.Activities.Registration
                 async c =>
                 {
                     var events = (await actionAsync(c)).ToArray();
+                    if (publicationNode.IsOutputPin)
+                    {
+                        var interceptor = ((ActionContext)c).Context.Executor.Inspector.GlobalInterceptor;
+                        foreach (var token in events)
+                            await interceptor.TokenOutputAsync(((ActionContext)c).Context.Context, c, token);
+                    }
                     var headers = new Dictionary<string, object>
                     {
                         [EventHeaderNames.TimeToLive] = publicationNode.TimeToLive

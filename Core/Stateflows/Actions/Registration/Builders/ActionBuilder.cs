@@ -28,10 +28,10 @@ internal class ActionBuilder(ActionModel model) : IActionBuilder
         => AddInterceptor(interceptorFactory);
 
     public IActionBuilder AddInterceptor<TInterceptor>()
-        where TInterceptor : class, IActionInterceptor
+        where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor
     {
         model.InterceptorFactories.Add(serviceProvider =>
-            Task.FromResult<IActionInterceptor>(
+            Task.FromResult<global::Stateflows.Common.IBehaviorInterceptor>(
                 StateflowsActivator.CreateClassInstance<TInterceptor>(serviceProvider)));
 
         return this;

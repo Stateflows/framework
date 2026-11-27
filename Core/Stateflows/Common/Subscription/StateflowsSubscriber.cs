@@ -37,7 +37,7 @@ namespace Stateflows.Common.Subscription
 
                 using var context = new BehaviorActionContext(senderContext, serviceProvider);
 
-                await commonInterceptor.NotificationPublishedAsync(context, notificationEvent, notificationHeaders);
+                await commonInterceptor.NotificationPublishedAsync(senderContext, context, notificationEvent, notificationHeaders);
 
                 var snapshot = StateflowsJsonConverter.Clone(eventHolder);
                 var subscribers = senderContext.Subscribers.TryGetValue(Event<TNotification>.Name, out var behaviorIds)

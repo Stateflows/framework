@@ -71,6 +71,7 @@ namespace Stateflows.StateMachines.Models
         public Dictionary<string, Vertex> Vertices { get; } = new Dictionary<string, Vertex>();
         public Dictionary<string, Vertex> AllVertices { get; } = new Dictionary<string, Vertex>();
         public List<Edge> AllEdges { get; } = new List<Edge>();
+        public Dictionary<string, object> Metadata { get; } = new();
 
         public readonly Dictionary<string, Logic<StateMachinePredicateAsync>> Initializers = new Dictionary<string, Logic<StateMachinePredicateAsync>>();
         public readonly List<Type> InitializerTypes = new List<Type>();

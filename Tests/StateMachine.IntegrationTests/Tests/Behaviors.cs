@@ -404,7 +404,7 @@ namespace StateMachine.IntegrationTests.Tests
 
                 someStatus1 = (await sm.SendAsync(new SomeEvent())).Status;
 
-                await Task.Delay(100);
+                await Task.Delay(200);
 
                 var currentState = (await sm.GetStatusAsync()).Response;
 

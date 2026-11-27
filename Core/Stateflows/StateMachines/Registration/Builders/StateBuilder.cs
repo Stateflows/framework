@@ -46,11 +46,13 @@ namespace Stateflows.StateMachines.Registration.Builders
         IBehaviorBuilder,
         IGraphBuilder,
         IVertexBuilder,
-        IMetadataBuilder
+        IMetadataBuilder,
+        IStateMachineMetadataBuilder
     {
         public Vertex Vertex { get; }
 
         public Graph Graph => Vertex.Graph;
+        public Dictionary<string, object> StateMachineMetadata => Graph.Metadata;
 
         BehaviorClass IBehaviorBuilder.BehaviorClass => new BehaviorClass(Constants.StateMachine, Vertex.Graph.Name);
 

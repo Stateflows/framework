@@ -16,12 +16,12 @@ namespace Stateflows.Extensions.OpenTelemetry
     /// </summary>
     /// <param name="logger">The logger used to report entity processing failures.</param>
     public class EntityTracer(ILogger<EntityTracer> logger) :
-        IEntityObserver, IEntityInterceptor, IEntityExceptionHandler
+        global::Stateflows.Common.Classes.BehaviorInterceptor, IEntityObserver, IEntityExceptionHandler
     {
         private readonly AsyncLocal<Activity?> processingActivity = new();
 
         /// <inheritdoc/>
-        public async Task<EventStatus> ProcessEventAsync<TEvent>(
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(
             IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             var previous = processingActivity.Value;

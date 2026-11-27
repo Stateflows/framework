@@ -15,9 +15,9 @@ internal class ActivityUtilsBuilder(Graph graph) : IActivityUtilsBuilder
     }
 
     public IActivityUtilsBuilder AddInterceptor<TInterceptor>()
-        where TInterceptor : class, IActivityInterceptor
+        where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor
     {
-        graph.InterceptorFactories.Add(serviceProvider => Task.FromResult<IActivityInterceptor>(StateflowsActivator.CreateClassInstance<TInterceptor>(serviceProvider)));
+        graph.InterceptorFactories.Add(serviceProvider => Task.FromResult<global::Stateflows.Common.IBehaviorInterceptor>(StateflowsActivator.CreateClassInstance<TInterceptor>(serviceProvider)));
 
         return this;
     }

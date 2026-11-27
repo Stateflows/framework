@@ -123,7 +123,7 @@ namespace Stateflows.StateMachines.Registration.Builders
         #region Observability
         [DebuggerHidden]
         public IStateMachinesBuilder AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IStateMachineInterceptor
+            where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor
         {
             register.AddInterceptor<TInterceptor>();
 

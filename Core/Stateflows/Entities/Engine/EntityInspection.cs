@@ -24,11 +24,11 @@ namespace Stateflows.Entities.Engine
 
         private readonly IEntityObserver[] observers;
 
-        private readonly IEntityInterceptor[] interceptors;
+        private readonly IBehaviorInterceptor[] interceptors;
 
         private readonly IEntityExceptionHandler[] exceptionHandlers;
 
-        private EntityInspection(EntityActionContext actionContext, IEntityObserver[] observers, IEntityInterceptor[] interceptors, IEntityExceptionHandler[] exceptionHandlers)
+        private EntityInspection(EntityActionContext actionContext, IEntityObserver[] observers, IBehaviorInterceptor[] interceptors, IEntityExceptionHandler[] exceptionHandlers)
         {
             this.actionContext = actionContext;
             this.observers = observers;
@@ -52,11 +52,12 @@ namespace Stateflows.Entities.Engine
             var serviceProvider = behaviorContext.ServiceProvider;
             var context = new EntityActionContext(behaviorContext);
 
-            var interceptors = new List<IEntityInterceptor>();
+            var interceptors = new List<IBehaviorInterceptor>();
             await ResolveAsync(register.GlobalInterceptorFactories, "global", "interceptor", interceptors,
                 factory => factory(serviceProvider, context), behaviorContext);
             await ResolveAsync(registration.InterceptorFactories, "entity", "interceptor", interceptors,
                 factory => factory(serviceProvider, context), behaviorContext);
+            CommonInterceptor.SetScopedInterceptors(behaviorContext.Context, interceptors.ToArray());
 
             var observers = new List<IEntityObserver>();
             await ResolveAsync(register.GlobalObserverFactories, "global", "observer", observers,

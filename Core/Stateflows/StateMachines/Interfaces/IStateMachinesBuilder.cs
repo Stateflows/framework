@@ -49,12 +49,12 @@ namespace Stateflows.StateMachines
         /// <typeparam name="TInterceptor">The interceptor implementation type.</typeparam>
         /// <returns>This registration builder.</returns>
         IStateMachinesBuilder AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IStateMachineInterceptor;
-        /// <summary>Registers a factory for global event-processing middleware.</summary>
+            where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor;
+        /// <summary>Registers a factory for a state-machine-wide behavior interceptor.</summary>
         /// <param name="interceptorFactory">Creates the interceptor with scoped services and the machine context.</param>
         /// <returns>This registration builder.</returns>
         IStateMachinesBuilder AddInterceptor(StateMachineInterceptorFactory interceptorFactory);
-        /// <summary>Registers an asynchronous factory for global event-processing middleware.</summary>
+        /// <summary>Registers an asynchronous factory for a state-machine-wide behavior interceptor.</summary>
         /// <param name="interceptorFactoryAsync">Asynchronously creates the interceptor with scoped services and the machine context.</param>
         /// <returns>This registration builder.</returns>
         IStateMachinesBuilder AddInterceptor(StateMachineInterceptorFactoryAsync interceptorFactoryAsync);

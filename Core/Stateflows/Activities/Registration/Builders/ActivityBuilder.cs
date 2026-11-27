@@ -245,7 +245,7 @@ namespace Stateflows.Activities.Registration.Builders
         }
 
         public IActivityBuilder AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IActivityInterceptor
+            where TInterceptor : class, IBehaviorInterceptor
         {
             AddInterceptor(async serviceProvider => await StateflowsActivator.CreateModelElementInstanceAsync<TInterceptor>(serviceProvider, "interceptor"));
 

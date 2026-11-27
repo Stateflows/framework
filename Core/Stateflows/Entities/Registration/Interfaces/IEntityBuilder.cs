@@ -161,7 +161,7 @@ namespace Stateflows.Entities
         /// <typeparam name="TInterceptor">The type of the interceptor.</typeparam>
         /// <returns>This builder for fluent configuration.</returns>
         IEntityBuilder<TTemplate> AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IEntityInterceptor;
+            where TInterceptor : class, IBehaviorInterceptor;
     }
 
     /// <summary>Configures access, computation, and default values for a registered entity field.</summary>

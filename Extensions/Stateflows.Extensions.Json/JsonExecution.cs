@@ -204,7 +204,6 @@ internal static class JsonExecution
             StateMachinesContextHolder.BehaviorContext.Value = context.Behavior;
             StateMachinesContextHolder.ParentBehaviorContext.Value = (context.TryGetParentBehaviorContext(out var parent) ? parent : null)!;
             StateMachinesContextHolder.OwnerBehaviorContext.Value = (context.TryGetOwnerBehaviorContext(out var owner) ? owner : null)!;
-            StateMachinesContextHolder.StateMachineContext.Value = ((BaseContext)context).StateMachine;
             StateMachinesContextHolder.ExecutionContext.Value = context;
             return await binding.ConfigureAsync(StateflowsActivator.CreateModelElementInstanceAsync(provider, binding.Type, role));
         }
@@ -214,7 +213,7 @@ internal static class JsonExecution
                 builder.AddObserver(async (provider, context) => (IStateMachineObserver)await Create(provider, context));
                 break;
             case "interceptors":
-                builder.AddInterceptor(async (provider, context) => (IStateMachineInterceptor)await Create(provider, context));
+                builder.AddInterceptor(async (provider, context) => (IBehaviorInterceptor)await Create(provider, context));
                 break;
             default:
                 builder.AddExceptionHandler(async (provider, context) => (IStateMachineExceptionHandler)await Create(provider, context));

@@ -1,5 +1,7 @@
 using Microsoft.Extensions.AI;
 using Stateflows.Common;
+using Stateflows.Common.Attributes;
+using Stateflows.Entities;
 using Stateflows.Actions.Registration.Interfaces;
 using Stateflows.Extensions.MicrosoftAgentFramework.Agents.Classes;
 using Stateflows.MAF.AIAgents.Classes;
@@ -8,6 +10,37 @@ namespace Stateflows.MAF.AIAgents.Registration;
 
 internal class AIAgentBuilder(IActionBuilder<AIAgentAction> actionBuilder) : IAIAgentBuilder
 {
+    public IAIAgentBuilder ExposeAgenticTransitionGroup(params string[] transitionsGroupNames)
+    {
+        ArgumentNullException.ThrowIfNull(transitionsGroupNames);
+        foreach (var name in transitionsGroupNames)
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        var names = transitionsGroupNames.ToArray();
+        actionBuilder.Configure(agent => agent.ExposedTransitionGroups.UnionWith(names));
+        return this;
+    }
+
+    public IAIAgentBuilder ExposeDefaultAgenticTransitionGroup()
+    {
+        actionBuilder.Configure(agent => agent.ExposeDefaultTransitionGroup = true);
+        return this;
+    }
+
+    public IAIAgentBuilder SetSessionEntity(EntityScope scope, string? entityName = null)
+    {
+        if (scope is not EntityScope.Parent and not EntityScope.Owner)
+            throw new ArgumentOutOfRangeException(nameof(scope), "Session entities must belong to the parent or owner behavior.");
+        if (entityName is not null)
+            ArgumentException.ThrowIfNullOrWhiteSpace(entityName);
+        var name = entityName ?? Entity<AIAgentSessionEntity>.Name;
+        actionBuilder.Configure(agent =>
+        {
+            agent.SessionEntityScope = scope;
+            agent.SessionEntityName = name;
+        });
+        return this;
+    }
+
     public IAIAgentBuilder SetName(string name)
     {
         actionBuilder.Configure(f => f.Name = name);

@@ -402,13 +402,13 @@ namespace Stateflows.Activities.Registration.Interfaces
     /// <param name="serviceProvider">The service provider available to the activity runtime.</param>
     /// <returns>The interceptor instance.</returns>
     /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.-Activities" />
-    public delegate IActivityInterceptor ActivityInterceptorFactory(IServiceProvider serviceProvider);
+    public delegate global::Stateflows.Common.IBehaviorInterceptor ActivityInterceptorFactory(IServiceProvider serviceProvider);
 
     /// <summary>Asynchronously creates an activity interceptor using the current service provider.</summary>
     /// <param name="serviceProvider">The service provider available to the activity runtime.</param>
     /// <returns>A task containing the interceptor instance.</returns>
     /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.-Activities" />
-    public delegate Task<IActivityInterceptor> ActivityInterceptorFactoryAsync(IServiceProvider serviceProvider);
+    public delegate Task<global::Stateflows.Common.IBehaviorInterceptor> ActivityInterceptorFactoryAsync(IServiceProvider serviceProvider);
 
     /// <summary>Creates an activity exception handler using the current service provider.</summary>
     /// <param name="serviceProvider">The service provider available to the activity runtime.</param>
