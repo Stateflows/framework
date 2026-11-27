@@ -2,11 +2,13 @@
   import { onMount } from 'svelte';
   import type { Snippet } from 'svelte';
   import { SvelteFlow, Background, Controls, MiniMap, MarkerType, Position, type Node, type Edge } from '@xyflow/svelte';
+  import { crossingIndicators, transitionMarkerSize } from './edgePath.js';
   import '@xyflow/svelte/dist/style.css';
   import DiagramNode, { type NodeData } from './DiagramNode.svelte';
-  import DiagramEdge, { type EdgeData } from './DiagramEdge.svelte';
+  import DiagramEdge, { transitionColor, type EdgeData } from './DiagramEdge.svelte';
   import type { DiagramDocument, DiagramLayout, DiagramMode, DiagramOverlay, DiagramPresentation, DiagramSelection, ElementObservation, EmbeddedBehavior, BreakpointTarget, DiagramOperation } from './model.js';
-  import { operationRows, searchElements, triggerNames } from './stateMachine.js';
+  import { operationRows, sameBreakpointTarget, searchElements, triggerNames } from './stateMachine.js';
+  import { LayoutClient } from './layoutClient.js';
 
   interface Props {
     focusedIds?: readonly string[];
@@ -34,7 +36,7 @@
     focusedIds, onfocuschange, hiddenTriggers, ontriggerfilterchange }: Props = $props();
   const nodeTypes = { stateflows: DiagramNode };
   const edgeTypes = { stateflows: DiagramEdge };
-  let worker = $state<Worker>();
+  let layoutClient = $state<LayoutClient>();
   let layout = $state<DiagramLayout>();
   let error = $state('');
   let busy = $state(false);
@@ -77,31 +79,27 @@
         else reportError(`No navigation handler is configured for ${behavior.type} '${behavior.name}'.`);
       } }
   })));
-  let edges = $derived<Edge<EdgeData>[]>((layout?.edges ?? []).map(edge => ({
-    id: edge.id, source: edge.visibleSource, target: edge.visibleTarget, type: 'stateflows',
-    sourceHandle: `source-${Position.Right}`, targetHandle: `target-${Position.Left}`,
-    selected: edge.selectable !== false && selection === edge.id, zIndex: 2,
-    selectable: edge.selectable !== false, focusable: edge.selectable !== false,
-    hidden: hiddenEdges.has(edge.id),
-    markerEnd: { type: MarkerType.ArrowClosed, color: '#94a3b8' },
-    data: { model: edge, focused: focus.has(edge.id), observations: observations.get(edge.id) ?? [], allowBreakpoints, breakpoints, ontogglebreakpoint: toggleBreakpoint }
-  })));
+  let crossings = $derived(crossingIndicators((layout?.edges ?? []).filter(edge => !hiddenEdges.has(edge.id))));
+  let edges = $derived<Edge<EdgeData>[]>((layout?.edges ?? []).map(edge => {
+    const selected = edge.selectable !== false && selection === edge.id;
+    const focused = focus.has(edge.id);
+    const edgeObservations = observations.get(edge.id) ?? [];
+    return {
+      id: edge.id, source: edge.visibleSource, target: edge.visibleTarget, type: 'stateflows',
+      sourceHandle: `source-${Position.Right}`, targetHandle: `target-${Position.Left}`, selected, zIndex: 2,
+      selectable: edge.selectable !== false, focusable: edge.selectable !== false,
+      hidden: hiddenEdges.has(edge.id),
+      markerEnd: { type: MarkerType.ArrowClosed, color: transitionColor(selected, focused, edgeObservations.at(-1)),
+        width: transitionMarkerSize, height: transitionMarkerSize },
+      data: { model: edge, crossings: crossings.get(edge.id) ?? [], focused, observations: edgeObservations,
+        allowBreakpoints, breakpoints, ontogglebreakpoint: toggleBreakpoint }
+    };
+  }));
 
   onMount(() => {
-    const instance = new Worker(new URL('./layout.worker.js', import.meta.url), { type: 'module' });
-    worker = instance;
-    instance.onmessage = (event: MessageEvent<{ id: number; layout?: DiagramLayout; error?: string }>) => {
-      if (event.data.id !== request) return;
-      busy = false;
-      if (event.data.error) reportError(event.data.error);
-      else if (event.data.layout) {
-        layout = event.data.layout;
-        error = '';
-        onlayout?.(event.data.layout);
-      }
-    };
-    instance.onerror = event => { busy = false; reportError(event.message); };
-    return () => instance.terminate();
+    const instance = new LayoutClient(() => new Worker(new URL('./layout.worker.js', import.meta.url), { type: 'module' }));
+    layoutClient = instance;
+    return () => { ++request; instance.dispose(); };
   });
 
   function reportError(message: string) { error = message; onerror?.(new Error(message)); }
@@ -118,12 +116,24 @@
     collapsedIds = [...(presentation.collapsedIds ?? [])];
   });
   $effect(() => {
-    if (!worker) return;
+    if (!layoutClient) return;
     busy = true;
-    worker.postMessage({ id: ++request, document: $state.snapshot(document),
-      presentation: { direction: presentation.direction, routing: presentation.routing, stateOrdering: presentation.stateOrdering, collapsedIds: [...collapsedIds],
-        collapsedOperationIds: [...(presentation.collapsedOperationIds ?? [])],
-        collapsedSubstateIds: [...(presentation.collapsedSubstateIds ?? [])] } });
+    const id = ++request;
+    layoutClient.request($state.snapshot(document), {
+      direction: presentation.direction, routing: presentation.routing, stateOrdering: presentation.stateOrdering,
+      collapsedIds: [...collapsedIds], collapsedOperationIds: [...(presentation.collapsedOperationIds ?? [])],
+      collapsedSubstateIds: [...(presentation.collapsedSubstateIds ?? [])]
+    }).then(result => {
+      if (id !== request) return;
+      busy = false;
+      layout = result;
+      error = '';
+      onlayout?.(result);
+    }, reason => {
+      if (id !== request || reason instanceof DOMException && reason.name === 'AbortError') return;
+      busy = false;
+      reportError(reason instanceof Error ? reason.message : String(reason));
+    });
   });
   $effect(() => {
     if (!selection) return;
@@ -157,12 +167,12 @@
     localSelection = operation.selectionId;
     const owner = document.nodes.find(node => operationRows(node).some(item => item.id === operation.id));
     onselect?.({ documentId: document.id, elementId: operation.selectionId, kind: 'operation',
-      operation: operation.target.operation, ownerId: owner?.id });
+      operation: operation.target.operation, actionIndex: operation.target.actionIndex, ownerId: owner?.id });
   }
   function toggleBreakpoint(target: BreakpointTarget) {
     if (!allowBreakpoints) return;
     if (!onbreakpointchange) { reportError('No breakpoint handler is configured.'); return; }
-    onbreakpointchange(target, !breakpoints.some(item => item.elementId === target.elementId && item.operation === target.operation));
+    onbreakpointchange(target, !breakpoints.some(item => sameBreakpointTarget(item, target)));
   }
   function toggleOperations(id: string) {
     const ids = presentation.collapsedOperationIds ?? [];

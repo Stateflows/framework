@@ -167,7 +167,8 @@ namespace Stateflows.Activities.Registration
                 }
                 finally
                 {
-                    if (!faulty && !context.Context.Executor.PayloadTypes.Contains(node.Type))
+                    if (!faulty && !context.AwaitingBehaviorOutput && !context.SuppressControlOutput &&
+                        !context.Context.Executor.PayloadTypes.Contains(node.Type))
                     {
                         c.Output(new ControlToken());
                     }
@@ -385,50 +386,27 @@ namespace Stateflows.Activities.Registration
             return this;
         }
 
-        internal BaseActivityBuilder AddOutputPin<TToken>(string name = null)
+        internal BaseActivityBuilder AddOutputPin<TToken>(string name = null, System.Action<IOutputPinBuilder> buildAction = null)
         {
             var names = TakeTokenNames<TToken>("Output pin");
-            AddNode(NodeType.OutputPin, name ?? (names == null ? OutputPin<TToken>.Name : OutputPin.GetName(names)), PassTokens<TToken>(names), builder =>
+            var passTokens = PassTokens<TToken>(names);
+            AddNode(NodeType.OutputPin, name ?? (names == null ? OutputPin<TToken>.Name : OutputPin.GetName(names)), async c =>
+            {
+                await passTokens(c);
+                var context = (ActionContext)c;
+                if (context.Node.Parent is Graph)
+                {
+                    var interceptor = context.Context.Executor.Inspector.GlobalInterceptor;
+                    foreach (var token in context.OutputTokens)
+                        await interceptor.TokenOutputAsync(context.Context.Context, c, (TToken)token.BoxedPayload);
+                }
+            }, builder =>
             {
                 builder.Node.PinTokenType = typeof(TToken);
                 builder.Node.PinTokenNames = names;
                 builder.SetOptions(NodeOptions.None);
+                buildAction?.Invoke(new OutputPinBuilder(builder.Node));
             });
-            return this;
-        }
-
-        internal BaseActivityBuilder AddRootOutputPin<TToken>(string name, PublishEventActionBuildAction buildAction)
-        {
-            var names = TakeTokenNames<TToken>("Output pin");
-            var pinName = name ?? (names == null ? OutputPin<TToken>.Name : OutputPin.GetName(names));
-            ((IPublishEventBase<IActivityBuilder>)this)
-                .AddPublishEventAction<TToken, OutputPinNode<TToken>>(pinName, builder =>
-                {
-                    var node = ((NodeBuilder)builder).Node;
-                    node.PinTokenType = typeof(TToken);
-                    node.PinTokenNames = names;
-                    node.Options = NodeOptions.None;
-                    buildAction?.Invoke(builder);
-                });
-            var pin = Node.OutputPins.Single(n => n.Name == pinName);
-            pin.ImplementationType = null;
-            pin.ImplementationEventType = null;
-            pin.OperationTypes.Remove((ActivityOperationKind.Execute, pin.Action.Actions.Count - 1));
-            if (typeof(TToken) == typeof(bool))
-                pin.Action.Actions.Add(c =>
-                {
-                    var context = (ActionContext)c;
-                    if (context.Context.EventHolder != null &&
-                        EventHeaderValues.Get<TransitionGuardRequest>(
-                            context.Context.EventHolder.Headers, EventHeaderNames.TransitionGuardRequest) != null)
-                    {
-                        // Embedded guard results also return through the delegation protocol.
-                        var output = context.Context.GetOutputTokens(pin.Identifier, context.NodeScope.ThreadId);
-                        lock (output)
-                            output.AddRange(context.InputTokens.Where(token => token.PayloadType == typeof(bool)));
-                    }
-                    return Task.CompletedTask;
-                });
             return this;
         }
 

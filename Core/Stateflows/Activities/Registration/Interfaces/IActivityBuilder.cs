@@ -11,6 +11,7 @@ namespace Stateflows.Activities;
 /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups">Behavioral groups documentation
 /// </seealso>
 public interface IActivityBuilder :
+    IActivityBehaviorBase<IActivityBuilder>,
     IActivityUtils<IActivityBuilder>,
     IReactiveActivityBase<IActivityBuilder>,
     IActivitySpecials<IActivityBuilder>,
@@ -31,6 +32,7 @@ public interface IActivityBuilder :
 /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.-Activities" />
 /// <seealso href="https://github.com/Stateflows/framework/wiki/5.-Behaviors#definition-reuse-and-versions" />
 public interface IOverridenActivityBuilder :
+    IActivityBehaviorBase<IOverridenActivityBuilder>,
     IActivityUtils<IOverridenActivityBuilder>,
     IReactiveActivityBase<IOverridenActivityBuilder>,
     IReactiveActivityOverrides<IOverridenActivityBuilder>,

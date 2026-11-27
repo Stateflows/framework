@@ -15,6 +15,11 @@ namespace Stateflows.Common
         public async ValueTask<ExecutionToken> EnqueueEventAsync(BehaviorId id, EventHolder eventHolder, IServiceProvider serviceProvider)
         {
             var token = new ExecutionToken(id, eventHolder, serviceProvider);
+            if (eventHolder.BoxedPayload is BehaviorOutput)
+            {
+                _ = stateflowsEngine.HandleEventAsync(token);
+                return token;
+            }
 
             var resource = resources.ResourcesByName[resources.ResourcesByBehaviorClass[id.BehaviorClass].Name];
             

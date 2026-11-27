@@ -276,7 +276,7 @@ public sealed class BehaviorTracingTests
                     .AddPayloads(events => events.AddPayload("tracePayload", _ => { }))
                     .AddActivities(activities => activities.AddActivity("payload-traced", activity => activity
                         .AddPayloadInputPin(["tracePayload"], pin => pin.AddFlow("payload-output"))
-                        .AddPayloadOutputPin(["tracePayload"], "payload-output", pin => pin.SetTimeToLive(300))))
+                        .AddPayloadOutputPin(["tracePayload"], "payload-output")))
                 )
                 .AddOpenTelemetry().WithTracing(tracing =>
                     tracing.AddProcessor(new CapturingProcessor(spans, instance, captureAll))

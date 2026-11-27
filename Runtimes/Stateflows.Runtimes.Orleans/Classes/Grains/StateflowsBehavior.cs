@@ -71,7 +71,7 @@ internal class StateflowsBehavior(
         .ToDictionary(p => p.Type, p => p.Processor);
     private readonly IStateflowsValidator[] Validators = validators.ToArray();
 
-    private sealed record AdmittedStreamEvent(OrleansEventHolder Event, IDisposable ResourceLease, Guid? TimeEventId = null);
+    private sealed record AdmittedStreamEvent(OrleansEventHolder Event, IDisposable? ResourceLease, Guid? TimeEventId = null);
 
     public override async Task OnActivateAsync(CancellationToken cancellationToken)
     {
@@ -466,8 +466,9 @@ internal class StateflowsBehavior(
         OrleansEventHolder orleansEventHolder, CancellationToken cancellationToken)
     {
         EventHolder original = orleansEventHolder;
+        var systemOutput = original.BoxedPayload is BehaviorOutput;
         if (BehaviorId.Type != BehaviorType.Activity ||
-            original.BoxedPayload is not TokensInputEvent ||
+            original.BoxedPayload is not TokensInputEvent and not BehaviorOutput ||
             !EventHeaderValues.IsEnabled(original.Headers, EventHeaderNames.Stream))
         {
             return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
@@ -489,8 +490,9 @@ internal class StateflowsBehavior(
         if (!Processors.TryGetValue(BehaviorType.Activity, out var activityProcessor) ||
             activityProcessor is not IActivityStreamAdmissionPolicy streamPolicy ||
             !streamPolicy.CanAdmitStream(BehaviorId, streamLiveContext ?? committedContext ?? new StateflowsContext(BehaviorId), original) ||
-            !streamPolicy.AcceptsInput(BehaviorId, streamLiveContext ?? committedContext ?? new StateflowsContext(BehaviorId),
-                (TokensInputEvent)original.BoxedPayload, original))
+            (original.BoxedPayload is TokensInputEvent input &&
+                !streamPolicy.AcceptsInput(BehaviorId, streamLiveContext ?? committedContext ?? new StateflowsContext(BehaviorId),
+                    input, original)))
         {
             return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
         }
@@ -509,8 +511,9 @@ internal class StateflowsBehavior(
             return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
         if (sessionInitialized == true &&
             (!streamPolicy.CanAdmitStream(BehaviorId, streamLiveContext ?? committedContext ?? new StateflowsContext(BehaviorId), original) ||
-             !streamPolicy.AcceptsInput(BehaviorId, streamLiveContext ?? committedContext ?? new StateflowsContext(BehaviorId),
-                 (TokensInputEvent)original.BoxedPayload, original)))
+             (original.BoxedPayload is TokensInputEvent initializedInput &&
+                 !streamPolicy.AcceptsInput(BehaviorId, streamLiveContext ?? committedContext ?? new StateflowsContext(BehaviorId),
+                    initializedInput, original))))
             return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
 
         var maximum = runtimeOptions.Value.MaxQueuedActivityStreamEvents;
@@ -522,15 +525,19 @@ internal class StateflowsBehavior(
 
         lock (streamSync)
         {
-            if (stoppingStreamAdmission || streamQueue.Count + streamNextEpochQueue.Count + streamInFlight >= maximum)
+            if (stoppingStreamAdmission || !systemOutput &&
+                streamQueue.Count + streamNextEpochQueue.Count + streamInFlight >= maximum)
                 return new RequestResult(null, EventStatus.Overloaded, new EventValidation(true));
         }
 
-        var admission = await resource.TryAcquireAsync(cancellationToken);
-        if (!admission.IsAdmitted)
-            return new RequestResult(null, EventStatus.Overloaded, new EventValidation(true));
-
-        var lease = admission.Lease!;
+        IDisposable? lease = null;
+        if (!systemOutput)
+        {
+            var admission = await resource.TryAcquireAsync(cancellationToken);
+            if (!admission.IsAdmitted)
+                return new RequestResult(null, EventStatus.Overloaded, new EventValidation(true));
+            lease = admission.Lease!;
+        }
         try
         {
             var validation = await original.ValidateAsync(Validators);
@@ -540,6 +547,8 @@ internal class StateflowsBehavior(
             var current = streamLiveContext ?? committedContext;
             if (sessionInitialized != true && current?.Status is not BehaviorStatus.Initialized)
             {
+                if (original.BoxedPayload is BehaviorOutput)
+                    return new RequestResult(null, EventStatus.Rejected, validation);
                 var initialization = new Initialize().ToEventHolder();
                 if (original.Headers.TryGetValue(EventHeaderNames.BehaviorVersion, out var version))
                     initialization.Headers[EventHeaderNames.BehaviorVersion] = version;
@@ -560,7 +569,8 @@ internal class StateflowsBehavior(
 
             lock (streamSync)
             {
-                if (stoppingStreamAdmission || streamQueue.Count + streamNextEpochQueue.Count + streamInFlight >= maximum)
+                if (stoppingStreamAdmission || !systemOutput &&
+                    streamQueue.Count + streamNextEpochQueue.Count + streamInFlight >= maximum)
                     return new RequestResult(null, EventStatus.Overloaded, new EventValidation(true));
 
                 var streamed = (EventHolder)StateflowsJsonConverter.Clone(original);
@@ -765,7 +775,7 @@ internal class StateflowsBehavior(
 
     private void ReleaseAdmittedStreamEvent(AdmittedStreamEvent work)
     {
-        work.ResourceLease.Dispose();
+        work.ResourceLease?.Dispose();
         if (work.TimeEventId.HasValue)
         {
             lock (streamSync)

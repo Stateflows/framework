@@ -139,9 +139,11 @@ public sealed class DefinitionCatalog
         public override Task StateMachineAddedAsync(string id, string name, int version)
         {
             var parts = pending[(name, version)];
-            string[] Actions(string owner, StateMachineOperation operation) => parts.Actions
+            string[] ActionIds(string owner, StateMachineOperation operation) => parts.Actions
                 .Where(pair => pair.Value.Owner == owner && pair.Value.Operation == operation).OrderBy(pair => pair.Value.Index)
-                .Select(pair => parts.Labels.GetValueOrDefault(pair.Key, operation == StateMachineOperation.Effect ? "effect" : "action")).ToArray();
+                .Select(pair => pair.Key).ToArray();
+            string[] Actions(string owner, StateMachineOperation operation) => ActionIds(owner, operation)
+                .Select(id => parts.Labels.GetValueOrDefault(id, operation == StateMachineOperation.Effect ? "effect" : "action")).ToArray();
             string Guard(string guardId)
             {
                 var guard = parts.Guards[guardId];
@@ -174,6 +176,10 @@ public sealed class DefinitionCatalog
                     ExitNames = Actions(state.Id, StateMachineOperation.Exit),
                     InitializeNames = Actions(state.Id, StateMachineOperation.Initialize),
                     FinalizeNames = Actions(state.Id, StateMachineOperation.Finalize),
+                    InitializeActionIds = ActionIds(state.Id, StateMachineOperation.Initialize),
+                    FinalizeActionIds = ActionIds(state.Id, StateMachineOperation.Finalize),
+                    EntryActionIds = ActionIds(state.Id, StateMachineOperation.Entry),
+                    ExitActionIds = ActionIds(state.Id, StateMachineOperation.Exit),
                     BehaviorImplementation = parts.Labels.GetValueOrDefault($"{state.Id}/hosted"),
                     DeferredEvents = parts.Deferrals.GetValueOrDefault(state.Id)?.Select(item => item.Trigger).ToArray() ?? [],
                     Deferrals = parts.Deferrals.GetValueOrDefault(state.Id) ?? []

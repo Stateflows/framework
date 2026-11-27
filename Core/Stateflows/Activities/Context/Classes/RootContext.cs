@@ -40,6 +40,48 @@ namespace Stateflows.Activities.Context.Classes
         private const string ReadyFiringsKey = "Activity.ReadyFirings";
         private const string ContinuationFramesKey = "Activity.ContinuationFrames";
         private const string InterleavedIdleFramesKey = "Activity.InterleavedIdleFrames";
+        private const string PendingBehaviorCallsKey = "Activity.PendingBehaviorCalls";
+        private const string CallerOutputKey = "Activity.CallerOutput";
+
+        internal List<TokenHolder> CallerOutput
+        {
+            get
+            {
+                lock (Context.Values)
+                {
+                    if (!Context.Values.TryGetValue(CallerOutputKey, out var value))
+                        Context.Values[CallerOutputKey] = value = new List<TokenHolder>();
+                    return (List<TokenHolder>)value;
+                }
+            }
+        }
+
+        internal List<PendingBehaviorCall> PendingBehaviorCalls
+        {
+            get
+            {
+                lock (Context.Values)
+                {
+                    if (!Context.Values.TryGetValue(PendingBehaviorCallsKey, out var value))
+                        Context.Values[PendingBehaviorCallsKey] = value = new List<PendingBehaviorCall>();
+                    return (List<PendingBehaviorCall>)value;
+                }
+            }
+        }
+
+        internal BehaviorCall Caller
+        {
+            get
+            {
+                lock (Context.Values)
+                    return Context.Values.TryGetValue(BehaviorCall.HeaderName, out var value) ? (BehaviorCall)value : null;
+            }
+            set
+            {
+                lock (Context.Values)
+                    Context.Values[BehaviorCall.HeaderName] = value;
+            }
+        }
 
         internal ActivityContinuationFrame GetInterleavedIdleFrame(string node, Guid threadId)
         {
@@ -494,6 +536,12 @@ namespace Stateflows.Activities.Context.Classes
             }
         }
 
+        internal bool IsNodeActive(string identifier)
+        {
+            lock (ActiveNodes)
+                return ActiveNodes.ContainsKey(identifier);
+        }
+
         private List<string> activatedNodes = null;
 
         public List<string> ActivatedNodes
@@ -755,7 +803,7 @@ namespace Stateflows.Activities.Context.Classes
                     ) &&
                     
                     // active event accepting nodes
-                    !node.Nodes.Values.Any(node => ActiveNodes.Keys.Contains(node.Identifier)) &&
+                    !node.Nodes.Values.Any(node => IsNodeActive(node.Identifier)) &&
                     
                     // input pins on topmost level
                     (

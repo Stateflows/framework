@@ -31,8 +31,9 @@ namespace Stateflows.Activities.Models
         /// <summary>Payload names of a payload pin, or <c>null</c> for a typed pin.</summary>
         public IReadOnlyList<string>? PinTokenNames { get; set; }
         public TokenKey? PinKey => PinTokenType == null ? null : TokenKey.Of(PinTokenType, PinTokenNames);
-        public bool IsOutputPin => PinTokenType != null &&
-            (Type == NodeType.OutputPin || Type == NodeType.PublishEventAction && Parent is Graph);
+        public bool IsOutputPin => PinTokenType != null && Type == NodeType.OutputPin;
+        public bool StreamingOutput { get; set; }
+        internal bool CallsBehavior { get; set; }
         public PublishScope PublishScope { get; set; } = PublishScope.Self;
         public int TimeToLive { get; set; }
         public bool Retain { get; set; }

@@ -28,6 +28,76 @@ namespace Stateflows.Activities.Engine
     {
         private readonly ConcurrentDictionary<BehaviorId, ActivitySession> activitySessions = new();
         private readonly ConcurrentDictionary<BehaviorId, SemaphoreSlim> sessionCreationGates = new();
+        private readonly ConcurrentDictionary<(string TenantId, BehaviorId Id), LocalSession> localSessions = new();
+
+        private sealed class LocalSession
+        {
+            public SemaphoreSlim Gate { get; } = new(1, 1);
+            public Processor Processor { get; set; }
+            public int Invocations { get; set; }
+            public bool Retired { get; set; }
+            public bool Persist { get; set; } = true;
+        }
+
+        internal bool HasBehaviorCalls(BehaviorId id)
+            => register.Activities.Values.Any(graph => graph.Name == id.Name &&
+                graph.AllNodes.Values.Any(node => node.CallsBehavior));
+
+        internal async Task<EventStatus> ProcessLocalEventAsync<TEvent>(
+            BehaviorId id, EventHolder<TEvent> eventHolder, List<Exception> exceptions)
+        {
+            var tenant = provider.GetRequiredService<ITenantAccessor>().CurrentTenantId;
+            var key = (tenant, id);
+            LocalSession local;
+            while (true)
+            {
+                local = localSessions.GetOrAdd(key, _ => new LocalSession());
+                await local.Gate.WaitAsync();
+                try
+                {
+                    if (local.Retired)
+                        continue;
+                    local.Processor ??= new Processor(register, eventHandlers, storage, valueStorage, provider);
+                    local.Invocations++;
+                    break;
+                }
+                finally
+                {
+                    local.Gate.Release();
+                }
+            }
+            var result = EventStatus.Failed;
+            try
+            {
+                return result = await local.Processor.ExecuteInActivitySessionAsync(id, eventHolder,
+                    eventHolder.Payload is BehaviorOutput, exceptions);
+            }
+            finally
+            {
+                await local.Gate.WaitAsync();
+                try
+                {
+                    if (result == EventStatus.Failed)
+                        local.Persist = false;
+                    if (--local.Invocations == 0)
+                    {
+                        try
+                        {
+                            await local.Processor.EndActivitySessionAsync(id, persist: local.Persist);
+                        }
+                        finally
+                        {
+                            local.Retired = true;
+                            localSessions.TryRemove(key, out _);
+                        }
+                    }
+                }
+                finally
+                {
+                    local.Gate.Release();
+                }
+            }
+        }
 
         public string[] BehaviorTypes => [BehaviorType.Activity];
 
@@ -580,6 +650,8 @@ namespace Stateflows.Activities.Engine
         {
             using var executionScope = executor.Context.BeginEventExecution();
             executor.Context.SetEvent(eventHolder);
+            if (EventHeaderValues.Get<BehaviorCall>(eventHolder.Headers, BehaviorCall.HeaderName) is { } caller)
+                executor.Context.Caller = caller;
             var streamedExecution = EventHeaderValues.Get<StreamedActivityExecution>(
                 eventHolder.Headers, EventHeaderNames.StreamedActivityExecution) != null;
             try
