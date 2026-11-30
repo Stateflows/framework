@@ -43,6 +43,19 @@ namespace Stateflows.Entities
         /// <returns>This builder for fluent configuration.</returns>
         IEntityBuilder<TTemplate> AddField<TField>(Expression<Func<TTemplate, TField>> fieldSelector, FieldBuildAction<TTemplate, TField> buildAction = null);
 
+        /// <summary>Registers a getter-only list or dictionary field.</summary>
+        IEntityBuilder<TTemplate> AddCollectionField<TField>(Expression<Func<TTemplate, TField>> fieldSelector,
+            Action<ICollectionFieldBuilder>? buildAction = null);
+
+        /// <summary>Registers a structured field and configures its access and child fields.</summary>
+        /// <typeparam name="TField">The structured field interface.</typeparam>
+        /// <param name="fieldSelector">A direct selector for the structured field.</param>
+        /// <param name="buildAction">Configures the fields exposed by the structured value.</param>
+        /// <returns>This builder for fluent configuration.</returns>
+        IEntityBuilder<TTemplate> AddStructuredField<TField>(
+            Expression<Func<TTemplate, TField>> fieldSelector, Action<IStructuredFieldBuilder<TField>> buildAction)
+            where TField : class;
+
         /// <summary>Registers a mutation event and the operation that changes entity state.</summary>
         /// <typeparam name="TMutationEvent">The event handled by the mutation.</typeparam>
         /// <param name="mutationAction">The mutation operation.</param>
@@ -88,6 +101,15 @@ namespace Stateflows.Entities
         IEntityBuilder<TTemplate> AddProjection<TProjectionTemplate, TProjection>()
             where TProjection : class, IProjection<TTemplate, TProjectionTemplate>
             => AddProjection(TProjection.Project);
+
+        /// <summary>Registers a synchronous, read-only parameterized query.</summary>
+        /// <typeparam name="TQuery">The caller-supplied parameter type.</typeparam>
+        /// <typeparam name="TResult">The result type.</typeparam>
+        /// <param name="queryAction">Computes the result from the entity and query parameter.</param>
+        /// <returns>This builder for fluent configuration.</returns>
+        /// <remarks>A query is identified by its concrete runtime type. It runs once per request and must not modify entity fields.</remarks>
+        IEntityBuilder<TTemplate> AddQuery<TQuery, TResult>(QueryAction<TTemplate, TQuery, TResult> queryAction)
+            where TQuery : IQuery<TResult>;
 
         /// <summary>Assigns the entity to a named resource group.</summary>
         /// <param name="resourceName">The resource group configured on the host.</param>
@@ -162,6 +184,43 @@ namespace Stateflows.Entities
         /// <returns>This builder for fluent configuration.</returns>
         IEntityBuilder<TTemplate> AddInterceptor<TInterceptor>()
             where TInterceptor : class, IBehaviorInterceptor;
+    }
+
+    /// <summary>Registers child fields of a structured field.</summary>
+    /// <typeparam name="TStructured">The structured field interface.</typeparam>
+    public interface IStructuredFieldBuilder<TStructured>
+    {
+        /// <summary>Sets caller access to the structured field.</summary>
+        IStructuredFieldBuilder<TStructured> SetAccess(FieldAccess fieldAccess);
+
+        /// <summary>Registers a scalar or collection child field.</summary>
+        /// <param name="fieldSelector">The child field to register.</param>
+        /// <param name="buildAction">Optionally configures caller access to the child.</param>
+        IStructuredFieldBuilder<TStructured> AddField<TField>(Expression<Func<TStructured, TField>> fieldSelector,
+            Action<IStructuredValueFieldBuilder>? buildAction = null);
+
+        /// <summary>Registers a getter-only list or dictionary child field.</summary>
+        IStructuredFieldBuilder<TStructured> AddCollectionField<TField>(Expression<Func<TStructured, TField>> fieldSelector,
+            Action<ICollectionFieldBuilder>? buildAction = null);
+
+        /// <summary>Registers a structured child field.</summary>
+        IStructuredFieldBuilder<TStructured> AddStructuredField<TField>(
+            Expression<Func<TStructured, TField>> fieldSelector, Action<IStructuredFieldBuilder<TField>> buildAction)
+            where TField : class;
+    }
+
+    /// <summary>Configures caller access to a collection field.</summary>
+    public interface ICollectionFieldBuilder
+    {
+        /// <summary>Sets the collection access flags.</summary>
+        ICollectionFieldBuilder SetAccess(CollectionFieldAccess access);
+    }
+
+    /// <summary>Configures caller access to a field within a structured value.</summary>
+    public interface IStructuredValueFieldBuilder
+    {
+        /// <summary>Sets caller access to this child field.</summary>
+        IStructuredValueFieldBuilder SetAccess(FieldAccess fieldAccess);
     }
 
     /// <summary>Configures access, computation, and default values for a registered entity field.</summary>

@@ -36,7 +36,7 @@ public class Payloads : StateflowsTestClass
                 .AddPayload("submit", b => b
                     .AddField("orderId", FieldType.String, f => f.AddValidation(new RequiredAttribute()))
                     .AddField("quantity", FieldType.Int32, f => f.AddValidation(new RangeAttribute(1, 10)))
-                    .AddObjectField("address", b => b.AddField("city", FieldType.String))
+                    .AddStructuredField("address", b => b.AddField("city", FieldType.String))
                     .AddCollectionField("tags", FieldType.String, b => b
                         .AddValidation(new MaxLengthAttribute(2))
                         .AddItemValidation(new StringLengthAttribute(5)))
@@ -112,9 +112,9 @@ public class Payloads : StateflowsTestClass
     {
         var value = Factory.Create("submit", b => b
             .Set("unknown", 42)
-            .SetObject("address", b => b.Set("city", "London").Set("unknown", true))
+            .SetStructure("address", b => b.Set("city", "London").Set("unknown", true))
             .Set("tags", new[] { "one", "two" })
-            .SetObjectCollection("items", b => b.Set("code", "A")));
+            .SetStructuredCollection("items", b => b.Set("code", "A")));
         Assert.IsFalse(value.ContainsField("unknown"));
         Assert.AreEqual("London", value.Get<PayloadValue>("address").Get<string>("city"));
         Assert.IsFalse(value.Get<PayloadValue>("address").ContainsField("unknown"));
@@ -171,7 +171,7 @@ public class Payloads : StateflowsTestClass
     public void SerializationPreservesIdentityAndValues()
     {
         var original = Factory.Create("submit", b => b.Set("quantity", 3)
-            .SetObject("address", b => b.Set("city", "London"))
+            .SetStructure("address", b => b.Set("city", "London"))
             .Set("tags", new[] { "one" }));
         var roundtrip = (Payload)StateflowsJsonConverter.DeserializeObject(
             StateflowsJsonConverter.SerializePolymorphicObject(original));
@@ -226,7 +226,7 @@ public class Payloads : StateflowsTestClass
             .Set("orderId", "123")
             .Set("quantity", 1)
             .Set("tags", new[] { "too long" })
-            .SetObjectCollection("items", _ => { })));
+            .SetStructuredCollection("items", _ => { })));
         Assert.AreEqual(EventStatus.Invalid, result.Status);
         var members = result.Validation.ValidationResults.SelectMany(r => r.MemberNames).ToArray();
         CollectionAssert.Contains(members, "tags[0]");

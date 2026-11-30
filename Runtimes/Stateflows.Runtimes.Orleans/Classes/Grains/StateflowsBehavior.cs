@@ -4,6 +4,7 @@ using Stateflows.Common.Context;
 using Stateflows.Common.Utilities;
 using Stateflows.Common.Interfaces;
 using Stateflows.Common.Engine.Interfaces;
+using Stateflows.Entities;
 using Stateflows.Activities.Streams;
 using Stateflows.Storage;
 using Microsoft.Extensions.Logging;
@@ -1404,7 +1405,9 @@ internal class StateflowsBehavior(
     }
 
     private static bool IsDeduplicationDisabled(EventHolder eventHolder)
-        => EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.NoDeduplication);
+        => EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.NoDeduplication) ||
+            Attribute.IsDefined(eventHolder.PayloadType, typeof(NoDeduplicationAttribute)) ||
+            QueryContract.ResultTypes(eventHolder.PayloadType).Length != 0;
 
     // Compares with the committed context, ignoring LastExecutedAt, which every delivered execution refreshes.
     private bool HasChanged(StateflowsContext context)

@@ -94,11 +94,11 @@ namespace Entity.IntegrationTests.Tests
                         .AddCollectionField("scores", FieldType.Int32, f => f
                             .AddItemValidation(new RequiredAttribute())
                             .AddItemValidation(new RangeAttribute(0, 100)))
-                        .AddObjectField("address", o => o
+                        .AddStructuredField("address", o => o
                             .AddValidation(new RequiredAttribute())
                             .AddField("city", FieldType.String, f => f.AddValidation(new RequiredAttribute()))
                             .AddField("zip", FieldType.String))
-                        .AddObjectField("billing", o => o
+                        .AddStructuredField("billing", o => o
                             .AddField("city", FieldType.String, f => f.AddValidation(new RequiredAttribute()))))
                     .AddPayload("rules", ev => ev
                         .AddField("label", FieldType.String, f => f.AddValidation(new RangeAttribute(1, 2)))

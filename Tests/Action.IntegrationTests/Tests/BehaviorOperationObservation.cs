@@ -112,7 +112,7 @@ public class BehaviorOperationObservation : StateflowsTestClass
         public bool TryProvideBehavior(BehaviorId id, out IBehavior behavior)
         {
             var found = id.Type == "fake" || id.Type == BehaviorType.Entity &&
-                id.Name is "source.entity.owned" or "declared-mutation.entity.owned";
+                id.Name is "source.entity.owned" or "declared-mutation.entity.owned" or "delete-field.entity.owned";
             behavior = found ? new Fake(id) : null!;
             return found;
         }
@@ -222,6 +222,13 @@ public class BehaviorOperationObservation : StateflowsTestClass
             {
                 object mutation = "runtime-string";
                 Assert.IsTrue(await context.Behavior.TryMutateAsync("owned", mutation));
+            })
+            .AddAction("delete-field", async context =>
+            {
+                Assert.IsTrue(await context.Behavior.TryDeleteFieldAsync("owned", "Items[0]"));
+                Assert.IsFalse(await context.Behavior.TryDeleteFieldAsync("missing", "Value"));
+                Assert.IsFalse(await ((IEntityOperations<IParentBehaviorContext>)context).TryDeleteFieldAsync("owned", "Value"));
+                Assert.IsFalse(await ((IEntityOperations<IOwnerBehaviorContext>)context).TryDeleteFieldAsync("owned", "Value"));
             })
             .AddAction("dispatch", async context =>
             {
@@ -363,6 +370,23 @@ public class BehaviorOperationObservation : StateflowsTestClass
         Assert.AreEqual(EventStatus.Consumed, (await action.ExecuteAsync()).Status);
         Assert.AreEqual($"entity:declared-mutation.entity.owned/mutation:{Event.GetName(typeof(object))}",
             log.Entities.Single().DefinitionElementId);
+    }
+
+    [TestMethod]
+    public async Task DeleteOperationsAreObservedAndMissingTargetsReturnFalse()
+    {
+        Assert.IsTrue(ActionLocator.TryLocateAction(new ActionId("delete-field", "one"), out var action));
+        Assert.AreEqual(EventStatus.Consumed, (await action.ExecuteAsync()).Status);
+        var operations = log.Entities.ToArray();
+        Assert.AreEqual(4, operations.Length);
+        Assert.IsTrue(operations.All(operation => operation.Kind == EntityOperationKind.FieldWrite));
+        Assert.AreEqual("entity:delete-field.entity.owned/field:Items[0]", operations[0].DefinitionElementId);
+        Assert.IsInstanceOfType<DeleteField>(operations[0].Request);
+        Assert.AreEqual("Items[0]", ((DeleteField)operations[0].Request!).Name);
+        Assert.IsNull(operations[2].Owner);
+        Assert.IsNull(operations[3].Owner);
+        Assert.AreEqual(1, log.Calls.Count);
+        Assert.AreEqual(operations[0].OperationId, log.Calls.Single().ParentOperationId);
     }
 
     [TestMethod]

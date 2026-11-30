@@ -86,6 +86,9 @@ internal class AIAgentContext(IBehaviorContext functionContext, IInput input, IO
     public Task<bool> TrySetFieldAsync<T>(string entityName, string fieldName, T fieldValue, IDictionary<string, object>? headers = null)
         => functionContext.TrySetFieldAsync(entityName, fieldName, fieldValue, headers);
 
+    public Task<bool> TryDeleteFieldAsync(string entityName, string fieldName, IDictionary<string, object>? headers = null)
+        => functionContext.TryDeleteFieldAsync(entityName, fieldName, headers);
+
     public Task<(bool Success, T Field)> TryGetFieldAsync<T>(string entityName, string fieldName, IDictionary<string, object>? headers = null)
         => functionContext.TryGetFieldAsync<T>(entityName, fieldName, headers);
 }

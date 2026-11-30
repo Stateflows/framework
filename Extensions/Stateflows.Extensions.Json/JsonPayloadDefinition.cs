@@ -84,7 +84,7 @@ public sealed class JsonPayloadDefinition
             if (field.Type == null)
             {
                 BindFields(field.Fields, validators);
-                PayloadJson.Require(field.ItemValidation == null, "Object fields do not support itemValidation.");
+                PayloadJson.Require(field.ItemValidation == null, "Structured fields do not support itemValidation.");
             }
             else
             {
@@ -161,7 +161,7 @@ public sealed class JsonPayloadDefinition
                     AddFields(b, field.Fields!);
                 });
             else
-                builder.AddObjectField(field.Name!, b =>
+                builder.AddStructuredField(field.Name!, b =>
                 {
                     foreach (var attribute in field.Attributes) b.AddValidation(attribute);
                     AddFields(b, field.Fields!);

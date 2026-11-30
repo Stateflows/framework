@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "MinimalAPIs": {
+      "commandName": "Project",
+      "applicationUrl": "http://localhost:5157",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}

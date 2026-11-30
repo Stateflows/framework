@@ -117,6 +117,27 @@ namespace Stateflows.Entities.Engine
                 (observer, inner) => observer.OnFieldSetAsync(context, () => inner()));
         }
 
+        public Task FieldDeleteAsync<TTemplate>(TTemplate entity, string fieldName, Func<Task> next)
+        {
+            var context = new FieldDeleteObservationContext<TTemplate>(actionContext, entity, fieldName);
+            return Observe(async () => { await next(); return true; },
+                (observer, inner) => observer.OnFieldDeleteAsync(context, () => inner()));
+        }
+
+        public Task CollectionChangeAsync<TTemplate, TElement>(TTemplate entity, string fieldName,
+            CollectionChangeKind kind, TElement value, Func<Task> next)
+        {
+            var context = new CollectionChangeObservationContext<TTemplate, TElement>(actionContext, entity, fieldName, kind, value);
+            return Observe(async () => { await next(); return true; },
+                (observer, inner) => observer.OnCollectionChangeAsync(context, () => inner()));
+        }
+
+        public Task<TResult> QueryAsync<TTemplate, TQuery, TResult>(TTemplate entity, TQuery query, Func<Task<TResult>> next)
+        {
+            var context = new QueryObservationContext<TTemplate, TQuery>(actionContext, entity, query);
+            return Observe(next, (observer, inner) => observer.OnQueryAsync(context, inner));
+        }
+
         /// <summary>Runs a mutation through registered observers (exactly-once continuation enforced).</summary>
         public Task MutationAsync<TTemplate, TMutationEvent>(TTemplate entity, TMutationEvent mutation, Func<Task> next)
         {

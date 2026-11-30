@@ -41,6 +41,8 @@ namespace Stateflows.Common
 
         private EventHolder ResponseHolder { get; set; }
 
+        internal bool HasResponse => ResponseHolder != null;
+
         private static EventHolder ValidateResponse(EventHolder response)
         {
             if (response != null && response.BoxedPayload is not TResponse &&

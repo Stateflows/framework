@@ -53,7 +53,7 @@
             null, "String", "Boolean", "Int32", "Int64", "Decimal", "Double",
             "Guid", "DateTime", "DateTimeOffset", "TimeSpan", "DateOnly", "TimeOnly", "Binary", "Enum"
           ],
-          "description": "Omitted or null denotes a payload object with nested fields."
+          "description": "Omitted or null denotes a structured field with child fields."
         },
         "isCollection": { "type": "boolean", "default": false },
         "fields": { "type": ["array", "null"], "items": { "$ref": "#/$defs/field" } },

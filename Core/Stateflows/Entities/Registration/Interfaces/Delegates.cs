@@ -39,6 +39,15 @@ namespace Stateflows.Entities.Registration.Interfaces
     /// <returns>The computed projection.</returns>
     public delegate TProjectionTemplate ProjectionAction<in TTemplate, out TProjectionTemplate>(TTemplate entity);
 
+    /// <summary>Computes a parameterized result from an entity.</summary>
+    /// <typeparam name="TTemplate">The entity template type.</typeparam>
+    /// <typeparam name="TQuery">The query parameter type.</typeparam>
+    /// <typeparam name="TResult">The result type.</typeparam>
+    /// <param name="entity">The entity to read.</param>
+    /// <param name="query">The caller-supplied parameter.</param>
+    /// <returns>The query result.</returns>
+    public delegate TResult QueryAction<in TTemplate, in TQuery, out TResult>(TTemplate entity, TQuery query);
+
     /// <summary>Initializes a default entity instance.</summary>
     /// <typeparam name="TTemplate">The entity template type.</typeparam>
     /// <param name="context">The new entity instance.</param>

@@ -68,7 +68,9 @@ internal static class EntityContextValues
         {
             projection = ReferenceEquals(storedProjection, NullProjectionValue)
                 ? null
-                : storedProjection;
+                : storedProjection is EntityValueData data && EntityValue.IsFieldInterface(projectionType)
+                    ? EntityValue.Create(projectionType, data, readOnly: true)
+                    : storedProjection;
             return true;
         }
 

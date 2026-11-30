@@ -109,6 +109,11 @@ public class BehaviorContext : IBehaviorContext
            (await entity.SendAsync(new FieldState<TFieldType> { Name = fieldName, Value = fieldValue }, headers)).Status == EventStatus.Consumed;
 
     /// <inheritdoc/>
+    public async Task<bool> TryDeleteFieldAsync(string entityName, string fieldName, IDictionary<string, object>? headers = null)
+        => TryLocateEntity(entityName, ref headers, out var entity) &&
+            (await entity.SendAsync(new DeleteField { Name = fieldName }, headers)).Status == EventStatus.Consumed;
+
+    /// <inheritdoc/>
     public async Task<(bool Success, TFieldType Field)> TryGetFieldAsync<TFieldType>(string entityName, string fieldName, IDictionary<string, object>? headers = null)
     {
         if (!TryLocateEntity(entityName, ref headers, out var entity))

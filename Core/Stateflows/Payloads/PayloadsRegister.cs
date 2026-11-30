@@ -261,14 +261,14 @@ namespace Stateflows.Payloads
     {
         internal readonly Dictionary<string, object> Values = new(StringComparer.Ordinal);
         public IPayloadValueBuilder Set<T>(string fieldName, T value) { Values.Add(fieldName, value); return this; }
-        public IPayloadValueBuilder SetObject(string fieldName, PayloadValueBuildAction buildAction)
+        public IPayloadValueBuilder SetStructure(string fieldName, PayloadValueBuildAction buildAction)
         {
             ArgumentNullException.ThrowIfNull(buildAction);
             var builder = new PayloadValueBuilder();
             buildAction(builder);
             return Set(fieldName, builder.Values);
         }
-        public IPayloadValueBuilder SetObjectCollection(string fieldName, params PayloadValueBuildAction[] buildActions)
+        public IPayloadValueBuilder SetStructuredCollection(string fieldName, params PayloadValueBuildAction[] buildActions)
         {
             ArgumentNullException.ThrowIfNull(buildActions);
             return Set(fieldName, buildActions.Select(action =>

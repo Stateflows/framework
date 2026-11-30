@@ -77,7 +77,7 @@ public enum EntityOperationKind
 {
     /// <summary>Executes a registered mutation.</summary>
     Mutation,
-    /// <summary>Writes a field directly using a field-state event.</summary>
+    /// <summary>Writes or deletes a field or collection element directly.</summary>
     FieldWrite,
     /// <summary>Requests a field's current value.</summary>
     FieldRead,

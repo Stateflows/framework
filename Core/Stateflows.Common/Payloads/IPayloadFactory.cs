@@ -16,16 +16,16 @@ namespace Stateflows.Common
         /// <param name="value">The field value.</param>
         /// <returns>This builder for fluent construction.</returns>
         IPayloadValueBuilder Set<T>(string fieldName, T value);
-        /// <summary>Sets a nested object field using a nested value-building callback.</summary>
-        /// <param name="fieldName">The registered object field name.</param>
-        /// <param name="buildAction">Builds the nested object's values.</param>
+        /// <summary>Sets a structured field using a value-building callback.</summary>
+        /// <param name="fieldName">The registered structured field name.</param>
+        /// <param name="buildAction">Builds the structured field's values.</param>
         /// <returns>This builder for fluent construction.</returns>
-        IPayloadValueBuilder SetObject(string fieldName, PayloadValueBuildAction buildAction);
-        /// <summary>Sets a collection of nested objects.</summary>
-        /// <param name="fieldName">The registered object-collection field name.</param>
-        /// <param name="buildActions">One value-building callback per object in the collection.</param>
+        IPayloadValueBuilder SetStructure(string fieldName, PayloadValueBuildAction buildAction);
+        /// <summary>Sets a collection of structured values.</summary>
+        /// <param name="fieldName">The registered structured collection field name.</param>
+        /// <param name="buildActions">One value-building callback per structured value in the collection.</param>
         /// <returns>This builder for fluent construction.</returns>
-        IPayloadValueBuilder SetObjectCollection(string fieldName, params PayloadValueBuildAction[] buildActions);
+        IPayloadValueBuilder SetStructuredCollection(string fieldName, params PayloadValueBuildAction[] buildActions);
     }
 
     /// <summary>Creates payload instances from registered event definitions.</summary>

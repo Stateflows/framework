@@ -4,9 +4,12 @@ using System.Diagnostics;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using Stateflows.Common;
 using Stateflows.Common.Extensions;
 using Stateflows.Common.Interfaces;
+using Stateflows.Common.Utilities;
 using Stateflows.Entities.Attributes;
 using Stateflows.Entities.Engine;
 using Stateflows.Entities.Enums;
@@ -39,6 +42,9 @@ namespace Stateflows.Entities.Registration.Builders
         private static readonly MethodInfo RegisterMutationMethod = typeof(EntitiesBuilder)
             .GetMethod(nameof(RegisterMutation), BindingFlags.Static | BindingFlags.NonPublic)!;
 
+        private static readonly MethodInfo RegisterQueryMethod = typeof(EntitiesBuilder)
+            .GetMethod(nameof(RegisterQuery), BindingFlags.Static | BindingFlags.NonPublic)!;
+
         private static readonly MethodInfo RegisterDefaultInitializerMethod = typeof(EntitiesBuilder)
             .GetMethod(nameof(RegisterDefaultInitializer), BindingFlags.Static | BindingFlags.NonPublic)!;
 
@@ -67,6 +73,8 @@ namespace Stateflows.Entities.Registration.Builders
             public List<PropertyInfo> Projections { get; } = [];
 
             public List<MethodInfo> Mutations { get; } = [];
+
+            public List<MethodInfo> Queries { get; } = [];
 
             public List<MethodInfo> DefaultInitializers { get; } = [];
 
@@ -128,6 +136,13 @@ namespace Stateflows.Entities.Registration.Builders
 
                 RegisterMutationMethod
                     .MakeGenericMethod(typeof(TTemplate), method.GetParameters()[0].ParameterType)
+                    .Invoke(null, [builder, method]);
+            }
+
+            foreach (var method in analysis.Queries.OrderBy(method => method.Name))
+            {
+                RegisterQueryMethod
+                    .MakeGenericMethod(typeof(TTemplate), method.GetParameters()[0].ParameterType, method.ReturnType)
                     .Invoke(null, [builder, method]);
             }
 
@@ -226,15 +241,19 @@ namespace Stateflows.Entities.Registration.Builders
             foreach (var property in allInterfaceTypes.SelectMany(t => t.GetProperties()).Distinct())
             {
                 var fieldAttribute = property.GetCustomAttribute<FieldAttribute>();
+                var structuredAttribute = property.GetCustomAttribute<StructuredFieldAttribute>();
+                if (structuredAttribute != null)
+                    fieldAttribute = null;
+                var collectionAttribute = property.GetCustomAttribute<CollectionFieldAttribute>();
                 var projectionAttribute = property.GetCustomAttribute<ProjectionAttribute>();
                 var hasDefaultValue = property.GetCustomAttribute<System.ComponentModel.DefaultValueAttribute>() != null;
 
-                if (fieldAttribute == null && projectionAttribute == null)
+                if (fieldAttribute == null && structuredAttribute == null && collectionAttribute == null && projectionAttribute == null)
                 {
                     continue;
                 }
 
-                if (fieldAttribute != null && projectionAttribute != null)
+                if ((fieldAttribute != null ? 1 : 0) + (structuredAttribute != null ? 1 : 0) + (collectionAttribute != null ? 1 : 0) + (projectionAttribute != null ? 1 : 0) > 1)
                 {
                     throw new InvalidOperationException(
                         $"Property '{templateType.FullName}.{property.Name}' cannot be marked with both [Field] and [Projection]."
@@ -248,8 +267,30 @@ namespace Stateflows.Entities.Registration.Builders
                     );
                 }
 
+                if (structuredAttribute != null)
+                {
+                    EntityFieldSchema.ValidateStructuredProperty(property, templateType.FullName ?? templateType.Name);
+                    if (structuredAttribute.Access.HasFlag(FieldAccess.Set) && property.SetMethod == null)
+                        throw new InvalidOperationException($"Structured field '{templateType.FullName}.{property.Name}' must be writable to allow Set access.");
+                    EntityFieldSchema.Validate(property.PropertyType, $"{templateType.FullName}.{property.Name}");
+                    analysis.StoredFields.Add(property);
+                    continue;
+                }
+
+                if (collectionAttribute != null)
+                {
+                    EntityFieldSchema.ValidateCollectionProperty(property, templateType.FullName ?? templateType.Name);
+                    EntityFieldSchema.Validate(property.PropertyType, $"{templateType.FullName}.{property.Name}");
+                    analysis.StoredFields.Add(property);
+                    continue;
+                }
+
                 if (fieldAttribute != null)
                 {
+                    if (fieldAttribute.Access.HasFlag(FieldAccess.Delete))
+                        EntityFieldSchema.ValidateDeletableProperty(property);
+                    if (EntityFieldSchema.IsCollection(property.PropertyType))
+                        throw new InvalidOperationException($"Collection field '{templateType.FullName}.{property.Name}' must use [CollectionField], not [Field].");
                     if (property.GetMethod == null)
                     {
                         throw new InvalidOperationException(
@@ -257,7 +298,11 @@ namespace Stateflows.Entities.Registration.Builders
                         );
                     }
 
-                    if (property.SetMethod != null)
+                    if (property.PropertyType.IsInterface && !typeof(System.Collections.IEnumerable).IsAssignableFrom(property.PropertyType))
+                    {
+                        throw new InvalidOperationException($"Structured field '{templateType.FullName}.{property.Name}' must use [StructuredField], not [Field].");
+                    }
+                    else if (property.SetMethod != null)
                     {
                         if (hasDefaultValue && !property.TryGetValidatedDefaultValueForProperty(out _, out var validationError))
                         {
@@ -322,11 +367,47 @@ namespace Stateflows.Entities.Registration.Builders
             foreach (var method in allInterfaceTypes.SelectMany(t => t.GetMethods()).Where(method => !method.IsSpecialName).Distinct())
             {
                 var hasMutationAttribute = method.GetCustomAttribute<MutationAttribute>() != null;
+                var hasQueryAttribute = method.GetCustomAttribute<QueryAttribute>() != null;
                 var hasDefaultInitializerAttribute = method.GetCustomAttribute<DefaultInitializerAttribute>() != null;
                 var hasInitializerAttribute = method.GetCustomAttribute<InitializerAttribute>() != null;
-                if (!hasMutationAttribute && !hasDefaultInitializerAttribute && !hasInitializerAttribute)
+                if (!hasMutationAttribute && !hasQueryAttribute && !hasDefaultInitializerAttribute && !hasInitializerAttribute)
                 {
                     continue;
+                }
+
+                if (hasQueryAttribute)
+                {
+                    var parameters = method.GetParameters();
+                    if (method.ReturnType == typeof(void) || method.ReturnType.IsByRef ||
+                        method.ReturnType.IsByRefLike || method.ReturnType.IsPointer ||
+                        typeof(Task).IsAssignableFrom(method.ReturnType) ||
+                        method.ReturnType == typeof(ValueTask) ||
+                        (method.ReturnType.IsGenericType && method.ReturnType.GetGenericTypeDefinition() == typeof(ValueTask<>)) ||
+                        method.IsDefined(typeof(AsyncStateMachineAttribute), false) ||
+                        method.ContainsGenericParameters)
+                    {
+                        throw new InvalidOperationException(
+                            $"Query method '{templateType.FullName}.{method.Name}' must be non-generic, synchronous and return a value."
+                        );
+                    }
+
+                    if (parameters.Length != 1 || parameters[0].ParameterType.IsByRef ||
+                        parameters[0].ParameterType.IsByRefLike || parameters[0].ParameterType.IsPointer)
+                    {
+                        throw new InvalidOperationException(
+                            $"Query method '{templateType.FullName}.{method.Name}' must declare exactly one non-byref parameter."
+                        );
+                    }
+
+                    if (!DefaultInterfaceImplementationInvoker.HasDefaultImplementation(method))
+                    {
+                        throw new InvalidOperationException(
+                            $"Query method '{templateType.FullName}.{method.Name}' must provide a default implementation."
+                        );
+                    }
+
+                    QueryContract.Validate(parameters[0].ParameterType, method.ReturnType);
+                    analysis.Queries.Add(method);
                 }
 
                 if (hasMutationAttribute)
@@ -431,7 +512,13 @@ namespace Stateflows.Entities.Registration.Builders
         private static void RegisterStoredField<TTemplate, TField>(IEntityBuilder<TTemplate> builder, PropertyInfo property)
             where TTemplate : class
         {
-            builder.AddField(CreateFieldSelector<TTemplate, TField>(property));
+            var selector = CreateFieldSelector<TTemplate, TField>(property);
+            if (property.GetCustomAttribute<StructuredFieldAttribute>() != null && builder is EntityBuilder<TTemplate> structuredBuilder)
+                structuredBuilder.AddAttributedStructuredField(selector);
+            else if (property.GetCustomAttribute<CollectionFieldAttribute>() is { } collection)
+                builder.AddCollectionField(selector, field => field.SetAccess(collection.Access));
+            else
+                builder.AddField(selector);
 
             if (builder is EntityBuilder<TTemplate> entityBuilder)
             {
@@ -475,6 +562,13 @@ namespace Stateflows.Entities.Registration.Builders
             where TTemplate : class
             => builder.AddMutation<TMutation>(
                 context => DefaultInterfaceImplementationInvoker.Invoke(context.Entity, method, [context.MutationEvent])
+            );
+
+        private static void RegisterQuery<TTemplate, TQuery, TResult>(IEntityBuilder<TTemplate> builder, MethodInfo method)
+            where TTemplate : class
+            where TQuery : IQuery<TResult>
+            => builder.AddQuery<TQuery, TResult>(
+                (entity, query) => (TResult)DefaultInterfaceImplementationInvoker.Invoke(entity, method, [query])!
             );
 
         private static void RegisterDefaultInitializer<TTemplate>(IEntityBuilder<TTemplate> builder, MethodInfo method)

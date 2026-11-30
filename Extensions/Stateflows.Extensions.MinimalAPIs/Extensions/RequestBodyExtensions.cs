@@ -650,7 +650,8 @@ internal static class RequestBodyExtensions
     }
 
     internal static async Task<IResult> RequestEndpointAsync<TRequest, TResponse>(this RequestBody payload, string method, string path, TRequest request, IBehavior behavior,
-        bool implicitInitialization, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks, HttpContext context)
+        bool implicitInitialization, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks, HttpContext context,
+        bool includeDefaultResponse = false, bool allowDefaultRequest = false)
         where TRequest : IRequest<TResponse>
     {
         var notifications = new ConcurrentQueue<EventHolder>();
@@ -662,7 +663,7 @@ internal static class RequestBodyExtensions
             )
             : null;
 
-        if (EqualityComparer<TRequest>.Default.Equals(request, default))
+        if (request is null || (!allowDefaultRequest && EqualityComparer<TRequest>.Default.Equals(request, default)))
         {
             var result = new SendResult(
                 EventStatus.Invalid,
@@ -683,7 +684,7 @@ internal static class RequestBodyExtensions
             if (watcher != null)
                 await watcher.WaitForDeliveryAsync().WaitAsync(context.RequestAborted);
 
-            return requestResult.ToResult(method ?? "[no method]", path ?? "[no path]", notifications.ToArray(), behaviorInfo, customHateoasLinks);
+            return requestResult.ToResult(method ?? "[no method]", path ?? "[no path]", notifications.ToArray(), behaviorInfo, customHateoasLinks, includeDefaultResponse);
         }
     }
 }

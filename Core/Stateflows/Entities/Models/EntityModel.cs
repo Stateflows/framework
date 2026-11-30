@@ -29,6 +29,8 @@ namespace Stateflows.Entities.Models
         public Dictionary<string, InitializerModel> Initializers { get; } = new(StringComparer.Ordinal);
 
         public Dictionary<Type, ProjectionModel> Projections { get; } = [];
+
+        public Dictionary<Type, QueryModel> Queries { get; } = [];
     }
 
     internal class EntityModel<TTemplate> : EntityModel
@@ -52,11 +54,20 @@ namespace Stateflows.Entities.Models
 
         public abstract Task ObserveSetAsync(Dictionary<string, object> values, object? value, EntityInspection inspection, Func<Task> next);
 
+        public abstract Task ObservePathSetAsync(Dictionary<string, object> values, string path, Type valueType, object? value, EntityInspection inspection, Func<Task> next);
+        public abstract Task ObserveDeleteAsync(Dictionary<string, object> values, string path, EntityInspection inspection, Func<Task> next);
+        public abstract Task ObserveCollectionChangeAsync(Dictionary<string, object> values, string path, Type elementType, object? value,
+            CollectionChangeKind kind, EntityInspection inspection, Func<Task> next);
+
         public abstract Type ValueType { get; }
+        public abstract MemberInfo Member { get; }
+
+        public StructuredValueSchema? StructuredSchema { get; set; }
 
         public abstract Task<EventValidation> ValidateAsync(object? value, Dictionary<string, object> values, IServiceProvider services);
         
         public FieldAccess Access { get; set; } = access;
+        public CollectionFieldAccess CollectionAccess { get; set; }
     }
 
     internal class FieldModel<TTemplate, TField>(EntityModel entityModel, string name, FieldAccess access, MemberInfo member) : FieldModel(entityModel, name, access)
@@ -65,6 +76,7 @@ namespace Stateflows.Entities.Models
         public FieldComputation<TTemplate, TField>? Computation { get; set; }
 
         public override Type ValueType => typeof(TField);
+        public override MemberInfo Member => member;
 
         public override Task<EventValidation> ValidateAsync(object? value, Dictionary<string, object> values, IServiceProvider services)
             => FieldValidation.ValidateAsync((TField)value!, member, EntityProxy<TTemplate>.Create(values, EntityModel).Item2, services);
@@ -75,6 +87,32 @@ namespace Stateflows.Entities.Models
             => inspection.HasObservers
                 ? inspection.FieldSetAsync(EntityProxy<TTemplate>.Create(values, EntityModel).Item2, Name, (TField)value!, next)
                 : next();
+
+        public override Task ObservePathSetAsync(Dictionary<string, object> values, string path, Type valueType, object? value, EntityInspection inspection, Func<Task> next)
+            => inspection.HasObservers
+                ? (Task)typeof(FieldModel<TTemplate, TField>).GetMethod(nameof(ObservePathSetCore), BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .MakeGenericMethod(valueType).Invoke(this, [values, path, value, inspection, next])!
+                : next();
+
+        private Task ObservePathSetCore<TValue>(Dictionary<string, object> values, string path, object? value, EntityInspection inspection, Func<Task> next)
+            => inspection.FieldSetAsync(EntityProxy<TTemplate>.Create(values, EntityModel).Item2, path, (TValue)value!, next);
+
+        public override Task ObserveDeleteAsync(Dictionary<string, object> values, string path, EntityInspection inspection, Func<Task> next)
+            => inspection.HasObservers
+                ? inspection.FieldDeleteAsync(EntityProxy<TTemplate>.Create(values, EntityModel).Item2, path, next)
+                : next();
+
+        public override Task ObserveCollectionChangeAsync(Dictionary<string, object> values, string path, Type elementType,
+            object? value, CollectionChangeKind kind, EntityInspection inspection, Func<Task> next)
+            => inspection.HasObservers
+                ? (Task)typeof(FieldModel<TTemplate, TField>).GetMethod(nameof(ObserveCollectionChangeCore), BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .MakeGenericMethod(elementType).Invoke(this, [values, path, value, kind, inspection, next])!
+                : next();
+
+        private Task ObserveCollectionChangeCore<TElement>(Dictionary<string, object> values, string path, object? value,
+            CollectionChangeKind kind, EntityInspection inspection, Func<Task> next)
+            => inspection.CollectionChangeAsync(EntityProxy<TTemplate>.Create(values, EntityModel).Item2, path, kind,
+                value == null ? default! : (TElement)value, next);
 
         public override async Task ComputeAsync(Dictionary<string, object> values, EntityInspection inspection)
         {
@@ -124,6 +162,14 @@ namespace Stateflows.Entities.Models
 
         public Func<Dictionary<string, object>, EntityInspection, Task<object>> InvokeAsync { get; set; }
 
+        public Func<object, EventHolder> CreateResponse { get; set; }
+
         public PublishScope PublishScope { get; set; } = PublishScope.None;
+    }
+
+    internal class QueryModel
+    {
+        public Type ResultType { get; set; }
+        public Func<Dictionary<string, object>, EntityInspection, object, Task<EventHolder>> InvokeAsync { get; set; }
     }
 }
