@@ -16,7 +16,8 @@ namespace Stateflows.Extensions.MinimalAPIs;
 internal class StateMachineVisitor(
     IEndpointRouteBuilder routeBuilder,
     Interceptor interceptor,
-    ITypeMapper typeMapper
+    ITypeMapper typeMapper,
+    string apiRoutePrefix
 ) : StateMachines.StateMachineVisitor, IBehaviorClassVisitor, ITypeVisitor
 {
     public IEndpointRouteBuilder RouteBuilder => routeBuilder;
@@ -45,9 +46,7 @@ internal class StateMachineVisitor(
         RegisterEventEndpoint<T>(CurrentStateMachineName, SupportedStatuses);
     }
 
-    public Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; } = new();
-
-    Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> IBehaviorClassVisitor.HateoasLinks => HateoasLinks;
+    public HateoasLinksRegistry HateoasLinks { get; } = new(apiRoutePrefix);
 
     public override Task InitializerAddedAsync<TInitializationEvent>(string id, string stateMachineName, int stateMachineVersion, IReadOnlyList<string> eventNames)
     {

@@ -15,7 +15,8 @@ internal class ActivityVisitor(
     IEndpointRouteBuilder routeBuilder,
     Interceptor interceptor,
     ITypeMapper typeMapper,
-    IPayloadsRegister eventsRegister
+    IPayloadsRegister eventsRegister,
+    string apiRoutePrefix
 ) : BehaviorVisitor(routeBuilder, typeMapper), IActivityVisitor, IBehaviorClassVisitor, ITypeVisitor
 {
     public IEndpointRouteBuilder RouteBuilder => routeBuilder;
@@ -104,9 +105,7 @@ internal class ActivityVisitor(
         RegisterEventEndpoint<T>(CurrentActivityName, CurrentSupportedStatuses);
     }
 
-    public Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; } = new();
-
-    Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> IBehaviorClassVisitor.HateoasLinks => HateoasLinks;
+    public HateoasLinksRegistry HateoasLinks { get; } = new(apiRoutePrefix);
 
     Task IActivityVisitor.ActivityTypeAddedAsync<TActivity>(string activityId, string activityName, int activityVersion)
     {
@@ -716,10 +715,6 @@ internal class ActivityVisitor(
             {
                 var endpointsBuilder = new EndpointsBuilder(group, this, interceptor, behaviorClass, HasDefaultInstance, nodeName);
                 nodeType.CallStaticMethod(nameof(IStructuredActivityNodeEndpoints.RegisterEndpoints), [typeof(IEndpointsBuilder)], [endpointsBuilder]);
-                // RegisterEndpoints<TNode>(endpointsBuilder);
-
-                // var node = (IStructuredActivityNodeEndpoints)StateflowsActivator.CreateUninitializedInstance<TNode>();
-                // node.RegisterEndpoints(endpointsBuilder);
             });
         }
 

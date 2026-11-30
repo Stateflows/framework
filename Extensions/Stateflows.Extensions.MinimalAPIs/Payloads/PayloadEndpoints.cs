@@ -26,7 +26,7 @@ internal static class PayloadEndpoints
         string behaviorType,
         string behaviorName,
         PayloadDefinition definition,
-        Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks,
+        HateoasLinksRegistry customHateoasLinks,
         bool hasDefaultInstance = false,
         BehaviorStatus[]? supportedStatuses = null,
         IAuthorizeData[]? authorization = null

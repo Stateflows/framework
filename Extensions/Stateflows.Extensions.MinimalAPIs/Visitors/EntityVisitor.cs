@@ -25,7 +25,8 @@ internal class EntityVisitor(
     IEndpointRouteBuilder rootRouteBuilder,
     Interceptor entityInterceptor,
     ITypeMapper typeMapper,
-    IPayloadsRegister payloadsRegister
+    IPayloadsRegister payloadsRegister,
+    string apiRoutePrefix
 ) : Entities.EntityVisitor
 {
     private sealed class EntityDefinition(string name, int version)
@@ -52,7 +53,7 @@ internal class EntityVisitor(
     private EntityDefinition? current;
     private IEndpointRouteBuilder routeBuilder = rootRouteBuilder;
 
-    public Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; } = new();
+    public HateoasLinksRegistry HateoasLinks { get; } = new(apiRoutePrefix);
 
     public override Task EntityAddingAsync<TTemplate>(string id, string entityName, int entityVersion,
         BehaviorClass? ownerClass, BehaviorClass? parentClass, bool hasDefaultInstance)

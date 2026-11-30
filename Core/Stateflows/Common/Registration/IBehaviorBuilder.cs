@@ -2,7 +2,7 @@
 
 namespace Stateflows.Common.Registration
 {
-    /// <summary>Exposes the identity and version of a behavior being registered.</summary>
+    /// <summary>Exposes the identity, version, and host services of a behavior being registered.</summary>
     public interface IBehaviorBuilder
     {
         /// <summary>Gets the behavior class represented by this builder.</summary>

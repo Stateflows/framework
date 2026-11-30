@@ -59,9 +59,6 @@ public static class DependencyInjection
         return registrations;
     }
     
-    internal static string ApiRoutePrefix = string.Empty;
-    
-    
     /// <summary>
     /// Registers custom Minimal API endpoints scoped to a State Machine state.
     /// </summary>
@@ -76,7 +73,8 @@ public static class DependencyInjection
         var behaviorBuilder = (IBehaviorBuilder)stateBuilder;
         var stateMachineClass = behaviorBuilder.BehaviorClass;
         var stateName = ((IStateBuilderInfo)stateBuilder).Name;
-        GetCustomEndpointRegistrations(behaviorBuilder).StateMachines.Add(new(stateMachineClass, behaviorBuilder.BehaviorVersion, stateName, endpointsBuilder));
+        GetCustomEndpointRegistrations(behaviorBuilder).StateMachines.Add(
+            new(stateMachineClass, behaviorBuilder.BehaviorVersion, stateName, endpointsBuilder));
         
         return (TReturn)stateBuilder;
     }
@@ -127,7 +125,8 @@ public static class DependencyInjection
         var behaviorBuilder = (IBehaviorBuilder)structuredActivityBuilder;
         var activityClass = behaviorBuilder.BehaviorClass;
         var nodeName = ((INodeBuilder)structuredActivityBuilder).Name;
-        GetCustomEndpointRegistrations(behaviorBuilder).Activities.Add(new(activityClass, behaviorBuilder.BehaviorVersion, nodeName, endpointsBuilder));
+        GetCustomEndpointRegistrations(behaviorBuilder).Activities.Add(
+            new(activityClass, behaviorBuilder.BehaviorVersion, nodeName, endpointsBuilder));
 
         return (TReturn)structuredActivityBuilder;
     }
@@ -140,6 +139,8 @@ public static class DependencyInjection
     /// <remarks>
     /// The default prefix is <c>/stateflows</c>. Behavior definitions must be registered before mapping:
     /// mapping visits the registered definitions to discover events and custom endpoints.
+    /// Each call owns its prefix, interceptors, and HATEOAS links. Call this method multiple times
+    /// with distinct prefixes to expose independent API layers for the same behaviors.
     /// Endpoint conventions, including authorization, must be configured for the application's needs.
     /// Compatible version-specific routes are shared. With AddStateflowsMinimalAPIs service registration,
     /// different pipelines on the same method/path dispatch by instance version before binding and middleware.
@@ -152,8 +153,6 @@ public static class DependencyInjection
     /// </remarks>
     public static void MapStateflowsMinimalAPIsEndpoints(this IEndpointRouteBuilder builder, System.Action<IMinimalAPIsBuilder>? minimalAPIsBuilderAction = null)
     {
-        ApiRoutePrefix = "stateflows";
-
         var interceptors = GetInterceptors(builder, minimalAPIsBuilderAction, out var minimalAPIsBuilder);
 
         var interceptor = new Interceptor(interceptors)
@@ -161,9 +160,9 @@ public static class DependencyInjection
             ValidationSchemaMappers = new Dictionary<Type, System.Action<System.ComponentModel.DataAnnotations.ValidationAttribute, Microsoft.OpenApi.OpenApiSchema>>(minimalAPIsBuilder.ValidationSchemaMappers)
         };
         
-        var root = string.IsNullOrEmpty(ApiRoutePrefix)
+        var root = string.IsNullOrEmpty(minimalAPIsBuilder.ApiRoutePrefix)
             ? builder
-            : builder.MapGroup($"/{ApiRoutePrefix}");
+            : builder.MapGroup($"/{minimalAPIsBuilder.ApiRoutePrefix}");
 
         var route = "/classes";
         var method = HttpMethods.Get;
@@ -195,17 +194,18 @@ public static class DependencyInjection
                 }
             )
             .WithTags(nameof(Stateflows));
-            
+
             interceptor.AfterGetAllInstancesEndpointDefinition(method, route, endpointRouteBuilder);
         }
 
-        RegisterActionsApi(builder, interceptor, root);
+        var apiRoutePrefix = string.IsNullOrEmpty(minimalAPIsBuilder.ApiRoutePrefix)
+            ? string.Empty
+            : $"/{minimalAPIsBuilder.ApiRoutePrefix}";
 
-        RegisterActivitiesApi(builder, interceptor, root);
-
-        RegisterStateMachinesApi(builder, interceptor, root);
-
-        RegisterEntitiesApi(builder, interceptor, root);
+        RegisterActionsApi(builder, interceptor, root, apiRoutePrefix);
+        RegisterActivitiesApi(builder, interceptor, root, apiRoutePrefix);
+        RegisterStateMachinesApi(builder, interceptor, root, apiRoutePrefix);
+        RegisterEntitiesApi(builder, interceptor, root, apiRoutePrefix);
     }
 
     private static IResult GetClasses(IBehaviorClassesProvider provider, Interceptor interceptor, string? behaviorType = null)
@@ -265,7 +265,7 @@ public static class DependencyInjection
     }
 
     private static void RegisterActivitiesApi(IEndpointRouteBuilder builder, Interceptor interceptor,
-        IEndpointRouteBuilder root)
+        IEndpointRouteBuilder root, string apiRoutePrefix)
     {
         var activitiesRegister = builder.ServiceProvider.GetService<IActivitiesRegister>();
         if (activitiesRegister != null)
@@ -309,7 +309,8 @@ public static class DependencyInjection
                 root,
                 interceptor,
                 builder.ServiceProvider.GetRequiredService<ITypeMapper>(),
-                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>()
+                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>(),
+                apiRoutePrefix
             );
 
             activitiesRegister.VisitActivitiesAsync(visitor).GetAwaiter().GetResult();
@@ -323,7 +324,7 @@ public static class DependencyInjection
     }
 
     private static void RegisterActionsApi(IEndpointRouteBuilder builder, Interceptor interceptor,
-        IEndpointRouteBuilder root)
+        IEndpointRouteBuilder root, string apiRoutePrefix)
     {
         var actionsRegister = builder.ServiceProvider.GetService<IActionsRegister>();
         if (actionsRegister != null)
@@ -364,14 +365,14 @@ public static class DependencyInjection
             }
 
             var visitor = new ActionVisitor(root, interceptor, builder.ServiceProvider.GetRequiredService<ITypeMapper>(),
-                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>());
+                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>(), apiRoutePrefix);
 
             actionsRegister.VisitActionsAsync(visitor).GetAwaiter().GetResult();
         }
     }
 
     private static void RegisterStateMachinesApi(IEndpointRouteBuilder builder, Interceptor interceptor,
-        IEndpointRouteBuilder root)
+        IEndpointRouteBuilder root, string apiRoutePrefix)
     {
         var stateMachinesRegister = builder.ServiceProvider.GetService<IStateMachinesRegister>();
         if (stateMachinesRegister != null)
@@ -414,7 +415,8 @@ public static class DependencyInjection
             var visitor = new StateMachineVisitor(
                 root,
                 interceptor,
-                builder.ServiceProvider.GetRequiredService<ITypeMapper>()
+                builder.ServiceProvider.GetRequiredService<ITypeMapper>(),
+                apiRoutePrefix
             );
             
             stateMachinesRegister.VisitStateMachinesAsync(visitor).GetAwaiter().GetResult();
@@ -427,7 +429,7 @@ public static class DependencyInjection
     }
 
     private static void RegisterEntitiesApi(IEndpointRouteBuilder builder, Interceptor interceptor,
-        IEndpointRouteBuilder root)
+        IEndpointRouteBuilder root, string apiRoutePrefix)
     {
         var entitiesRegister = builder.ServiceProvider.GetService<IEntitiesRegister>();
         if (entitiesRegister == null)
@@ -473,7 +475,7 @@ public static class DependencyInjection
 
         var visitor = new EntityVisitor(root, interceptor,
                 builder.ServiceProvider.GetRequiredService<ITypeMapper>(),
-                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>());
+                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>(), apiRoutePrefix);
         entitiesRegister.VisitEntitiesAsync(visitor).GetAwaiter().GetResult();
         visitor.RegisterEndpoints();
     }

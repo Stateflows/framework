@@ -91,7 +91,7 @@ public abstract class BehaviorVisitor(
         }
 
         Triggers.Register(key, CurrentVersion, routeBuilder, behaviorClass,
-            this is IBehaviorClassVisitor visitor ? visitor.HateoasLinks : new(), Register,
+            this is IBehaviorClassVisitor visitor ? visitor.HateoasLinks : new HateoasLinksRegistry(string.Empty), Register,
             supportedStatuses ?? [BehaviorStatus.Initialized]);
     }
 }

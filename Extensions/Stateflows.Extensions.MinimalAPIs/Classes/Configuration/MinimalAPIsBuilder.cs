@@ -48,6 +48,8 @@ internal class MinimalAPIsBuilder(IServiceProvider serviceProvider) :
         return this;
     }
 
+    internal string ApiRoutePrefix { get; private set; } = "stateflows";
+
     private ConfigurationInterceptor Interceptor
     {
         get
@@ -82,7 +84,8 @@ internal class MinimalAPIsBuilder(IServiceProvider serviceProvider) :
 
     public IMinimalAPIsBuilder SetApiRoutePrefix(string apiRoutePrefix)
     {
-        DependencyInjection.ApiRoutePrefix = apiRoutePrefix;
+        ArgumentNullException.ThrowIfNull(apiRoutePrefix);
+        ApiRoutePrefix = apiRoutePrefix.Trim('/');
         return this;
     }
 

@@ -21,7 +21,7 @@ internal static class ActivityPinEndpoints
 
     internal static void RegisterPayloadPinEndpoint(this IEndpointRouteBuilder routes, Interceptor interceptor,
         PayloadDefinition definition, string activityName, bool input, bool hasDefaultInstance,
-        Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> links)
+        HateoasLinksRegistry links)
     {
         var segment = definition.Name.ToShortName().ToCamelCase();
         foreach (var isDefault in hasDefaultInstance ? new[] { false, true } : new[] { false })
@@ -80,7 +80,7 @@ internal static class ActivityPinEndpoints
     }
 
     internal static void RegisterInputPinEndpoint<TToken>(this IEndpointRouteBuilder routes, Interceptor interceptor,
-        string activityName, bool hasDefaultInstance, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> links)
+        string activityName, bool hasDefaultInstance, HateoasLinksRegistry links)
     {
         foreach (var isDefault in hasDefaultInstance ? new[] { false, true } : new[] { false })
         {
@@ -184,7 +184,7 @@ internal static class ActivityPinEndpoints
     }
 
     internal static void RegisterOutputPinEndpoint<TToken>(this IEndpointRouteBuilder routes, Interceptor interceptor,
-        string activityName, bool hasDefaultInstance, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> links)
+        string activityName, bool hasDefaultInstance, HateoasLinksRegistry links)
     {
         foreach (var isDefault in hasDefaultInstance ? new[] { false, true } : new[] { false })
         {
