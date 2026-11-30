@@ -78,12 +78,12 @@ payload response or `response.clrType` for a host-registered `JsonOptions.AddTyp
 Payload response names are resolved by the core when configuration completes.
 CLR names, assembly names and arbitrary type loading are never accepted in place of aliases.
 
-Every field requires a distinct, nonblank `name`. A missing or null `type` denotes an object
-and requires nested `fields`. Scalar fields cannot declare `fields`. `isCollection: true`
-creates a scalar or object collection. `enumValues` is required only for `Enum` and contains
+Every field requires a distinct, nonblank `name`. A missing or null `type` denotes a structured
+field and requires child `fields`. Scalar fields cannot declare `fields`. `isCollection: true`
+creates a scalar or structured collection. `enumValues` is required only for `Enum` and contains
 distinct, nonblank, case-sensitive strings. `validation` applies to the whole field;
-`itemValidation` is supported only on scalar collections (the core object-collection builder
-has no item-validation API). Nested fields can have their own validation.
+`itemValidation` is supported only on scalar collections (the core structured-collection builder
+has no item-validation API). Child fields can have their own validation.
 
 Definitions reject unknown properties at every DTO level, unknown field/validator types,
 invalid option shapes, duplicate field names and duplicate JSON properties at any depth.
@@ -123,9 +123,13 @@ for every field and collection item, leaving `Required` to enforce presence/non-
 ### Payload decoding
 
 Only declared fields are decoded; unknown fields are discarded recursively, including inside
-object arrays. Duplicate JSON properties are still rejected even in discarded data.
-Objects become core `PayloadValue` instances, and arrays become core collections.
+structured collections. Duplicate JSON properties are still rejected even in discarded data.
+Structured values become core `PayloadValue` instances, and arrays become core collections.
 There is no `$type` or other CLR metadata interpretation.
+
+The equivalent fluent payload API uses `AddStructuredField` for a structured field and
+`AddCollectionField` for a collection of structured values. Use `SetStructured` and
+`SetStructuredCollection` to construct their values.
 
 | Field types | JSON representation |
 | --- | --- |
@@ -139,7 +143,7 @@ There is no `$type` or other CLR metadata interpretation.
 | `DateOnly` | invariant `"yyyy-MM-dd"` string |
 | `TimeOnly` | invariant `"HH:mm:ss"` with optional fractional seconds (up to seven digits) |
 | `Binary` | canonical padded base64 string, no whitespace |
-| object / collection | JSON object / array respectively |
+| structured field / collection | JSON object / array respectively |
 
 Strings never coerce to numbers or booleans. Invalid payloads throw
 `System.Text.Json.JsonException` with the field path for conversion failures.

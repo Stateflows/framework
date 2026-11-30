@@ -29,7 +29,7 @@ internal class ResponseBody(SendResult result, IEnumerable<EventHolder> notifica
         => Metadata.Any();
 }
 
-internal class ResponseBody<TResponse>(RequestResult<TResponse> result, IEnumerable<EventHolder> notifications, IEnumerable<HateoasLink> links, IDictionary<string, object> metadata)
+internal class ResponseBody<TResponse>(RequestResult<TResponse> result, IEnumerable<EventHolder> notifications, IEnumerable<HateoasLink> links, IDictionary<string, object> metadata, bool includeDefaultResponse = false)
     : ResponseBody(result, notifications, links, metadata)
 {
     public new EventStatus Status { get; } = result.Status;
@@ -39,5 +39,5 @@ internal class ResponseBody<TResponse>(RequestResult<TResponse> result, IEnumera
     public TResponse Response { get; } = result.Response;
     
     public bool ShouldSerializeResponse()
-        => !EqualityComparer<TResponse>.Default.Equals(Response, default);
+        => includeDefaultResponse && result.HasResponse || !EqualityComparer<TResponse>.Default.Equals(Response, default);
 }

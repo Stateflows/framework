@@ -138,7 +138,7 @@ public sealed class FailedExecutionTests
             Func<Task<SendResult>> send = () => mode == FailureMode.Clear
                 ? behavior.SendAsync(new Reset())
                 : type == BehaviorType.Entity && mode != FailureMode.Execution
-                ? behavior.SendAsync(new FieldState<List<string>> { Name = "Items", Value = new List<string> { "changed" } })
+                ? behavior.SendAsync(new FieldState<string> { Name = "Items[0]", Value = "changed" })
                 : behavior.SendAsync(new Mutate());
 
             if (mode is FailureMode.Write or FailureMode.Clear)
@@ -365,7 +365,7 @@ public sealed class FailedExecutionTests
             .AddEntities(e => e.AddEntity<IRollbackEntity>("rollback", b => b
                 .AddDefaultInitializer(c =>
                 {
-                    c.Entity.Items = new List<string> { "initial" };
+                    c.Entity.Items.Add("initial");
                     probe.ThrowIfRequested();
                 })));
 
@@ -373,9 +373,8 @@ public sealed class FailedExecutionTests
 
     public interface IRollbackEntity
     {
-        // Settable, so the FieldState write in the rejected-write scenario changes state and reaches storage.
-        [Field(FieldAccess.Set)]
-        List<string> Items { get; set; }
+        [CollectionField(CollectionFieldAccess.Insert | CollectionFieldAccess.Update)]
+        IList<string> Items { get; }
 
         [Mutation]
         void Change(Mutate _)

@@ -46,7 +46,7 @@ namespace StateMachine.IntegrationTests.Tests
         public interface EntityWithList
         {
             [Field]
-            public List<string>? Messages { get; set; }
+            public IList<string>? Messages { get; set; }
     
             [Mutation]
             public void SetMessages(List<string> messages) => Messages = messages;

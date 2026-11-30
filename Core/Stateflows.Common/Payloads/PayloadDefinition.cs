@@ -10,11 +10,11 @@ namespace Stateflows.Common
     {
         /// <summary>Gets the field's registered name.</summary>
         public string Name { get; }
-        /// <summary>Gets the scalar type, or <see langword="null"/> for an object field.</summary>
+        /// <summary>Gets the scalar type, or <see langword="null"/> for a structured field.</summary>
         public FieldType? Type { get; }
         /// <summary>Gets whether this field contains a collection.</summary>
         public bool IsCollection { get; }
-        /// <summary>Gets the nested field definitions for an object or object-collection field.</summary>
+        /// <summary>Gets the child field definitions for a structured field or structured collection.</summary>
         public IReadOnlyDictionary<string, FieldDefinition> Fields { get; }
         /// <summary>Gets validation rules applied to the field value.</summary>
         public IReadOnlyList<ValidationAttribute> Validation { get; }
@@ -25,9 +25,9 @@ namespace Stateflows.Common
 
         /// <summary>Creates an immutable field schema.</summary>
         /// <param name="name">The field name.</param>
-        /// <param name="type">Scalar field type, or <see langword="null"/> for object fields.</param>
+        /// <param name="type">Scalar field type, or <see langword="null"/> for structured fields.</param>
         /// <param name="isCollection">Whether the field is a collection.</param>
-        /// <param name="fields">Nested field definitions for object fields.</param>
+        /// <param name="fields">Child field definitions for structured fields.</param>
         /// <param name="validation">Validation rules for the field.</param>
         /// <param name="itemValidation">Validation rules for collection items.</param>
         /// <param name="enumValues">Allowed values for enum fields.</param>

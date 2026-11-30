@@ -156,6 +156,18 @@ namespace Stateflows.Actions.Context.Classes
             IDictionary<string, EventHeader>? headers)
             => TrySetFieldAsync(Context.ContextOwnerId, entityName, fieldName, fieldValue, headers);
 
+        private Task<bool> TryDeleteFieldAsync(BehaviorId? behaviorId, string entityName, string fieldName, IDictionary<string, EventHeader>? headers)
+            => EntityOperations.DeleteFieldAsync(this, behaviorId, entityName, fieldName, headers);
+
+        Task<bool> IEntityOperations<IBehaviorContext>.TryDeleteFieldAsync(string entityName, string fieldName, IDictionary<string, EventHeader>? headers)
+            => TryDeleteFieldAsync(Id, entityName, fieldName, headers);
+
+        Task<bool> IEntityOperations<IParentBehaviorContext>.TryDeleteFieldAsync(string entityName, string fieldName, IDictionary<string, EventHeader>? headers)
+            => TryDeleteFieldAsync(Context.ContextParentId, entityName, fieldName, headers);
+
+        Task<bool> IEntityOperations<IOwnerBehaviorContext>.TryDeleteFieldAsync(string entityName, string fieldName, IDictionary<string, EventHeader>? headers)
+            => TryDeleteFieldAsync(Context.ContextOwnerId, entityName, fieldName, headers);
+
         private Task<(bool Success, T Field)> TryGetFieldAsync<T>(string entityName, string fieldName, BehaviorId? behaviorId, IDictionary<string, EventHeader>? headers)
             => EntityOperations.GetFieldAsync<T>(this, behaviorId, entityName, fieldName, headers);
 

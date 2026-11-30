@@ -8,7 +8,8 @@ namespace Stateflows.Entities;
 /// <summary>Inspects a registered entity definition to build structural integrations, rather than observing a live instance.</summary>
 /// <remarks>
 /// Callbacks are awaited serially: definition start, optional implementation type, fields,
-/// default initializers, event initializers, mutations, projections, and definition end.
+/// default initializers, event initializers, mutations, projections, queries, and definition end.
+/// Structured and collection callbacks follow the corresponding general field callback.
 /// Element identifiers describe the registered model, not an instance or delivery. Interpret
 /// them within the entity name and version; unchanged definitions retain their identifiers.
 /// Use <see cref="EntityVisitor"/> to override only selected callbacks.
@@ -48,6 +49,26 @@ public interface IEntityVisitor
     /// <param name="fieldAccess">The permitted external read and write operations.</param>
     /// <returns>A task completing when field metadata has been inspected.</returns>
     Task FieldAddedAsync<TTemplate, TField>(string fieldId, string entityName, int entityVersion, string fieldName, bool hasDefaultValue, TField defaultValue, bool isComputed, FieldAccess fieldAccess) where TTemplate : class;
+
+    /// <summary>Reports a structured field and its finite child definition graph.</summary>
+    Task StructuredFieldAddedAsync<TTemplate, TField>(string fieldId, string entityName, int entityVersion,
+        string fieldName, StructuredFieldDefinition definition) where TTemplate : class => Task.CompletedTask;
+
+    /// <summary>Reports a collection field's full access policy and element definition.</summary>
+    Task CollectionFieldAddedAsync<TTemplate, TCollection>(string fieldId, string entityName, int entityVersion,
+        string fieldName, CollectionFieldAccess access, CollectionFieldDefinition definition) where TTemplate : class => Task.CompletedTask;
+
+    /// <summary>Reports a query identified by its concrete query type.</summary>
+    /// <typeparam name="TTemplate">The entity template interface.</typeparam>
+    /// <typeparam name="TQuery">The registered query type, implementing exactly one query result contract.</typeparam>
+    /// <typeparam name="TResult">The query's result type.</typeparam>
+    /// <param name="queryId">The canonical identifier of the query type within the entity definition.</param>
+    /// <param name="entityName">The registered entity name.</param>
+    /// <param name="entityVersion">The registered definition version.</param>
+    /// <returns>A task completing when query metadata has been inspected.</returns>
+    Task QueryAddedAsync<TTemplate, TQuery, TResult>(string queryId, string entityName, int entityVersion)
+        where TTemplate : class
+        where TQuery : IQuery<TResult> => Task.CompletedTask;
 
     /// <summary>Reports a default initializer registration.</summary>
     /// <typeparam name="TTemplate">The entity template interface.</typeparam>

@@ -86,6 +86,8 @@ namespace Stateflows.Entities.Engine
                                 : EventStatus.NotInitialized;
                         }
 
+                        if (status == EventStatus.Invalid)
+                            execution.Persist = false;
                         return status;
                     }));
                 }

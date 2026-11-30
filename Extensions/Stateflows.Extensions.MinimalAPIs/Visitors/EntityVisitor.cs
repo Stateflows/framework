@@ -1,10 +1,15 @@
 using System.Reflection;
+using System.Runtime.ExceptionServices;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Net.Http.Headers;
+using Microsoft.OpenApi;
 using Stateflows.Common;
 using Stateflows.Common.Extensions;
 using Stateflows.Common.Interfaces;
@@ -36,7 +41,11 @@ internal class EntityVisitor(
         public Dictionary<string, System.Action> Initializers { get; } = new();
         public Dictionary<string, System.Action> Mutations { get; } = new();
         public Dictionary<Type, System.Action> Projections { get; } = new();
+        public Dictionary<Type, System.Action> Queries { get; } = new();
         public Dictionary<string, System.Action> Fields { get; } = new();
+        public Dictionary<string, System.Action> NestedFields { get; } = new();
+        public Dictionary<string, FieldAccess> FieldAccess { get; } = new();
+        public Dictionary<(string Field, string Method), IAuthorizeData[]> AggregateAuthorization { get; } = new();
     }
 
     private readonly Dictionary<string, EntityDefinition> definitions = new();
@@ -45,7 +54,9 @@ internal class EntityVisitor(
     public Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; } = new();
 
     // Runs after all configured interceptors, so it observes the final method and route of every entity endpoint.
-    private readonly Interceptor entityInterceptor = new([interceptor, new RouteConflictDetector()]);
+    private readonly RouteConflictDetector routeConflicts = new();
+    private Interceptor? cachedEntityInterceptor;
+    private Interceptor entityInterceptor => cachedEntityInterceptor ??= new([interceptor, routeConflicts]);
 
     public override Task EntityAddingAsync<TTemplate>(string id, string entityName, int entityVersion,
         BehaviorClass? ownerClass, BehaviorClass? parentClass, bool hasDefaultInstance)
@@ -137,11 +148,29 @@ internal class EntityVisitor(
         return Task.CompletedTask;
     }
 
+    public override Task QueryAddedAsync<TTemplate, TQuery, TResult>(string id, string entityName, int entityVersion)
+    {
+        if (IsCurrent(entityName, entityVersion) && IsMappable(typeof(TQuery)))
+        {
+            var methods = new[] { typeof(TTemplate) }.Concat(typeof(TTemplate).GetInterfaces())
+                .SelectMany(type => type.GetMethods())
+                .Where(method => method.IsDefined(typeof(QueryAttribute), true) &&
+                    method.ReturnType == typeof(TResult) &&
+                    method.GetParameters() is [var parameter] && parameter.ParameterType == typeof(TQuery))
+                .Distinct().ToArray();
+            if (!methods.Any(method => method.IsDefined(typeof(NoApiMappingAttribute), true)))
+                current!.Queries[typeof(TQuery)] = () =>
+                    RegisterQueryEndpoint<TQuery, TResult>(entityName, GetAccessorAuthorization(methods));
+        }
+        return Task.CompletedTask;
+    }
+
     public override Task FieldAddedAsync<TTemplate, TField>(string id, string entityName, int entityVersion, string fieldName,
         bool hasDefaultValue, TField defaultValue, bool computed, FieldAccess access)
     {
         if (IsCurrent(entityName, entityVersion))
         {
+            current!.FieldAccess[fieldName] = access;
             var properties = new[] { typeof(TTemplate) }.Concat(typeof(TTemplate).GetInterfaces())
                 .SelectMany(type => type.GetProperties())
                 .Where(property => property.Name == fieldName && property.PropertyType == typeof(TField))
@@ -157,21 +186,55 @@ internal class EntityVisitor(
                 property.SetMethod?.IsDefined(typeof(NoApiMappingAttribute), inherit: true) == true);
             var getterAuthorization = GetAccessorAuthorization(properties.Select(property => property.GetMethod));
             var setterAuthorization = GetAccessorAuthorization(properties.Select(property => property.SetMethod));
+            var definition = current!;
+            IAuthorizeData[] Authorization(IAuthorizeData[] accessor, string method)
+                => definition.AggregateAuthorization.TryGetValue((fieldName, method), out var nested)
+                    ? accessor.Concat(nested).ToArray() : accessor;
 
             current!.Fields[fieldName] = () =>
             {
                 if (mapGetter && access.HasFlag(FieldAccess.Get))
                 {
-                    RegisterFieldGetEndpoint<TField>(entityName, fieldName, getterAuthorization);
+                    RegisterFieldGetEndpoint<TField>(entityName, fieldName, Authorization(getterAuthorization, HttpMethods.Get));
                 }
 
                 if (mapSetter && access.HasFlag(FieldAccess.Set))
                 {
-                    RegisterFieldSetEndpoint<TField>(entityName, fieldName, setterAuthorization);
+                    RegisterFieldSetEndpoint<TField>(entityName, fieldName, Authorization(setterAuthorization, HttpMethods.Put));
+                }
+                if (mapSetter && access.HasFlag(FieldAccess.Delete))
+                {
+                    RegisterFieldDeleteEndpoint(entityName, fieldName, setterAuthorization);
                 }
             };
         }
 
+        return Task.CompletedTask;
+    }
+
+    public override Task StructuredFieldAddedAsync<TTemplate, TField>(string id, string entityName, int entityVersion,
+        string fieldName, StructuredFieldDefinition definition)
+    {
+        if (IsCurrent(entityName, entityVersion))
+        {
+            var currentAccess = current!.FieldAccess[fieldName];
+            current.AggregateAuthorization[(fieldName, HttpMethods.Get)] = EntityFieldRoutes.AggregateAuthorization(definition, null, HttpMethods.Get);
+            current.AggregateAuthorization[(fieldName, HttpMethods.Put)] = EntityFieldRoutes.AggregateAuthorization(definition, null, HttpMethods.Put);
+            current!.NestedFields[fieldName] = () => RegisterNestedFields(entityName,
+                new EntityFieldRoutes(typeof(TTemplate), fieldName, definition, null, currentAccess, CollectionFieldAccess.None));
+        }
+        return Task.CompletedTask;
+    }
+
+    public override Task CollectionFieldAddedAsync<TTemplate, TCollection>(string id, string entityName, int entityVersion,
+        string fieldName, CollectionFieldAccess access, CollectionFieldDefinition definition)
+    {
+        if (IsCurrent(entityName, entityVersion))
+        {
+            current!.AggregateAuthorization[(fieldName, HttpMethods.Get)] = EntityFieldRoutes.AggregateAuthorization(null, definition, HttpMethods.Get);
+            current!.NestedFields[fieldName] = () => RegisterNestedFields(entityName,
+                new EntityFieldRoutes(typeof(TTemplate), fieldName, null, definition, FieldAccess.None, access));
+        }
         return Task.CompletedTask;
     }
 
@@ -197,7 +260,9 @@ internal class EntityVisitor(
             foreach (var register in definition.Initializers.Values
                          .Concat(definition.Mutations.Values)
                          .Concat(definition.Projections.Values)
-                         .Concat(definition.Fields.Values))
+                         .Concat(definition.Queries.Values)
+                         .Concat(definition.Fields.Values)
+                         .Concat(definition.NestedFields.Values))
             {
                 register();
             }
@@ -424,6 +489,35 @@ internal class EntityVisitor(
         }
     }
 
+    private void RegisterQueryEndpoint<TQuery, TResult>(string entityName, IAuthorizeData[] authorization)
+        where TQuery : IQuery<TResult>
+    {
+        var behaviorClass = new EntityClass(entityName).BehaviorClass;
+        var method = HttpMethods.Post;
+        var route = GetRoute(entityName, $"/queries/{Utils.GetEventName<TQuery>()}");
+        if (!entityInterceptor.BeforeEventEndpointDefinition<TQuery>(behaviorClass, false, ref method, ref route))
+            return;
+
+        var handler = routeBuilder.MapMethods(route, [method], async (
+            HttpContext httpContext, string instance, IBehaviorLocator locator, RequestBody<TQuery> payload,
+            [FromQuery] bool implicitInitialization = false) =>
+        {
+            var (success, authorizationResult) = await Utils.AuthorizeEventAsync(typeof(TQuery), httpContext.RequestServices, httpContext);
+            if (!success)
+                return authorizationResult!;
+            if (!locator.TryLocateBehavior(new EntityClass(entityName).ToId(instance), out var behavior))
+                return Results.NotFound();
+            return await payload.RequestEndpointAsync<TQuery, TResult>(method, route, payload.Event, behavior,
+                implicitInitialization, HateoasLinks, httpContext, includeDefaultResponse: true, allowDefaultRequest: true);
+        }).WithTags($"{BehaviorType.Entity} {entityName}");
+        if (authorization.Length > 0)
+            handler.RequireAuthorization(authorization);
+        entityInterceptor.AfterEventEndpointDefinition<TQuery>(behaviorClass, false, method, route, handler);
+        HateoasLinks.AddLink(entityName,
+            new HateoasLink { Rel = $"queries/{Utils.GetEventName<TQuery>()}", Href = route, Method = method },
+            [BehaviorStatus.Initialized]);
+    }
+
     private void RegisterProjectionEndpoint<TProjection>(string entityName, bool streamable, IAuthorizeData[] authorization)
     {
         var projectionType = typeof(TProjection);
@@ -545,6 +639,149 @@ internal class EntityVisitor(
         return Results.Empty;
     }
 
+    private void RegisterFieldDeleteEndpoint(string entityName, string fieldName, IAuthorizeData[] authorization)
+    {
+        var behaviorClass = new EntityClass(entityName).BehaviorClass;
+        var method = HttpMethods.Delete;
+        var route = GetRoute(entityName, $"/{fieldName.ToCamelCase()}");
+        if (!entityInterceptor.BeforeEventEndpointDefinition<DeleteField>(behaviorClass, false, ref method, ref route))
+            return;
+
+        var handler = routeBuilder.MapMethods(route, [method], async (
+            HttpContext httpContext, string instance, IBehaviorLocator locator,
+            [FromQuery] bool implicitInitialization = true) =>
+        {
+            if (!locator.TryLocateBehavior(new EntityClass(entityName).ToId(instance), out var behavior))
+                return Results.NotFound();
+            return await new RequestBody().SendEndpointAsync(method, route, new DeleteField { Name = fieldName },
+                behavior, implicitInitialization, HateoasLinks, httpContext);
+        }).WithTags($"{BehaviorType.Entity} {entityName}");
+        if (authorization.Length > 0)
+            handler.RequireAuthorization(authorization);
+        entityInterceptor.AfterEventEndpointDefinition<DeleteField>(behaviorClass, false, method, route, handler);
+        HateoasLinks.AddLink(entityName, new HateoasLink { Rel = fieldName.ToCamelCase(), Href = route, Method = method },
+            [BehaviorStatus.Initialized]);
+    }
+
+    private static readonly MethodInfo RegisterNestedEndpointMethod = typeof(EntityVisitor)
+        .GetMethod(nameof(RegisterNestedEndpoint), BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    private void RegisterNestedFields(string entityName, EntityFieldRoutes routes)
+    {
+        foreach (var endpoint in routes.Operations())
+        {
+            try
+            {
+                RegisterNestedEndpointMethod.MakeGenericMethod(endpoint.Type).Invoke(this, [entityName, endpoint]);
+            }
+            catch (TargetInvocationException exception) when (exception.InnerException != null)
+            {
+                ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
+                throw;
+            }
+        }
+    }
+
+    private void RegisterNestedEndpoint<TField>(string entityName, EntityFieldRoutes.Endpoint endpoint)
+    {
+        var behaviorClass = new EntityClass(entityName).BehaviorClass;
+        var operation = endpoint.Method;
+        var method = endpoint.Method;
+        var route = GetRoute(entityName, endpoint.Route);
+        var enabled = operation switch
+        {
+            "GET" => entityInterceptor.BeforeEventEndpointDefinition<FieldStateRequest<TField>>(behaviorClass, false, ref method, ref route),
+            "PUT" => entityInterceptor.BeforeEventEndpointDefinition<FieldState<TField>>(behaviorClass, false, ref method, ref route),
+            "DELETE" => entityInterceptor.BeforeEventEndpointDefinition<DeleteField>(behaviorClass, false, ref method, ref route),
+            "POST" => entityInterceptor.BeforeEventEndpointDefinition<AppendField<TField>>(behaviorClass, false, ref method, ref route),
+            _ => false
+        };
+        if (!enabled) return;
+        var pattern = RoutePatternFactory.Parse(route);
+        foreach (var part in endpoint.Parts.Where(part => part.IsKey))
+            if (!pattern.PathSegments.Any(segment => segment.Parts is [RoutePatternParameterPart parameter] &&
+                parameter.Name == part.Name && !parameter.IsCatchAll && !parameter.IsOptional))
+                throw new InvalidOperationException($"Nested entity field endpoint route must retain the {{{part.Name}}} parameter as a path segment.");
+        if (pattern.Parameters.Any(parameter => parameter.IsCatchAll))
+            throw new InvalidOperationException("Nested entity field endpoint routes cannot use catch-all parameters.");
+
+        async Task<IResult> HandleAsync(HttpContext context, string instance, IBehaviorLocator locator,
+            bool implicitInitialization)
+        {
+            var fieldPath = endpoint.GetFieldPath(context, pattern);
+            if (fieldPath == null)
+                return Results.NotFound();
+            if (!locator.TryLocateBehavior(new EntityClass(entityName).ToId(instance), out var behavior))
+                return Results.NotFound();
+
+            if (operation == HttpMethods.Get)
+                return await new RequestBody().RequestEndpointAsync<FieldStateRequest<TField>, FieldState<TField>>(method, route,
+                    new FieldStateRequest<TField> { Name = fieldPath }, behavior, implicitInitialization, HateoasLinks, context);
+            if (operation == HttpMethods.Delete)
+                return (await new RequestBody().SendEndpointAsync(method, route, new DeleteField { Name = fieldPath },
+                    behavior, implicitInitialization, HateoasLinks, context))!;
+            if (!context.Request.HasJsonContentType())
+                return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
+            RequestBody<TField>? payload;
+            try
+            {
+                payload = EntityValue.ContainsFieldInterface(typeof(TField))
+                    ? await StructuredFieldRequestBody<TField>.ReadAsync(context)
+                    : await context.Request.ReadFromJsonAsync<RequestBody<TField>>(cancellationToken: context.RequestAborted);
+            }
+            catch (JsonException)
+            {
+                return Results.BadRequest();
+            }
+            if (payload == null) return Results.BadRequest();
+            if (operation == HttpMethods.Post)
+                return (await payload.SendEndpointAsync(method, route,
+                    new AppendField<TField> { Name = fieldPath, Value = payload.Event }, behavior,
+                    implicitInitialization, HateoasLinks, context))!;
+            return (await payload.SendEndpointAsync(method, route,
+                new FieldState<TField> { Name = fieldPath, Value = payload.Event }, behavior,
+                implicitInitialization, HateoasLinks, context))!;
+        }
+
+        var handler = routeBuilder.MapMethods(route, [method], (HttpContext context, string instance,
+            IBehaviorLocator locator, [FromQuery] bool? implicitInitialization = null) =>
+            HandleAsync(context, instance, locator, implicitInitialization ?? operation != HttpMethods.Get));
+        if (operation == HttpMethods.Put || operation == HttpMethods.Post)
+            handler.Accepts<RequestBody<TField>>("application/json");
+
+        handler.WithTags($"{BehaviorType.Entity} {entityName}");
+        if (endpoint.Parts.Any(part => part.IsKey))
+            handler.AddOpenApiOperationTransformer(async (operationDescription, context, cancellationToken) =>
+            {
+                operationDescription.Parameters ??= [];
+                foreach (var part in endpoint.Parts.Where(part => part.IsKey))
+                    operationDescription.Parameters.Add(new OpenApiParameter
+                    {
+                        Name = part.Name,
+                        In = ParameterLocation.Path,
+                        Required = true,
+                        Schema = await context.GetOrCreateSchemaAsync(part.KeyType ?? typeof(int), null, cancellationToken)
+                    });
+            });
+        if (endpoint.Authorization.Count > 0)
+            handler.RequireAuthorization(endpoint.Authorization.ToArray());
+        switch (operation)
+        {
+            case "GET":
+                entityInterceptor.AfterEventEndpointDefinition<FieldStateRequest<TField>>(behaviorClass, false, method, route, handler);
+                break;
+            case "PUT":
+                entityInterceptor.AfterEventEndpointDefinition<FieldState<TField>>(behaviorClass, false, method, route, handler);
+                break;
+            case "DELETE":
+                entityInterceptor.AfterEventEndpointDefinition<DeleteField>(behaviorClass, false, method, route, handler);
+                break;
+            case "POST":
+                entityInterceptor.AfterEventEndpointDefinition<AppendField<TField>>(behaviorClass, false, method, route, handler);
+                break;
+        }
+    }
+
     private void RegisterFieldGetEndpoint<TField>(string entityName, string fieldName, IAuthorizeData[] authorization)
     {
         var behaviorClass = new EntityClass(entityName).BehaviorClass;
@@ -600,7 +837,23 @@ internal class EntityVisitor(
             return;
         }
 
-        var routeHandlerBuilder = routeBuilder.MapMethods(
+        async Task<IResult> HandleAsync(HttpContext httpContext, string instance, IBehaviorLocator locator,
+            RequestBody<TField> payload, bool implicitInitialization)
+        {
+            if (!locator.TryLocateBehavior(new EntityClass(entityName).ToId(instance), out var behavior))
+                return Results.NotFound();
+
+            return await payload.SendEndpointAsync(method, route,
+                new FieldState<TField>() { Name = fieldName, Value = payload.Event }, behavior, implicitInitialization, HateoasLinks, httpContext);
+        }
+
+        var structured = EntityValue.ContainsFieldInterface(typeof(TField));
+        var routeHandlerBuilder = structured
+            ? routeBuilder.MapMethods(route, [method], async (
+                HttpContext httpContext, string instance, IBehaviorLocator locator, StructuredFieldRequestBody<TField> payload,
+                [FromQuery] bool implicitInitialization = true) =>
+                    await HandleAsync(httpContext, instance, locator, payload, implicitInitialization))
+            : routeBuilder.MapMethods(
                 route,
                 [method],
                 async (
@@ -609,18 +862,10 @@ internal class EntityVisitor(
                     IBehaviorLocator locator,
                     RequestBody<TField> payload,
                     [FromQuery] bool implicitInitialization = true
-                ) =>
-                {
-                    if (!locator.TryLocateBehavior(new EntityClass(entityName).ToId(instance), out var behavior))
-                    {
-                        return Results.NotFound();
-                    }
-
-                    return await payload.SendEndpointAsync(method, route,
-                        new FieldState<TField>() { Name = fieldName, Value = payload.Event }, behavior, implicitInitialization, HateoasLinks, httpContext);
-                }
-            )
-            .WithTags($"{BehaviorType.Entity} {entityName}");
+                ) => await HandleAsync(httpContext, instance, locator, payload, implicitInitialization));
+        if (structured)
+            routeHandlerBuilder.Accepts<RequestBody<TField>>("application/json");
+        routeHandlerBuilder.WithTags($"{BehaviorType.Entity} {entityName}");
 
         if (authorization.Length > 0)
         {
@@ -653,14 +898,14 @@ internal class EntityVisitor(
     private sealed class RouteConflictDetector : EndpointDefinitionInterceptor
     {
         private readonly Dictionary<string, string> routes = new(StringComparer.OrdinalIgnoreCase);
-
         private void Register(string method, string route, string description)
         {
-            var key = $"{method} {route}";
+            var normalizedRoute = Regex.Replace(route, @"(?<!\{)\{(\*{0,2})[^{}: ?=]+(?=[:?=}])", "{$1_");
+            var key = $"{method} {normalizedRoute}";
             if (routes.TryGetValue(key, out var existing))
             {
                 throw new InvalidOperationException(
-                    $"Stateflows Minimal APIs: endpoint {key} for {description} conflicts with endpoint for {existing}. Change the route of one of them using endpoint configuration or an interceptor.");
+                    $"Stateflows Minimal APIs: endpoint {method} {route} for {description} conflicts with endpoint for {existing}. Change the route of one of them using endpoint configuration or an interceptor.");
             }
 
             routes.Add(key, description);

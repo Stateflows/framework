@@ -11,6 +11,15 @@ namespace Stateflows.Entities.Registration.Builders
     {
         public IFieldBuilder<TTemplate, TField> SetAccess(FieldAccess fieldAccess)
         {
+            if (fieldAccess.HasFlag(FieldAccess.Delete))
+            {
+                EntityFieldSchema.ValidateDeletableProperty(fieldModel.Member);
+                if (fieldModel.IsComputed)
+                    throw new InvalidOperationException($"Computed field '{fieldModel.Name}' cannot be deleted.");
+            }
+            if (EntityValue.IsFieldInterface(typeof(TField)) && fieldAccess.HasFlag(FieldAccess.Set) &&
+                fieldModel.Member is System.Reflection.PropertyInfo { SetMethod: null })
+                throw new InvalidOperationException($"Structured field '{fieldModel.Name}' must be writable to allow Set access.");
             fieldModel.Access = fieldAccess;
             
             return this;
@@ -18,6 +27,10 @@ namespace Stateflows.Entities.Registration.Builders
 
         public void AddComputation(FieldComputation<TTemplate, TField> computation)
         {
+            if (fieldModel.Access.HasFlag(FieldAccess.Delete))
+                throw new InvalidOperationException($"Computed field '{fieldModel.Name}' cannot be deleted.");
+            if (EntityValue.IsFieldInterface(typeof(TField)))
+                throw new InvalidOperationException($"Structured field '{fieldModel.Name}' cannot have a computation.");
             if (fieldModel.Computation != null)
             {
                 throw new InvalidOperationException($"Field '{fieldModel.Name}' already has a computation registered");
@@ -54,6 +67,8 @@ namespace Stateflows.Entities.Registration.Builders
 
         public void AddDefaultValue(TField defaultValue)
         {
+            if (EntityValue.IsFieldInterface(typeof(TField)))
+                throw new InvalidOperationException($"Structured field '{fieldModel.Name}' cannot have a default value.");
             if (fieldModel.IsComputed)
             {
                 throw new InvalidOperationException($"Computed field '{fieldModel.Name}' cannot declare a default value.");

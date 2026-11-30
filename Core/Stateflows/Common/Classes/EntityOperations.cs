@@ -62,6 +62,20 @@ internal static class EntityOperations
         });
     }
 
+    public static Task<bool> DeleteFieldAsync(IBehaviorLocator locator, BehaviorId? owner, string name, string field, IDictionary<string, EventHeader>? headers)
+    {
+        var target = Target(owner, name);
+        var request = new DeleteField { Name = field };
+        return BehaviorObservation.EntityAsync(owner, target, name, EntityOperationKind.FieldWrite, request,
+            DefinitionId(target, $"field:{field}"), async () =>
+        {
+            if (!owner.HasValue) return false;
+            var deliveryHeaders = Prepare(owner.Value, headers);
+            return locator.TryLocateBehavior(target!.Value, out var entity) &&
+                (await entity.SendAsync(request, deliveryHeaders)).Status == EventStatus.Consumed;
+        });
+    }
+
     public static Task<(bool Success, T Projection)> GetProjectionAsync<T>(IBehaviorLocator locator, BehaviorId? owner, string name, IDictionary<string, EventHeader>? headers)
     {
         var target = Target(owner, name);

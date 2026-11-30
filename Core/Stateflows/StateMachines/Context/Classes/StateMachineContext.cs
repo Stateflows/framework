@@ -106,6 +106,18 @@ namespace Stateflows.StateMachines.Context.Classes
         Task<bool> IEntityOperations<IOwnerBehaviorContext>.TrySetFieldAsync<T>(string entityName, string fieldName, T fieldValue, IDictionary<string, EventHeader>? headers)
             => TrySetFieldAsync(Context.Context.ContextOwnerId, entityName, fieldName, fieldValue, headers);
 
+        private Task<bool> TryDeleteFieldAsync(BehaviorId? behaviorId, string entityName, string fieldName, IDictionary<string, EventHeader>? headers)
+            => EntityOperations.DeleteFieldAsync(this, behaviorId, entityName, fieldName, headers);
+
+        Task<bool> IEntityOperations<IBehaviorContext>.TryDeleteFieldAsync(string entityName, string fieldName, IDictionary<string, EventHeader>? headers)
+            => TryDeleteFieldAsync(Id, entityName, fieldName, headers);
+
+        Task<bool> IEntityOperations<IParentBehaviorContext>.TryDeleteFieldAsync(string entityName, string fieldName, IDictionary<string, EventHeader>? headers)
+            => TryDeleteFieldAsync(Context.Context.ContextParentId, entityName, fieldName, headers);
+
+        Task<bool> IEntityOperations<IOwnerBehaviorContext>.TryDeleteFieldAsync(string entityName, string fieldName, IDictionary<string, EventHeader>? headers)
+            => TryDeleteFieldAsync(Context.Context.ContextOwnerId, entityName, fieldName, headers);
+
         private Task<bool> TryMutateAsync<TMutationEvent>(BehaviorId? behaviorId, string entityName, TMutationEvent mutationEvent, IDictionary<string, EventHeader>? headers)
             => EntityOperations.MutateAsync(this, behaviorId, entityName, mutationEvent, headers);
         

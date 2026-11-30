@@ -19,10 +19,10 @@ namespace Stateflows.Payloads
             return Self;
         }
 
-        public TReturn AddObjectField(string fieldName, ObjectFieldBuildAction buildAction)
+        public TReturn AddStructuredField(string fieldName, StructuredFieldBuildAction buildAction)
         {
             ArgumentNullException.ThrowIfNull(buildAction);
-            var builder = new ObjectFieldBuilder();
+            var builder = new StructuredFieldBuilder();
             buildAction(builder);
             Fields.Add(fieldName, new FieldDefinition(fieldName, null, false, builder.Fields,
                 builder.Validation, [], []));
@@ -38,10 +38,10 @@ namespace Stateflows.Payloads
             return Self;
         }
 
-        public TReturn AddCollectionField(string fieldName, ObjectCollectionFieldBuildAction buildAction)
+        public TReturn AddCollectionField(string fieldName, StructuredCollectionFieldBuildAction buildAction)
         {
             ArgumentNullException.ThrowIfNull(buildAction);
-            var builder = new ObjectCollectionFieldBuilder();
+            var builder = new StructuredCollectionFieldBuilder();
             buildAction(builder);
             Fields.Add(fieldName, new FieldDefinition(fieldName, null, true, builder.Fields,
                 builder.Validation, [], []));
@@ -51,10 +51,10 @@ namespace Stateflows.Payloads
 
     internal sealed class PayloadBuilder : FieldsBuilder<IPayloadBuilder>, IPayloadBuilder;
 
-    internal sealed class ObjectFieldBuilder : FieldsBuilder<IObjectFieldBuilder>, IObjectFieldBuilder
+    internal sealed class StructuredFieldBuilder : FieldsBuilder<IStructuredFieldBuilder>, IStructuredFieldBuilder
     {
         internal readonly List<ValidationAttribute> Validation = [];
-        public IObjectFieldBuilder AddValidation(ValidationAttribute attribute)
+        public IStructuredFieldBuilder AddValidation(ValidationAttribute attribute)
         {
             ArgumentNullException.ThrowIfNull(attribute);
             Validation.Add(attribute);
@@ -62,10 +62,10 @@ namespace Stateflows.Payloads
         }
     }
 
-    internal sealed class ObjectCollectionFieldBuilder : FieldsBuilder<IObjectCollectionFieldBuilder>, IObjectCollectionFieldBuilder
+    internal sealed class StructuredCollectionFieldBuilder : FieldsBuilder<IStructuredCollectionFieldBuilder>, IStructuredCollectionFieldBuilder
     {
         internal readonly List<ValidationAttribute> Validation = [];
-        public IObjectCollectionFieldBuilder AddValidation(ValidationAttribute attribute)
+        public IStructuredCollectionFieldBuilder AddValidation(ValidationAttribute attribute)
         {
             ArgumentNullException.ThrowIfNull(attribute);
             Validation.Add(attribute);

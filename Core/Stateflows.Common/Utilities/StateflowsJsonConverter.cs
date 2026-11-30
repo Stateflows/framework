@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
+using Stateflows.Entities;
 
 namespace Stateflows.Common.Utilities
 {
@@ -17,24 +18,28 @@ namespace Stateflows.Common.Utilities
         {
             TypeNameHandling = TypeNameHandling.All,
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
-            ContractResolver = new CamelCasePropertyNamesContractResolver()
+            ContractResolver = new CamelCasePropertyNamesContractResolver(),
+            Converters = { new EntityValueJsonConverter() }
         };
 
         private static readonly JsonSerializerSettings PolymorphicSettings = new JsonSerializerSettings()
         {
             TypeNameHandling = TypeNameHandling.All,
-            ReferenceLoopHandling = ReferenceLoopHandling.Ignore
+            ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
+            Converters = { new EntityValueJsonConverter() }
         };
 
         private static readonly JsonSerializerSettings CamelSettings = new JsonSerializerSettings()
         {
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
-            ContractResolver = new CamelCasePropertyNamesContractResolver()
+            ContractResolver = new CamelCasePropertyNamesContractResolver(),
+            Converters = { new EntityValueJsonConverter() }
         };
 
         private static readonly JsonSerializerSettings Settings = new JsonSerializerSettings()
         {
-            ReferenceLoopHandling = ReferenceLoopHandling.Ignore
+            ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
+            Converters = { new EntityValueJsonConverter() }
         };
 
         /// <summary>Clones a reference value through a polymorphic JSON round trip.</summary>
@@ -44,7 +49,7 @@ namespace Stateflows.Common.Utilities
         [DebuggerStepThrough]
         public static T CloneObject<T>(T value)
             where T : class
-            => DeserializeObject(SerializePolymorphicObject(value)) as T;
+            => DeserializeObject<T>(SerializePolymorphicObject(value));
 
         /// <summary>Clones a value through a polymorphic JSON round trip.</summary>
         /// <typeparam name="T">The value type to return.</typeparam>
@@ -52,7 +57,7 @@ namespace Stateflows.Common.Utilities
         /// <returns>A deserialized value cast to the requested type.</returns>
         [DebuggerStepThrough]
         public static T Clone<T>(T value)
-            => (T)DeserializeObject(SerializePolymorphicObject(value));
+            => DeserializeObject<T>(SerializePolymorphicObject(value));
 
         /// <summary>
         /// Serializes an object to JSON including CLR type metadata.
@@ -104,7 +109,7 @@ namespace Stateflows.Common.Utilities
         [DebuggerStepThrough]
         public static object DeserializeObject(string value)
         {
-            return JsonConvert.DeserializeObject(value, null, PolymorphicSettings);
+            return RestoreEntityValue(JsonConvert.DeserializeObject(value, null, PolymorphicSettings));
         }
 
         /// <summary>
@@ -116,7 +121,8 @@ namespace Stateflows.Common.Utilities
         [DebuggerStepThrough]
         public static object DeserializeObject(string value, Type type)
         {
-            return JsonConvert.DeserializeObject(value, type, PolymorphicSettings);
+            var result = JsonConvert.DeserializeObject(value, type, PolymorphicSettings);
+            return type == typeof(object) ? RestoreEntityValue(result) : result;
         }
 
         /// <summary>
@@ -128,8 +134,14 @@ namespace Stateflows.Common.Utilities
         [DebuggerStepThrough]
         public static T DeserializeObject<T>(string value)
         {
-            return JsonConvert.DeserializeObject<T>(value, PolymorphicSettings);
+            var result = JsonConvert.DeserializeObject<T>(value, PolymorphicSettings);
+            return typeof(T) == typeof(object) ? (T)RestoreEntityValue(result) : result;
         }
+
+        private static object RestoreEntityValue(object value)
+            => value is EntityValueData data
+                ? EntityValue.Create(Type.GetType(data.InterfaceType, throwOnError: true)!, data, readOnly: false)
+                : value;
         
         /// <summary>Parses a JSON numeric token and converts its integer value to an enum.</summary>
         /// <typeparam name="T">The enum type represented by a 32-bit integer.</typeparam>

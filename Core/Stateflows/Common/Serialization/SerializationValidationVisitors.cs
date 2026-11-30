@@ -112,5 +112,48 @@ internal static class SerializationValidationVisitors
         public override Task ProjectionAddedAsync<TTemplate, TProjection>(string projectionId, string name,
             int version, PublishScope publishScope)
             => Add<TProjection>(types, name, version, "entity projection");
+        public override Task QueryAddedAsync<TTemplate, TQuery, TResult>(string queryId, string name, int version)
+        {
+            Add<TQuery>(types, name, version, "entity query parameter");
+            return Add<TResult>(types, name, version, "entity query result");
+        }
+
+        public override Task StructuredFieldAddedAsync<TTemplate, TField>(string fieldId, string name, int version,
+            string fieldName, StructuredFieldDefinition definition)
+        {
+            AddStructured(definition, name, version, fieldName);
+            return Task.CompletedTask;
+        }
+
+        public override Task CollectionFieldAddedAsync<TTemplate, TCollection>(string fieldId, string name, int version,
+            string fieldName, CollectionFieldAccess access, CollectionFieldDefinition definition)
+        {
+            AddCollection(definition, name, version, fieldName);
+            return Task.CompletedTask;
+        }
+
+        private void AddStructured(StructuredFieldDefinition definition, string name, int version, string path)
+        {
+            foreach (var field in definition.Fields)
+            {
+                var childPath = $"{path}.{field.Name}";
+                types.Add(field.ValueType, $"{name} v{version}: field {childPath}");
+                if (field.Structured != null)
+                    AddStructured(field.Structured, name, version, childPath);
+                if (field.Collection != null)
+                    AddCollection(field.Collection, name, version, childPath);
+            }
+        }
+
+        private void AddCollection(CollectionFieldDefinition definition, string name, int version, string path)
+        {
+            if (definition.KeyType != null)
+                types.Add(definition.KeyType, $"{name} v{version}: field {path} key");
+            types.Add(definition.ElementType, $"{name} v{version}: field {path} element");
+            if (definition.StructuredElement != null)
+                AddStructured(definition.StructuredElement, name, version, $"{path}[]");
+            if (definition.CollectionElement != null)
+                AddCollection(definition.CollectionElement, name, version, $"{path}[]");
+        }
     }
 }

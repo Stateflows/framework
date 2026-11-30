@@ -4,7 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 
-namespace Stateflows.Entities.Engine
+namespace Stateflows.Common.Utilities
 {
     internal static class DefaultInterfaceImplementationInvoker
     {

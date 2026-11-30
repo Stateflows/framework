@@ -197,6 +197,15 @@ public class JsonPayloadPersistence
         StringAssert.Contains(exception.Message, "$.children[0].value");
     }
 
+    [TestMethod]
+    public void StructuredFieldValidationUsesStructuredTerminology()
+    {
+        var exception = Assert.Throws<JsonException>(() => JsonPayloadDefinition.Parse(
+            """{"formatVersion":"1.0","name":"invalid","fields":[{"name":"address","fields":[],"itemValidation":[]}]}""",
+            new JsonOptions()));
+        StringAssert.Contains(exception.Message, "Structured fields do not support itemValidation.");
+    }
+
     private static void AssertValues(PayloadValue value, object expected)
     {
         AssertScalar(expected, value.Fields["value"]);

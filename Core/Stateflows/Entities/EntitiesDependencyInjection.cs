@@ -51,6 +51,8 @@ namespace Stateflows.Entities
                             registration.Model.Initializers.Select(pair => (pair.Key, pair.Value.InitializationEventType)));
                         ValidateEvents(stateflowsBuilder, registration.Name, "mutation",
                             registration.Model.Mutations.Select(pair => (pair.Key, pair.Value.MutationType)));
+                        foreach (var queryType in registration.Model.Queries.Keys)
+                            stateflowsBuilder.Payloads.RegisterClr(queryType);
                     }
                 }
             }

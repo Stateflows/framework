@@ -62,6 +62,22 @@ public interface IEntityOperations<TReturn>
         where TTemplate : class
         => TrySetFieldAsync<TFieldType>(Entity<TTemplate>.Name, fieldName, fieldValue, headers);
 
+    /// <summary>Clears a nullable field or removes a collection element from a related entity.</summary>
+    /// <param name="entityName">The registered entity name.</param>
+    /// <param name="fieldName">The field name or path.</param>
+    /// <param name="headers">Optional delivery headers.</param>
+    /// <returns><see langword="true"/> when the deletion is consumed.</returns>
+    Task<bool> TryDeleteFieldAsync(string entityName, string fieldName, IDictionary<string, EventHeader>? headers = null);
+
+    /// <summary>Clears a field or removes a collection element from the entity identified by its template type.</summary>
+    /// <typeparam name="TTemplate">The entity template type.</typeparam>
+    /// <param name="fieldName">The field name or path.</param>
+    /// <param name="headers">Optional delivery headers.</param>
+    /// <returns><see langword="true"/> when the deletion is consumed.</returns>
+    Task<bool> TryDeleteFieldAsync<TTemplate>(string fieldName, IDictionary<string, EventHeader>? headers = null)
+        where TTemplate : class
+        => TryDeleteFieldAsync(Entity<TTemplate>.Name, fieldName, headers);
+
     /// <summary>Reads a field from an entity by its registered name.</summary>
     /// <typeparam name="TFieldType">The expected field value type.</typeparam>
     /// <param name="entityName">The registered entity name.</param>
