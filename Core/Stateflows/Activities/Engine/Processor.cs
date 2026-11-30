@@ -41,7 +41,7 @@ namespace Stateflows.Activities.Engine
 
         internal bool HasBehaviorCalls(BehaviorId id)
             => register.Activities.Values.Any(graph => graph.Name == id.Name &&
-                graph.AllNodes.Values.Any(node => node.CallsBehavior));
+                graph.AllNodes.Values.Any(node => node.Type == NodeType.CallBehaviorAction));
 
         internal async Task<EventStatus> ProcessLocalEventAsync<TEvent>(
             BehaviorId id, EventHolder<TEvent> eventHolder, List<Exception> exceptions)
@@ -650,15 +650,16 @@ namespace Stateflows.Activities.Engine
         {
             using var executionScope = executor.Context.BeginEventExecution();
             executor.Context.SetEvent(eventHolder);
-            if (EventHeaderValues.Get<BehaviorCall>(eventHolder.Headers, BehaviorCall.HeaderName) is { } caller)
-                executor.Context.Caller = caller;
+            var caller = EventHeaderValues.Get<BehaviorCall>(eventHolder.Headers, BehaviorCall.HeaderName);
+            var callerAcquired = false;
+            var keepCaller = false;
             var streamedExecution = EventHeaderValues.Get<StreamedActivityExecution>(
                 eventHolder.Headers, EventHeaderNames.StreamedActivityExecution) != null;
             try
             {
                 var eventContext = new EventContext<TEvent>(executor.Context, executor.NodeScope);
 
-                return await executor.Inspector.ProcessEventAsync(eventContext, async () =>
+                var status = await executor.Inspector.ProcessEventAsync(eventContext, async () =>
                 {
                     var inputConsumedDuringInitialization = false;
                     var noImplicitInitialization = EventHeaderValues.IsEnabled(
@@ -666,6 +667,15 @@ namespace Stateflows.Activities.Engine
 
                     if (eventHolder.Payload is TokensInputEvent inputEvent && !executor.Graph.AcceptsInput(inputEvent.Tokens))
                         return EventStatus.Rejected;
+
+                    if (caller != null)
+                    {
+                        if (executor.Context.Finalized)
+                            return EventStatus.Rejected;
+                        if (!executor.Context.TrySetCaller(caller))
+                            return EventStatus.Rejected;
+                        callerAcquired = true;
+                    }
 
                     if (!executor.Initialized && !noImplicitInitialization)
                     {
@@ -725,9 +735,18 @@ namespace Stateflows.Activities.Engine
 
                     return result == EventStatus.Undelivered ? EventStatus.Failed : result;
                 });
+                keepCaller = status is EventStatus.Consumed or EventStatus.Initialized;
+                return status;
+            }
+            catch (ActivityCheckpointPauseException)
+            {
+                keepCaller = true;
+                throw;
             }
             finally
             {
+                if (callerAcquired && !keepCaller)
+                    executor.Context.ClearCaller(caller);
                 executor.Context.ClearEvent();
             }
         }

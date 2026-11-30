@@ -83,6 +83,27 @@ namespace Stateflows.Activities.Context.Classes
             }
         }
 
+        internal bool TrySetCaller(BehaviorCall caller)
+        {
+            lock (Context.Values)
+            {
+                if (Context.Values.TryGetValue(BehaviorCall.HeaderName, out var current) && current is BehaviorCall)
+                    return false;
+                Context.Values[BehaviorCall.HeaderName] = caller;
+                return true;
+            }
+        }
+
+        internal void ClearCaller(BehaviorCall caller)
+        {
+            lock (Context.Values)
+            {
+                if (Context.Values.TryGetValue(BehaviorCall.HeaderName, out var current) &&
+                    current is BehaviorCall active && active.CallId == caller.CallId && active.CallerId == caller.CallerId)
+                    Context.Values[BehaviorCall.HeaderName] = null;
+            }
+        }
+
         internal ActivityContinuationFrame GetInterleavedIdleFrame(string node, Guid threadId)
         {
             lock (Context.Values)

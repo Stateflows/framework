@@ -16,9 +16,12 @@ namespace Stateflows.Activities
     public static class StateMachineActionExtensions
     {
         [DebuggerHidden]
-        internal static Task RunStateActionAsync(string stateActionName, IStateActionContext context, string actionName)
+        internal static async Task RunStateActionAsync(string stateActionName, IStateActionContext context, string actionName,
+            BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector = null)
         {
-            if (!context.TryLocateAction(actionName, $"{context.Behavior.Id.Instance}:{new Random().Next()}", out var a))
+            var instance = await EmbeddedBehaviorInstanceId.SelectAsync(context.Behavior.Id.Instance,
+                new Random().Next().ToString(), context, instanceIdSelector);
+            if (!context.TryLocateAction(actionName, instance, out var a))
             {
                 throw new StateMachineRuntimeException($"On{stateActionName}Action '{actionName}' not found", context.Behavior.Id.BehaviorClass);
             }
@@ -39,11 +42,11 @@ namespace Stateflows.Activities
                 };
             BehaviorObservation.Dispatch(a.Id, delivery, () => _ = delivery.SendAsync(a, delivery.Headers));
 
-            return Task.CompletedTask;
         }
 
         [DebuggerHidden]
-        internal static Task<bool> RunDeferralGuardActionAsync<TEvent>(int guardIndex, IDeferralContext<TEvent> context, string actionName)
+        internal static async Task<bool> RunDeferralGuardActionAsync<TEvent>(int guardIndex, IDeferralContext<TEvent> context, string actionName,
+            BehaviorInstanceIdSelectorAsync<IDeferralContext<TEvent>> instanceIdSelector = null)
         {
             var deferralContext = (DeferralContext<TEvent>)context;
             var deferralGuardIdentifier = $"{deferralContext.State.Name}.{Event<TEvent>.Name}.{guardIndex.ToString()}.{actionName}";
@@ -52,10 +55,12 @@ namespace Stateflows.Activities
                 context.Headers, EventHeaderNames.TransitionGuardResponse);
             if (guardResponse != null && guardResponse.GuardIdentifier == deferralGuardIdentifier)
             {
-                return Task.FromResult(true);
+                return true;
             }
             
-            if (!context.TryLocateAction(actionName, $"{context.Behavior.Id.Instance}:{context.EventId}", out var a))
+            var instance = await EmbeddedBehaviorInstanceId.SelectAsync(context.Behavior.Id.Instance,
+                context.EventId.ToString(), context, instanceIdSelector);
+            if (!context.TryLocateAction(actionName, instance, out var a))
             {
                 throw new StateMachineRuntimeException($"GuardAction '{actionName}' not found", context.Behavior.Id.BehaviorClass);
             }
@@ -88,11 +93,12 @@ namespace Stateflows.Activities
             delivery.Headers = headers;
             BehaviorObservation.Dispatch(a.Id, delivery, () => _ = delivery.SendAsync(a, headers));
             
-            return Task.FromResult(false);
+            return false;
         }
 
         [DebuggerHidden]
-        internal static Task<bool> RunTransitionGuardActionAsync<TEvent>(int guardIndex, ITransitionContext<TEvent> context, string actionName)
+        internal static async Task<bool> RunTransitionGuardActionAsync<TEvent>(int guardIndex, ITransitionContext<TEvent> context, string actionName,
+            BehaviorInstanceIdSelectorAsync<ITransitionContext<TEvent>> instanceIdSelector = null)
         {
             var transitionContext = (TransitionContext<TEvent>)context;
             var edgeGuardIdentifier = $"{transitionContext.Edge.Identifier}.{guardIndex.ToString()}.{actionName}";
@@ -101,10 +107,12 @@ namespace Stateflows.Activities
                 context.Headers, EventHeaderNames.TransitionGuardResponse);
             if (guardResponse != null && guardResponse.GuardIdentifier == edgeGuardIdentifier)
             {
-                return Task.FromResult(true);
+                return true;
             }
             
-            if (!context.TryLocateAction(actionName, $"{context.Behavior.Id.Instance}:{context.EventId}", out var a))
+            var instance = await EmbeddedBehaviorInstanceId.SelectAsync(context.Behavior.Id.Instance,
+                context.EventId.ToString(), context, instanceIdSelector);
+            if (!context.TryLocateAction(actionName, instance, out var a))
             {
                 throw new StateMachineRuntimeException($"GuardAction '{actionName}' not found", context.Behavior.Id.BehaviorClass);
             }
@@ -140,13 +148,16 @@ namespace Stateflows.Activities
             delivery.Headers = headers;
             BehaviorObservation.Dispatch(a.Id, delivery, () => _ = delivery.SendAsync(a, headers));
             
-            return Task.FromResult(false);
+            return false;
         }
 
         [DebuggerHidden]
-        internal static Task RunEffectActionAsync<TEvent>(ITransitionContext<TEvent> context, string actionName)
+        internal static async Task RunEffectActionAsync<TEvent>(ITransitionContext<TEvent> context, string actionName,
+            BehaviorInstanceIdSelectorAsync<ITransitionContext<TEvent>> instanceIdSelector = null)
         {
-            if (!context.TryLocateAction(actionName, $"{context.Behavior.Id.Instance}:{context.EventId}", out var a))
+            var instance = await EmbeddedBehaviorInstanceId.SelectAsync(context.Behavior.Id.Instance,
+                context.EventId.ToString(), context, instanceIdSelector);
+            if (!context.TryLocateAction(actionName, instance, out var a))
             {
                 throw new StateMachineRuntimeException($"EffectAction '{actionName}' not found", context.Behavior.Id.BehaviorClass);
             }
@@ -169,7 +180,6 @@ namespace Stateflows.Activities
                 };
             BehaviorObservation.Dispatch(a.Id, delivery, () => _ = delivery.SendAsync(a, delivery.Headers));
 
-            return Task.CompletedTask;
         }
     }
 }

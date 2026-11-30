@@ -39,6 +39,7 @@ namespace Stateflows.Activities.Registration
             var namedNodeTypes = new NodeType[]
             {
                 NodeType.Action,
+                NodeType.CallBehaviorAction,
                 NodeType.Join,
                 NodeType.Merge,
                 NodeType.Fork,
@@ -224,13 +225,6 @@ namespace Stateflows.Activities.Registration
             PublishEventActionDelegateAsync<TEvent> actionAsync,
             PublishEventActionBuildAction buildAction = null
         )
-            => AddPublishEventAction<TEvent>(actionNodeName,
-                async c => new[] { await actionAsync(c) }.AsEnumerable(), buildAction);
-
-        internal BaseActivityBuilder AddPublishEventAction<TEvent>(
-            string actionNodeName,
-            Func<IActionContext, Task<IEnumerable<TEvent>>> actionAsync,
-            PublishEventActionBuildAction buildAction = null)
         {
             Node publicationNode = null;
             var result = AddNode(
@@ -537,8 +531,9 @@ namespace Stateflows.Activities.Registration
         public BaseActivityBuilder UseAction(string actionNodeName, OverridenActionBuildAction buildAction = null)
         {
             if (
-                !Node.Nodes.TryGetValue($"{NodeType.Action}:{Node.Name}:{actionNodeName}", out var node) ||
-                node.Type != NodeType.Action || 
+                (!Node.Nodes.TryGetValue($"{NodeType.Action}:{Node.Name}:{actionNodeName}", out var node) &&
+                 !Node.Nodes.TryGetValue($"{NodeType.CallBehaviorAction}:{Node.Name}:{actionNodeName}", out node)) ||
+                node.Type is not (NodeType.Action or NodeType.CallBehaviorAction) ||
                 node.OriginActivityName == null
             )
             {

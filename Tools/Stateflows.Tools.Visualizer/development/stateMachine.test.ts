@@ -1,10 +1,27 @@
 import { describe, expect, test } from 'vitest';
-import { fromAction, fromStateMachine, type StateMachineDefinition } from '../src/lib/adapters.js';
+import { fromAction, fromActivity, fromStateMachine, type StateMachineDefinition } from '../src/lib/adapters.js';
 import { dimensions, layoutDiagram } from '../src/lib/layout.js';
 import { sameBreakpointTarget, stateMachineView, transitionText, searchElements, triggerNames } from '../src/lib/stateMachine.js';
 import type { DiagramDocument, LayoutEdge, LayoutNode, Point } from '../src/lib/model.js';
 import { crossingIndicators, routeGeometry, routedPath, selectedTransitionStrokeWidth, transitionArrowLength } from '../src/lib/edgePath.js';
 import { refineTransitionRoutes, transitionLabelSize } from '../src/lib/transitionRouting.js';
+
+test('activity adapters retain behavior-call navigation and streaming output metadata', () => {
+  const diagram = fromActivity({
+    name: 'caller', version: 1, flows: [],
+    nodes: [
+      { id: 'call', name: 'agent', kind: 'CallBehaviorAction', parentId: null,
+        pinTokenType: null, eventName: null, options: 0, behaviorType: 'AIAgent',
+        behaviorName: 'embedded-agent', behaviorImplementation: 'DemoAgent', registeredForEmbedding: true },
+      { id: 'output', name: 'result', kind: 'OutputPin', parentId: null,
+        pinTokenType: 'AgenticMessage', eventName: null, options: 0, streamingOutput: true }
+    ]
+  });
+  expect(diagram.nodes[0].kind).toBe('CallBehaviorAction');
+  expect(diagram.nodes[0].embeddedBehavior).toEqual({ type: 'AIAgent', name: 'embedded-agent' });
+  expect(diagram.nodes[0].details).toContain('call / DemoAgent');
+  expect(diagram.nodes[1].details).toEqual(['AgenticMessage', 'streaming output']);
+});
 
 function routingScene(boxes: (Point & { id: string; width: number; height: number; parentId?: string })[], paths: Point[][], isLocal = true, label = '') {
   const bounds = new Map(boxes.map(box => [box.id, box]));

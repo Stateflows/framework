@@ -53,8 +53,7 @@ public sealed class ActivityStreamingContractTests
     {
         var probe = new ContractProbe();
         BehaviorId? childId = null;
-        await using var cluster = await ContractCluster.StartAsync(probe, activities => activities
-            .AddActivity("output-child", activity => activity
+        void BuildOutputChild(IActivityBuilder activity) => activity
                 .AddInputPin<int>(pin => pin.AddFlow("produce"))
                 .AddAction("produce", context =>
                 {
@@ -62,12 +61,14 @@ public sealed class ActivityStreamingContractTests
                     return Task.CompletedTask;
                 }, node => node.AddFlow<int, OutputPin<int>>().AddControlFlow("block"))
                 .AddOutputPin<int>(pin => pin.SetStreaming(streaming))
+                .AddPublishEventAction("x", async c => c.GetTokensOfType<object>())
                 .AddAction("block", async context =>
                 {
                     childId = context.Behavior.Id;
                     probe.Started("child").TrySetResult();
                     await probe.Gate("child").Task;
-                }))
+                });
+        await using var cluster = await ContractCluster.StartAsync(probe, activities => activities
             .AddActivity("output-caller", activity => activity
                 .AddInitial(node => node.AddControlFlow("input"))
                 .AddAction("input", context =>
@@ -80,7 +81,7 @@ public sealed class ActivityStreamingContractTests
                     probe.Started("caller").TrySetResult();
                     await probe.Gate("caller").Task;
                 })
-                .AddActivityBehavior("call", "output-child", node => node.AddFlow<int>("sink").AddControlFlow("done"))
+                .AddActivityBehavior("call", BuildOutputChild, node => node.AddFlow<int>("sink").AddControlFlow("done"))
                 .AddAction("sink", async context =>
                 {
                     probe.Record("output", string.Join(",", context.GetTokensOfType<int>()));

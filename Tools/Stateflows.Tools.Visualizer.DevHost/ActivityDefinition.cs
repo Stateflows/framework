@@ -11,7 +11,9 @@ public sealed record ActivityDefinition(
 /// <summary>A node whose identity can be correlated with runtime node contexts.</summary>
 public sealed record ActivityNodeDefinition(
     string Id, string Name, NodeType Kind, string? ParentId, string? PinTokenType, IReadOnlyList<string> PinTokenNames,
-    string? EventName, NodeOptions Options);
+    string? EventName, NodeOptions Options,
+    string? BehaviorType = null, string? BehaviorName = null, string? BehaviorImplementation = null,
+    bool RegisteredForEmbedding = false, bool StreamingOutput = false);
 
 /// <summary>A flow including its actual endpoints, token conversion, weight, and fallback semantics.</summary>
 public sealed record ActivityFlowDefinition(

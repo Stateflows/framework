@@ -33,7 +33,10 @@ namespace Stateflows.Activities.Models
         public TokenKey? PinKey => PinTokenType == null ? null : TokenKey.Of(PinTokenType, PinTokenNames);
         public bool IsOutputPin => PinTokenType != null && Type == NodeType.OutputPin;
         public bool StreamingOutput { get; set; }
-        internal bool CallsBehavior { get; set; }
+        internal BehaviorClass? EmbeddedBehaviorClass { get; set; }
+        internal Type EmbeddedBehaviorImplementationType { get; set; }
+        internal bool RegisteredForEmbedding { get; set; }
+        internal string EmbeddingIdentifier => $"{DefinitionIdentifier}/embedded-behavior";
         public PublishScope PublishScope { get; set; } = PublishScope.Self;
         public int TimeToLive { get; set; }
         public bool Retain { get; set; }

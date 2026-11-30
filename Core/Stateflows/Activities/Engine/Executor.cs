@@ -257,6 +257,7 @@ namespace Stateflows.Activities.Engine
         private static readonly NodeType[] CancellableTypes =
         [
             NodeType.Action,
+            NodeType.CallBehaviorAction,
             NodeType.Decision,
             NodeType.Fork,
             NodeType.Join,
@@ -1558,7 +1559,7 @@ namespace Stateflows.Activities.Engine
 
             bool activated;
             var behaviorResponse = false;
-            if (node.CallsBehavior)
+            if (node.Type == NodeType.CallBehaviorAction)
             {
                 lock (Context.PendingBehaviorCalls)
                 {
@@ -1804,7 +1805,7 @@ namespace Stateflows.Activities.Engine
                         var nodes = (
                             await Task.WhenAll(
                                 node.Edges
-                                    .Where(edge => edge.Target.Type == NodeType.OutputPin || node.CallsBehavior ||
+                                    .Where(edge => edge.Target.Type == NodeType.OutputPin || node.Type == NodeType.CallBehaviorAction ||
                                         outputTokens.Any(t => t is TokenHolder<ControlToken>))
                                     .Where(edge => outputTokens.Any(edge.SourceKey.Matches) || edge.Weight == 0)
                                     .OrderBy(edge => edge.IsElse)

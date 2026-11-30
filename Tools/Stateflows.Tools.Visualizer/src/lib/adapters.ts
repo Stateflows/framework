@@ -26,6 +26,8 @@ export interface ActivityDefinition {
   nodes: {
     id: string; name: string; kind: string; parentId: string | null;
     pinTokenType: string | null; eventName: string | null; options: number | string;
+    behaviorType?: string | null; behaviorName?: string | null; behaviorImplementation?: string | null;
+    registeredForEmbedding?: boolean; streamingOutput?: boolean;
   }[];
   flows: {
     id: string; sourceId: string; targetId: string; tokenType: string; targetTokenType: string;
@@ -119,7 +121,13 @@ export function fromActivity(definition: ActivityDefinition): DiagramDocument {
     name: definition.name, version: definition.version, family: 'activity',
     nodes: definition.nodes.map(node => ({
       id: node.id, label: node.name || node.kind, kind: node.kind, parentId: node.parentId ?? undefined,
-      details: [node.pinTokenType, node.eventName].filter((value): value is string => value !== null)
+      embeddedBehavior: node.behaviorType && node.behaviorName
+        ? { type: node.behaviorType, name: node.behaviorName } : undefined,
+      details: [node.pinTokenType, node.eventName,
+        node.behaviorType && node.behaviorName
+          ? `call / ${node.behaviorImplementation ?? node.behaviorName}` : null,
+        node.streamingOutput ? 'streaming output' : null
+      ].filter((value): value is string => value !== null)
     })),
     edges: definition.flows.map(flow => {
       const control = flow.tokenType.endsWith('ControlToken');

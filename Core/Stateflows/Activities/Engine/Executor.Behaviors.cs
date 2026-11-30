@@ -14,7 +14,8 @@ namespace Stateflows.Activities.Engine;
 
 internal partial class Executor
 {
-    internal async Task InvokeBehaviorAsync(ActionContext context, string behaviorType, string behaviorName)
+    internal async Task InvokeBehaviorAsync(ActionContext context, string behaviorType, string behaviorName,
+        BehaviorInstanceIdSelectorAsync<Stateflows.Activities.Context.Interfaces.IActionContext> instanceIdSelector)
     {
         var calls = Context.PendingBehaviorCalls;
         var output = Context.EventHolder?.BoxedPayload as BehaviorOutput;
@@ -42,18 +43,23 @@ internal partial class Executor
         }
 
         var id = Guid.NewGuid();
-        var behaviorId = new BehaviorId(behaviorType, behaviorName, $"{Context.Id.Instance}:{id:N}");
+        var instance = await EmbeddedBehaviorInstanceId.SelectAsync(Context.Id.Instance, id.ToString("N"),
+            context, instanceIdSelector);
+        var behaviorId = new BehaviorId(behaviorType, behaviorName, instance);
         var scope = context.NodeScope.ServiceProvider.CreateAsyncScope();
         var dispatched = false;
+        IBehavior behavior = null;
         try
         {
             var locator = scope.ServiceProvider.GetRequiredService<IBehaviorLocator>();
-            if (!locator.TryLocateBehavior(behaviorId, out var behavior))
+            if (!locator.TryLocateBehavior(behaviorId, out behavior))
                 throw new InvalidOperationException($"Embedded behavior '{behaviorId}' was not found.");
             lock (calls)
             {
                 if (calls.Any(call => call.NodeIdentifier == context.Node.Identifier && call.ThreadId == context.NodeScope.ThreadId))
                     throw new InvalidOperationException($"Node '{context.Node.Name}' already awaits behavior output in this scope.");
+                if (calls.Any(call => call.BehaviorId == behaviorId))
+                    throw new InvalidOperationException($"Embedded behavior '{behaviorId}' already has a pending call.");
                 calls.Add(new PendingBehaviorCall
                 {
                     Id = id,
@@ -85,7 +91,10 @@ internal partial class Executor
         finally
         {
             if (!dispatched)
+            {
+                behavior?.Dispose();
                 await scope.DisposeAsync();
+            }
         }
     }
 

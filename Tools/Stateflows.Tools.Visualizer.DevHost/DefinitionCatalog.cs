@@ -229,6 +229,7 @@ public sealed class DefinitionCatalog
         }
 
         private readonly Dictionary<(string Name, int Version), Parts> pending = [];
+        private readonly Dictionary<(string Name, int Version, string EmbeddingId), string> embeddingNodes = [];
 
         public override Task ActivityAddingAsync(string id, string name, int version, BehaviorClass? ownerClass = null,
             BehaviorClass? parentClass = null, bool hasDefaultInstance = false)
@@ -268,6 +269,32 @@ public sealed class DefinitionCatalog
 
         public override Task OutputPinAddedAsync<TToken>(string id, string name, int version, string? parentNodeId)
             => InputPinAddedAsync<TToken>(id, name, version, parentNodeId);
+
+        public override Task EmbeddedBehaviorAddedAsync(string embeddingId, string name, int version,
+            string nodeId, BehaviorClass behaviorClass, bool registeredForEmbedding)
+        {
+            embeddingNodes.Add((name, version, embeddingId), nodeId);
+            UpdateNode(nodeId, name, version, node => node with
+            {
+                BehaviorType = behaviorClass.Type,
+                BehaviorName = behaviorClass.Name,
+                RegisteredForEmbedding = registeredForEmbedding
+            });
+            return Task.CompletedTask;
+        }
+
+        public override Task EmbeddedBehaviorTypeAddedAsync<TImplementation>(string embeddingId, string name, int version)
+        {
+            UpdateNode(embeddingNodes[(name, version, embeddingId)], name, version,
+                node => node with { BehaviorImplementation = typeof(TImplementation).Name });
+            return Task.CompletedTask;
+        }
+
+        public override Task OutputPinConfigurationAddedAsync(string pinId, string name, int version, bool streaming)
+        {
+            UpdateNode(pinId, name, version, node => node with { StreamingOutput = streaming });
+            return Task.CompletedTask;
+        }
 
         public override Task TokenNamesDeclaredAsync(string id, string name, int version,
             TokenNamesDeclarationKind kind, IReadOnlyList<string> tokenNames)

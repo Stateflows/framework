@@ -37,6 +37,23 @@ public static class StateBuilderExtensions
     private static void AddTypedEvent<TAgent, TEvent>(IAIAgentBuilder builder)
         where TAgent : class, IEventConsumerAIAgent<TEvent>
         => builder.AddConsumedEvent<TEvent>(TAgent.FormatEventAsync);
+
+    internal static void ConfigureTypedAgent<TAgent>(IAIAgentBuilder builder)
+        where TAgent : class, IAIAgent
+    {
+        var consumedInterfaces = typeof(TAgent).GetInterfaces()
+            .Where(i => i.IsGenericType &&
+                (i.GetGenericTypeDefinition() == typeof(ITokenConsumerAIAgent<>) ||
+                 i.GetGenericTypeDefinition() == typeof(IEventConsumerAIAgent<>)));
+        foreach (var consumedInterface in consumedInterfaces)
+        {
+            var methodName = consumedInterface.GetGenericTypeDefinition() == typeof(ITokenConsumerAIAgent<>)
+                ? nameof(AddTypedToken)
+                : nameof(AddTypedEvent);
+            var method = typeof(StateBuilderExtensions).GetMethod(methodName, BindingFlags.Static | BindingFlags.NonPublic)!;
+            method.MakeGenericMethod(typeof(TAgent), consumedInterface.GetGenericArguments()[0]).Invoke(null, [builder]);
+        }
+    }
     
     public static IBehaviorStateBuilder AddDoAIAgent<TAIAgent>(this IStateBuilder stateBuilder, AIAgentBuildAction? buildAction = null)
         where TAIAgent : class, IAIAgent
@@ -46,28 +63,10 @@ public static class StateBuilderExtensions
         where TAIAgent : class, IAIAgent
         => stateBuilder.AddDoAction<AIAgentAction<TAIAgent>>(b =>
         {
-            var agentType = typeof(TAIAgent);
-            var consumedInterfaces = agentType
-                .GetInterfaces()
-                .Where(
-                    i => i.IsGenericType && (
-                        i.GetGenericTypeDefinition() == typeof(ITokenConsumerAIAgent<>) || 
-                        i.GetGenericTypeDefinition() == typeof(IEventConsumerAIAgent<>)
-                    )
-                )
-                .ToArray();
-    
             b.AddConfiguration((IStateMachineMetadataBuilder)stateBuilder);
             var agentBuilder = new AIAgentBuilder(b);
             buildAction?.Invoke(agentBuilder);
-            foreach (var consumedInterface in consumedInterfaces)
-            {
-                var methodName = consumedInterface.GetGenericTypeDefinition() == typeof(ITokenConsumerAIAgent<>)
-                    ? nameof(AddTypedToken)
-                    : nameof(AddTypedEvent);
-                var method = typeof(StateBuilderExtensions).GetMethod(methodName, BindingFlags.Static | BindingFlags.NonPublic)!;
-                method.MakeGenericMethod(typeof(TAIAgent), consumedInterface.GetGenericArguments()[0]).Invoke(null, [agentBuilder]);
-            }
+            ConfigureTypedAgent<TAIAgent>(agentBuilder);
             b.SetCustomBehaviorClassType(MAFBehaviorType.AIAgent);
         });
 

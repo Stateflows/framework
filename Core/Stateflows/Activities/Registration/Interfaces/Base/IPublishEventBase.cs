@@ -13,20 +13,17 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
     /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.2.1.12.-Publish-Event-Action-Node" />
     public interface IPublishEventBase<out TReturn>
     {
-        /// <summary>Adds an action node that creates and publishes an event.</summary>
+        /// <summary>Adds an action node that creates and publishes a batch of events.</summary>
         /// <typeparam name="TEvent">Event payload type accepted by this event action node.</typeparam>
         /// <param name="actionNodeName">Registered name of this node in its containing Activity scope.</param>
-        /// <param name="actionAsync">Asynchronous callback invoked when the node activates; it receives the node's action
-        /// context.</param>
+        /// <param name="actionAsync">Asynchronous callback that receives the node's action context and returns the
+        /// events to publish.</param>
         /// <param name="buildAction">Optional callback configuring the element selected by this registration method.
         /// </param>
         /// <returns>The current builder.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.2.1.12.-Publish-Event-Action-Node" />
         TReturn AddPublishEventAction<TEvent>(string actionNodeName, PublishEventActionDelegateAsync<TEvent> actionAsync, PublishEventActionBuildAction buildAction = null);
 
-        /// <summary>Adds an action node that creates and publishes multiple notifications.</summary>
-        TReturn AddPublishEventAction<TEvent>(string actionNodeName, Func<Context.Interfaces.IActionContext, Task<IEnumerable<TEvent>>> actionAsync, PublishEventActionBuildAction buildAction = null);
-        
         [DebuggerHidden]
         private static async Task<IEnumerable<TEvent>> GetPublishEventAction<TEvent, TPublishEventAction>(Context.Interfaces.IActionContext context)
             where TPublishEventAction : class, IPublishEventActionNode<TEvent>
@@ -45,7 +42,7 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
             }
         }
 
-        /// <summary>Adds an action node that creates and publishes an event.</summary>
+        /// <summary>Adds an action node that creates and publishes a batch of events.</summary>
         /// <typeparam name="TEvent">Event payload type accepted by this event action node.</typeparam>
         /// <typeparam name="TPublishEventAction">Typed node implementation implementing
         /// <see cref="IPublishEventActionNode&lt;TEvent&gt;" />.</typeparam>
@@ -58,7 +55,7 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
             where TPublishEventAction : class, IPublishEventActionNode<TEvent>
             => AddPublishEventAction<TEvent, TPublishEventAction>(ActivityNode<TPublishEventAction>.Name, buildAction);
 
-        /// <summary>Adds an action node that creates and publishes an event.</summary>
+        /// <summary>Adds an action node that creates and publishes a batch of events.</summary>
         /// <typeparam name="TEvent">Event payload type accepted by this event action node.</typeparam>
         /// <typeparam name="TPublishEventAction">Typed node implementation implementing
         /// <see cref="IPublishEventActionNode&lt;TEvent&gt;" />.</typeparam>

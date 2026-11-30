@@ -43,6 +43,14 @@ namespace Stateflows.Activities.Registration.Builders
             Graph = new Graph(name, version, stateflowsBuilder, ownerClass, parentClass);
         }
 
+        IActivityBuilder IActivityBehaviorBase<IActivityBuilder>.AddCallBehavior(string nodeName,
+            Func<IActionContext, Task> action, ActionBuildAction buildAction)
+            => AddNode(NodeType.CallBehaviorAction, nodeName, action, builder => buildAction?.Invoke(builder)) as IActivityBuilder;
+
+        IOverridenActivityBuilder IActivityBehaviorBase<IOverridenActivityBuilder>.AddCallBehavior(string nodeName,
+            Func<IActionContext, Task> action, ActionBuildAction buildAction)
+            => AddNode(NodeType.CallBehaviorAction, nodeName, action, builder => buildAction?.Invoke(builder)) as IOverridenActivityBuilder;
+
         public IActivityBuilder AddDefaultInitializer(Func<IActivityInitializationContext, Task<bool>> actionAsync)
         {
             Graph.DefaultInitializer = new Logic<ActivityPredicateAsync>(Constants.Initialize);
@@ -441,14 +449,6 @@ namespace Stateflows.Activities.Registration.Builders
             PublishEventActionDelegateAsync<TEvent> actionAsync,
             PublishEventActionBuildAction buildAction)
             => AddPublishEventAction<TEvent>(actionNodeName, actionAsync, buildAction) as IActivityBuilder;
-
-        IActivityBuilder IPublishEventBase<IActivityBuilder>.AddPublishEventAction<TEvent>(string actionNodeName,
-            Func<IActionContext, Task<IEnumerable<TEvent>>> actionAsync, PublishEventActionBuildAction buildAction)
-            => (IActivityBuilder)AddPublishEventAction(actionNodeName, actionAsync, buildAction);
-
-        IOverridenActivityBuilder IPublishEventBase<IOverridenActivityBuilder>.AddPublishEventAction<TEvent>(string actionNodeName,
-            Func<IActionContext, Task<IEnumerable<TEvent>>> actionAsync, PublishEventActionBuildAction buildAction)
-            => (IOverridenActivityBuilder)AddPublishEventAction(actionNodeName, actionAsync, buildAction);
 
         IOverridenActivityBuilder ISendEventOverrides<IOverridenActivityBuilder>.UseSendEventAction<TEvent>(string actionNodeName, OverridenSendEventActionBuildAction buildAction)
             => UseSendEventAction<TEvent>(actionNodeName, buildAction) as IOverridenActivityBuilder;

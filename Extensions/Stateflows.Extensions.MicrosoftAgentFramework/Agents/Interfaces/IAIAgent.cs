@@ -115,13 +115,4 @@ namespace Stateflows.MAF.AIAgents
     //    public static string GetName(Type aiAgentType) => State.GetName(typeof(AgenticState<>).MakeGenericType(aiAgentType));
     //}
     
-    /// <summary>Marker node type for an activity node that hosts a typed agent conversation.</summary>
-    /// <typeparam name="TAIAgent">The agent behavior type hosted by the activity node.</typeparam>
-    public sealed class AgenticActivity<TAIAgent> : IStructuredActivityNode
-        where TAIAgent : class, IAIAgent;
-    
-    //public static class AgenticActivity
-    //{
-    //    public static string GetName(Type aiAgentType) => State.GetName(typeof(AgenticActivity<>).MakeGenericType(aiAgentType));
-    //}
 }

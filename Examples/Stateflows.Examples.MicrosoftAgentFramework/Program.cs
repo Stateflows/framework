@@ -14,6 +14,8 @@ using Stateflows.MAF.AIAgents.Extensions;
 using Stateflows.StateMachines;
 
 var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+var activityResponses = 0;
+var activityCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var host = Host.CreateDefaultBuilder(args)
     .ConfigureServices(services => services.AddStateflows(stateflows => stateflows
         .AddLegacyRuntime()
@@ -40,8 +42,14 @@ var host = Host.CreateDefaultBuilder(args)
                 context.Output(context.Event);
                 return Task.CompletedTask;
             }, accept => accept.AddFlow<string>("agent"))
-            .AddAIAgentAction<DemoAgent>("agent", sessionBuildAction: session =>
-                session.SetSessionEntity(EntityScope.Parent, "conversation"))))))
+            .AddAIAgentBehavior<DemoAgent>("agent", node => node.AddFlow<AgenticMessage>("response"),
+                agent => agent.SetSessionEntity(EntityScope.Parent, "conversation"))
+            .AddAction("response", context =>
+            {
+                if (Interlocked.Increment(ref activityResponses) == 2)
+                    activityCompleted.TrySetResult();
+                return Task.CompletedTask;
+            })))))
     .Build();
 
 await host.StartAsync();
@@ -60,6 +68,7 @@ try
     await activity.SendAsync(new Initialize());
     await activity.SendAsync("Hello from an activity");
     await activity.SendAsync("Continue the conversation");
+    await activityCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10));
 }
 finally
 {

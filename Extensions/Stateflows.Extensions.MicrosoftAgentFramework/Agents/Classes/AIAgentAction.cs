@@ -1,6 +1,7 @@
 ﻿using Stateflows.Common;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Interfaces;
+using Stateflows.Common.Utilities;
 using Stateflows.Extensions.MicrosoftAgentFramework.AIAgents.Classes;
 using Stateflows.MAF.AIAgents.Registration;
 using System.Diagnostics;
@@ -197,13 +198,18 @@ internal class AIAgentAction(
 
         Debug.WriteLine($">>> agent: '{response.Text}'");
 
-        if (((IActionDelegateContext)executionContext).TryGetOwnerBehaviorContext(out var ownerBehaviorContext))
+        var messages = response.Messages.Select(AgenticMessage.FromChatMessage).ToArray();
+        if (EventHeaderValues.Get<BehaviorCall>(executionContext.Headers, BehaviorCall.HeaderName) != null)
         {
-            ownerBehaviorContext.PublishRange(response.Messages.Select(AgenticMessage.FromChatMessage).ToArray());
+            actionContext.OutputRange(messages);
+        }
+        else if (((IActionDelegateContext)executionContext).TryGetOwnerBehaviorContext(out var ownerBehaviorContext))
+        {
+            ownerBehaviorContext.PublishRange(messages);
         }
         else
         {
-            behaviorContext.PublishRange(response.Messages.Select(AgenticMessage.FromChatMessage).ToArray());
+            behaviorContext.PublishRange(messages);
         }
 
         var sessionData = await agent.SerializeSessionAsync(session, cancellationToken: cancellationToken);

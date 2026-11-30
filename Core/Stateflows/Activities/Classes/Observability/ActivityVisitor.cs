@@ -19,10 +19,16 @@ namespace Stateflows.Activities
         public virtual Task FinalizerAddedAsync(string finalizerId, string activityName, int activityVersion, int order) => Task.CompletedTask;
         public virtual Task FinalizerTypeAddedAsync<TFinalizer>(string finalizerId, string activityName, int activityVersion) where TFinalizer : class, IFinalizer => Task.CompletedTask;
         public virtual Task NodeAddedAsync(string nodeId, string activityName, int activityVersion, string nodeName, NodeType nodeType, string? parentNodeId) => Task.CompletedTask;
+        public virtual Task EmbeddedBehaviorAddedAsync(string embeddingId, string activityName, int activityVersion,
+            string nodeId, BehaviorClass behaviorClass, bool registeredForEmbedding) => Task.CompletedTask;
+        public virtual Task EmbeddedBehaviorTypeAddedAsync<TImplementation>(string embeddingId, string activityName,
+            int activityVersion) where TImplementation : class => Task.CompletedTask;
         public virtual Task NodeTypeAddedAsync<TNode>(string nodeId, string activityName, int activityVersion) where TNode : class, IActivityNode => Task.CompletedTask;
         public virtual Task NodeConfigurationAddedAsync(string nodeId, string activityName, int activityVersion, NodeOptions options, int chunkSize, int maxConcurrency, bool anchored, PublishScope publishScope, int timeToLive, bool retain) => Task.CompletedTask;
         public virtual Task InputPinAddedAsync<TToken>(string pinId, string activityName, int activityVersion, string? parentNodeId) => Task.CompletedTask;
         public virtual Task OutputPinAddedAsync<TToken>(string pinId, string activityName, int activityVersion, string? parentNodeId) => Task.CompletedTask;
+        public virtual Task OutputPinConfigurationAddedAsync(string pinId, string activityName, int activityVersion,
+            bool streaming) => Task.CompletedTask;
         public virtual Task AcceptEventNodeAddedAsync<TEvent>(string nodeId, string activityName, int activityVersion, IReadOnlyList<string> eventNames) => Task.CompletedTask;
         public virtual Task AcceptEventNodeTypeAddedAsync<TEvent, TNode>(string nodeId, string activityName, int activityVersion) where TNode : class, IAcceptEventActionNode<TEvent> => Task.CompletedTask;
         public virtual Task TimeEventNodeTypeAddedAsync<TNode>(string nodeId, string activityName, int activityVersion) where TNode : class, ITimeEventActionNode => Task.CompletedTask;

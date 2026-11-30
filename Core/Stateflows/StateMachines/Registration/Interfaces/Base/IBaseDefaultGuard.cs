@@ -6,6 +6,7 @@ using Stateflows.Actions;
 using Stateflows.Actions.Registration.Interfaces;
 using Stateflows.Activities;
 using Stateflows.Activities.Registration.Interfaces;
+using Stateflows.Common;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Interfaces;
 using Stateflows.Common.Registration.Builders;
@@ -89,6 +90,11 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         [DebuggerHidden]
         public TReturn AddGuardActivity<TActivity>(ActivityUtilsBuildAction buildAction = null)
             where TActivity : class, IActivity
+            => AddGuardActivity<TActivity>(buildAction, null);
+
+        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        public TReturn AddGuardActivity<TActivity>(ActivityUtilsBuildAction buildAction, BehaviorInstanceIdSelectorAsync<ITransitionContext<Completion>> instanceIdSelector)
+            where TActivity : class, IActivity
         {
             var edge = ((IEdgeBuilder)this).Edge;
             var vertex = edge.Source;
@@ -99,7 +105,7 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             var behaviorClass = new BehaviorClass(BehaviorType.Activity, activityName);
             if (this is GuardBuilder<Completion> guardExpression) guardExpression.RecordBehavior(typeof(TActivity), behaviorClass);
             else edge.Graph.RecordTransitionActionType(edge, Constants.Guard, edge.Guards.Actions.Count, typeof(TActivity), behavior: behaviorClass);
-            return AddGuard(c => StateMachineActivityExtensions.RunTransitionGuardActivityAsync(guardIndex, c, activityName));
+            return AddGuard(c => StateMachineActivityExtensions.RunTransitionGuardActivityAsync(guardIndex, c, activityName, instanceIdSelector));
         }
 
         /// <summary>Runs a new embedded Activity whenever this guard is evaluated.</summary>
@@ -108,6 +114,10 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         /// <returns>The current fluent builder with the activity guard registered.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddGuardActivity(ReactiveActivityBuildAction activityBuildAction)
+            => AddGuardActivity(activityBuildAction, null);
+
+        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        public TReturn AddGuardActivity(ReactiveActivityBuildAction activityBuildAction, BehaviorInstanceIdSelectorAsync<ITransitionContext<Completion>> instanceIdSelector)
         {
             var edge = ((IEdgeBuilder)this).Edge;
             var vertex = edge.Source;
@@ -118,7 +128,7 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             var behaviorClass = new BehaviorClass(BehaviorType.Activity, activityName);
             if (this is GuardBuilder<Completion> guardExpression) guardExpression.RecordBehavior(null, behaviorClass);
             else edge.Graph.RecordTransitionActionType(edge, Constants.Guard, edge.Guards.Actions.Count, null, behavior: behaviorClass);
-            return AddGuard(c => StateMachineActivityExtensions.RunTransitionGuardActivityAsync(guardIndex, c, activityName));
+            return AddGuard(c => StateMachineActivityExtensions.RunTransitionGuardActivityAsync(guardIndex, c, activityName, instanceIdSelector));
         }
 
         /// <summary>Runs a new embedded Action whenever this guard is evaluated.</summary>
@@ -131,6 +141,11 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         [DebuggerHidden]
         public TReturn AddGuardAction<TAction>(ActionBuildAction<TAction> buildAction = null)
             where TAction : class, IAction
+            => AddGuardAction<TAction>(buildAction, null);
+
+        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        public TReturn AddGuardAction<TAction>(ActionBuildAction<TAction> buildAction, BehaviorInstanceIdSelectorAsync<ITransitionContext<Completion>> instanceIdSelector)
+            where TAction : class, IAction
         {
             var edge = ((IEdgeBuilder)this).Edge;
             var vertex = edge.Source;
@@ -141,7 +156,7 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             var behaviorClass = new BehaviorClass(BehaviorType.Action, actionName);
             if (this is GuardBuilder<Completion> guardExpression) guardExpression.RecordBehavior(typeof(TAction), behaviorClass);
             else edge.Graph.RecordTransitionActionType(edge, Constants.Guard, edge.Guards.Actions.Count, typeof(TAction), behavior: behaviorClass);
-            return AddGuard(c => StateMachineActionExtensions.RunTransitionGuardActionAsync(guardIndex, c, actionName));
+            return AddGuard(c => StateMachineActionExtensions.RunTransitionGuardActionAsync(guardIndex, c, actionName, instanceIdSelector));
         }
 
         /// <summary>Runs a new embedded Action whenever this guard is evaluated.</summary>
@@ -152,6 +167,10 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         /// <returns>The current fluent builder with the action guard registered.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddGuardAction(ActionDelegateAsync actionDelegate, ActionBuildAction buildAction = null)
+            => AddGuardAction(actionDelegate, buildAction, null);
+
+        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        public TReturn AddGuardAction(ActionDelegateAsync actionDelegate, ActionBuildAction buildAction, BehaviorInstanceIdSelectorAsync<ITransitionContext<Completion>> instanceIdSelector)
         {
             var edge = ((IEdgeBuilder)this).Edge;
             var vertex = edge.Source;
@@ -162,7 +181,7 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             var behaviorClass = new BehaviorClass(BehaviorType.Action, actionName);
             if (this is GuardBuilder<Completion> guardExpression) guardExpression.RecordBehavior(null, behaviorClass);
             else edge.Graph.RecordTransitionActionType(edge, Constants.Guard, edge.Guards.Actions.Count, null, behavior: behaviorClass);
-            return AddGuard(c => StateMachineActionExtensions.RunTransitionGuardActionAsync(guardIndex, c, actionName));
+            return AddGuard(c => StateMachineActionExtensions.RunTransitionGuardActionAsync(guardIndex, c, actionName, instanceIdSelector));
         }
 
         /// <summary>Registers negated predicates for the current transition.</summary>

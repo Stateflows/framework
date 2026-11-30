@@ -606,8 +606,7 @@ internal sealed partial class BoundActivityDocument(
                         .MakeGenericMethod(eventType, binding.Type).Invoke(null, [child]);
                     callback(child);
                 });
-                var generate = CreateBoundDelegate(typeof(Func<,>).MakeGenericType(typeof(IActionContext),
-                        typeof(Task<>).MakeGenericType(typeof(IEnumerable<>).MakeGenericType(eventType))),
+                var generate = CreateBoundDelegate(typeof(PublishEventActionDelegateAsync<>).MakeGenericType(eventType),
                     nameof(GeneratePublishEvent), eventType, binding.Type, binding);
                 CallGenericInterface(parent, typeof(IPublishEventBase<>), "AddPublishEventAction",
                     [eventType], [name!, generate, actionCallback], methodParameterCount: 3);

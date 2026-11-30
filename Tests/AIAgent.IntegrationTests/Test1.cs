@@ -1,5 +1,6 @@
 ﻿using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Collections.Concurrent;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,6 +23,10 @@ namespace AIAgent.IntegrationTests;
 public sealed class AIAgentActionTests : StateflowsTestClass
 {
     private static readonly AIAgentId AIAgentActionId = new("agent", "instance-1");
+    private readonly ConcurrentQueue<AgenticMessage> activityMessages = new();
+    private readonly TaskCompletionSource activityFailure = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource activityCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int completedAgents;
     
     protected IAIAgentLocator AIAgentLocator => ServiceProvider.GetRequiredService<IAIAgentLocator>();
 
@@ -34,7 +39,10 @@ public sealed class AIAgentActionTests : StateflowsTestClass
 
     [TestCleanup]
     public override void Cleanup()
-        => base.Cleanup();
+    {
+        SharedTestAIAgent.Instance.ReleaseRun?.TrySetResult();
+        base.Cleanup();
+    }
 
     protected override void InitializeStateflows(IStateflowsBuilder builder)
         => builder.AddAIAgents(b => b
@@ -102,27 +110,161 @@ public sealed class AIAgentActionTests : StateflowsTestClass
                     context.Output(context.Event);
                     return Task.CompletedTask;
                 }, accept => accept.AddFlow<string>("agent"))
-                .AddAIAgentAction<TestBehaviorAgent>("agent", sessionBuildAction: session =>
-                    session.SetSessionEntity(EntityScope.Parent, "conversation")))
+                .AddAIAgentBehavior<TestBehaviorAgent>("agent", node => node.AddFlow<AgenticMessage>("sink"),
+                    agent => agent.SetSessionEntity(EntityScope.Parent, "conversation"))
+                .AddAction("sink", context =>
+                {
+                    foreach (var message in context.GetTokensOfType<AgenticMessage>())
+                        activityMessages.Enqueue(message);
+                    return Task.CompletedTask;
+                }))
                 .AddActivity("wrong-session-activity", activity => activity
                     .AddEntity<IWrongSessionEntity>("conversation")
                     .AddInitial(initial => initial.AddControlFlow("agent"))
-                    .AddAIAgentAction<TestBehaviorAgent>("agent", sessionBuildAction: session =>
-                        session.SetSessionEntity(EntityScope.Parent, "conversation"))));
+                    .AddAIAgentBehavior<TestBehaviorAgent>("agent", node =>
+                        node.AddExceptionHandler<InvalidOperationException>(_ =>
+                        {
+                            activityFailure.TrySetResult();
+                            return Task.CompletedTask;
+                        }), agent => agent.SetSessionEntity(EntityScope.Parent, "conversation")))
+                .AddActivity("factory-activity", activity => activity
+                    .AddInputPin<string>(pin => pin.AddFlow("agent"))
+                    .AddAIAgentBehavior("agent",
+                        (_, _) => Task.FromResult<Microsoft.Agents.AI.AIAgent>(SharedTestAIAgent.Instance),
+                        node => node.AddFlow<AgenticMessage>("sink"))
+                    .AddAction("sink", context =>
+                    {
+                        foreach (var message in context.GetTokensOfType<AgenticMessage>())
+                            activityMessages.Enqueue(message);
+                        return Task.CompletedTask;
+                    }))
+                .AddActivity("typed-input-activity", activity => activity
+                    .AddInputPin<FormattedToken>(pin => pin.AddFlow("agent"))
+                    .AddAIAgentBehavior<TypedConsumerAgent>("agent", node => node.AddControlFlow("done"))
+                    .AddAction("done", _ => { activityCompleted.TrySetResult(); return Task.CompletedTask; }))
+                .AddActivity("two-agent-activity", activity => activity
+                    .AddInputPin<string>(pin => pin.AddFlow("first").AddFlow("second"))
+                    .AddAIAgentBehavior<TestBehaviorAgent>("first", node => node.AddControlFlow("first-done"))
+                    .AddAIAgentBehavior<TestBehaviorAgent>("second", node => node.AddControlFlow("second-done"))
+                    .AddAction("first-done", _ => CompleteAgent())
+                    .AddAction("second-done", _ => CompleteAgent()))
+                .AddActivity("per-call-activity", activity => activity
+                    .AddInputPin<string>(pin => pin.AddFlow("agent"))
+                    .AddAIAgentBehavior<TestBehaviorAgent>("agent", node => node
+                        .AddFlow<AgenticMessage>("sink").AddControlFlow("done"))
+                    .AddAction("sink", context =>
+                    {
+                        foreach (var message in context.GetTokensOfType<AgenticMessage>())
+                            activityMessages.Enqueue(message);
+                        return Task.CompletedTask;
+                    })
+                    .AddAction("done", _ =>
+                    {
+                        activityCompleted.TrySetResult();
+                        return Task.CompletedTask;
+                    }))
+                .AddActivity("selected-agent-activity", activity => activity
+                    .AddInputPin<string>(pin => pin.AddFlow("agent"))
+                    .AddAIAgentBehavior<TestBehaviorAgent>("agent", node => node.AddFlow<AgenticMessage>("sink"),
+                        null, _ => Task.FromResult("conversation"))
+                    .AddAction("sink", context =>
+                    {
+                        foreach (var message in context.GetTokensOfType<AgenticMessage>())
+                            activityMessages.Enqueue(message);
+                        return Task.CompletedTask;
+                    })));
 
     [TestMethod]
     public async Task ActivityAgent_StoresAndRestoresSession()
     {
+        SharedTestAIAgent.Instance.ResponseText = "reply";
         var locator = ServiceProvider.GetRequiredService<IActivityLocator>();
         Assert.IsTrue(locator.TryLocateActivity(new ActivityId("session-activity", "instance"), out var activity));
         await activity.SendAsync(new Initialize());
         await activity.SendAsync("first");
-        await WaitForAsync(() => SharedTestAIAgent.Instance.SerializeSessionCalls >= 1);
+        await WaitForAsync(() => activityMessages.Count >= 1);
         await activity.SendAsync("second");
-        await WaitForAsync(() => SharedTestAIAgent.Instance.SerializeSessionCalls >= 2);
+        await WaitForAsync(() => activityMessages.Count >= 2);
 
         Assert.AreEqual(1, SharedTestAIAgent.Instance.DeserializeSessionCalls);
         Assert.AreSame(SharedTestAIAgent.Instance.LastDeserializedSession, SharedTestAIAgent.Instance.LastRunSession);
+        Assert.AreEqual(2, TestBehaviorAgent.BehaviorIds.Distinct().Count());
+        Assert.IsTrue(TestBehaviorAgent.BehaviorIds.All(id => id.BehaviorId.Type == MAFBehaviorType.AIAgent));
+        CollectionAssert.AreEqual(new[] { "reply", "reply" }, activityMessages.Select(message => message.ToChatMessage().Text).ToArray());
+    }
+
+    [TestMethod]
+    public async Task ActivityAgent_FactoryIsDefinedInline()
+    {
+        SharedTestAIAgent.Instance.ResponseText = "reply";
+        var locator = ServiceProvider.GetRequiredService<IActivityLocator>();
+        Assert.IsTrue(locator.TryLocateActivity(new ActivityId("factory-activity", "instance"), out var activity));
+        await activity.SendInputAsync("hello");
+        await WaitForAsync(() => activityMessages.Count == 1);
+        Assert.AreEqual("hello", SharedTestAIAgent.Instance.LastRunMessages.Single().Text);
+        Assert.AreEqual("reply", activityMessages.Single().ToChatMessage().Text);
+    }
+
+    [TestMethod]
+    public async Task ActivityAgent_TypedInputConsumerIsConfiguredInline()
+    {
+        var locator = ServiceProvider.GetRequiredService<IActivityLocator>();
+        Assert.IsTrue(locator.TryLocateActivity(new ActivityId("typed-input-activity", "instance"), out var activity));
+        await activity.SendInputAsync(new FormattedToken("hello"));
+        await activityCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.AreEqual("typed-token:hello", SharedTestAIAgent.Instance.LastRunMessages.Single().Text);
+    }
+
+    [TestMethod]
+    public async Task ActivityAgent_EachNodeRegistersItsOwnBehavior()
+    {
+        var locator = ServiceProvider.GetRequiredService<IActivityLocator>();
+        Assert.IsTrue(locator.TryLocateActivity(new ActivityId("two-agent-activity", "instance"), out var activity));
+        await activity.SendInputAsync("hello");
+        await activityCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.AreEqual(2, TestBehaviorAgent.BehaviorIds.Select(id => id.BehaviorId.Name).Distinct().Count());
+    }
+
+    private Task CompleteAgent()
+    {
+        if (Interlocked.Increment(ref completedAgents) == 2)
+            activityCompleted.TrySetResult();
+        return Task.CompletedTask;
+    }
+
+    [TestMethod]
+    public async Task ActivityAgent_VisitorReportsUserImplementationAndAgentClass()
+    {
+        var visitor = new AgentEmbeddingVisitor();
+        await ServiceProvider.GetRequiredService<IActivitiesRegister>().VisitActivitiesAsync(visitor);
+        Assert.AreEqual(MAFBehaviorType.AIAgent, visitor.Target.Type);
+        Assert.AreEqual(typeof(TestBehaviorAgent), visitor.Implementation);
+        Assert.IsTrue(visitor.Registered);
+    }
+
+    private sealed class AgentEmbeddingVisitor : ActivityVisitor
+    {
+        public BehaviorClass Target;
+        public Type? Implementation;
+        public bool Registered;
+
+        public override Task EmbeddedBehaviorAddedAsync(string id, string name, int version,
+            string nodeId, BehaviorClass target, bool registeredForEmbedding)
+        {
+            if (name == "per-call-activity")
+            {
+                Target = target;
+                Registered = registeredForEmbedding;
+            }
+            return Task.CompletedTask;
+        }
+
+        public override Task EmbeddedBehaviorTypeAddedAsync<TImplementation>(string id, string name, int version)
+        {
+            if (name == "per-call-activity")
+                Implementation = typeof(TImplementation);
+            return Task.CompletedTask;
+        }
     }
 
     [TestMethod]
@@ -130,9 +272,77 @@ public sealed class AIAgentActionTests : StateflowsTestClass
     {
         var locator = ServiceProvider.GetRequiredService<IActivityLocator>();
         Assert.IsTrue(locator.TryLocateActivity(new ActivityId("wrong-session-activity", "instance"), out var activity));
-        var result = await activity.SendAsync(new Initialize());
-        Assert.AreEqual(EventStatus.Failed, result.Status);
+        await activity.SendAsync(new Initialize());
+        await activityFailure.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.AreEqual(0, SharedTestAIAgent.Instance.RunCalls);
+    }
+
+    [TestMethod]
+    public async Task ActivityAgent_UsesFreshSessionForEachInvocationWithoutSharedEntity()
+    {
+        SharedTestAIAgent.Instance.ResponseText = "reply";
+        var locator = ServiceProvider.GetRequiredService<IActivityLocator>();
+        Assert.IsTrue(locator.TryLocateActivity(new ActivityId("per-call-activity", "instance"), out var activity));
+        await activity.SendInputAsync("first");
+        await WaitForAsync(() => activityMessages.Count == 1);
+        await activity.SendInputAsync("second");
+        await WaitForAsync(() => activityMessages.Count == 2);
+
+        Assert.AreEqual(0, SharedTestAIAgent.Instance.DeserializeSessionCalls);
+        Assert.AreEqual(2, TestBehaviorAgent.BehaviorIds.Distinct().Count());
+    }
+
+    [TestMethod]
+    public async Task ActivityAgent_SelectorReusesBehaviorAndItsSession()
+    {
+        SharedTestAIAgent.Instance.ResponseText = "reply";
+        var locator = ServiceProvider.GetRequiredService<IActivityLocator>();
+        Assert.IsTrue(locator.TryLocateActivity(new ActivityId("selected-agent-activity", "instance"), out var activity));
+        using (activity)
+        {
+            await activity.SendInputAsync("first");
+            await WaitForAsync(() => activityMessages.Count == 1);
+            await activity.SendInputAsync("second");
+            await WaitForAsync(() => activityMessages.Count == 2);
+        }
+
+        Assert.AreEqual(1, TestBehaviorAgent.BehaviorIds.Distinct().Count());
+        Assert.AreEqual("instance:conversation", TestBehaviorAgent.BehaviorIds.First().BehaviorId.Instance);
+        Assert.AreEqual(1, SharedTestAIAgent.Instance.DeserializeSessionCalls);
+    }
+
+    [TestMethod]
+    public async Task ActivityAgent_WaitsWithoutKeepingCallerBusyAndQueuesLaterInputs()
+    {
+        SharedTestAIAgent.Instance.ResponseText = "reply";
+        SharedTestAIAgent.Instance.EnteredRun = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        SharedTestAIAgent.Instance.ReleaseRun = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var locator = ServiceProvider.GetRequiredService<IActivityLocator>();
+        Assert.IsTrue(locator.TryLocateActivity(new ActivityId("per-call-activity", "instance"), out var activity));
+
+        await activity.SendInputAsync("first").WaitAsync(TimeSpan.FromSeconds(10));
+        await SharedTestAIAgent.Instance.EnteredRun.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.IsFalse(activityCompleted.Task.IsCompleted);
+        Assert.AreEqual(BehaviorStatus.Initialized,
+            (await activity.GetStatusAsync().WaitAsync(TimeSpan.FromSeconds(10))).Response.BehaviorStatus);
+        await activity.SendInputAsync("second").WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.AreEqual(1, SharedTestAIAgent.Instance.RunCalls);
+        Assert.IsEmpty(activityMessages);
+
+        SharedTestAIAgent.Instance.ReleaseRun.TrySetResult();
+        await WaitForAsync(() => activityMessages.Count == 2);
+        Assert.AreEqual(2, TestBehaviorAgent.BehaviorIds.Distinct().Count());
+        CollectionAssert.AreEqual(new[] { "first", "second" }, SharedTestAIAgent.Instance.ReceivedTexts.ToArray());
+    }
+
+    [TestMethod]
+    public async Task ActivityAgent_EmptyResponseStillCompletesInvocation()
+    {
+        var locator = ServiceProvider.GetRequiredService<IActivityLocator>();
+        Assert.IsTrue(locator.TryLocateActivity(new ActivityId("per-call-activity", "instance"), out var activity));
+        await activity.SendInputAsync("hello");
+        await activityCompleted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.IsEmpty(activityMessages);
     }
 
     [TestMethod]
@@ -370,6 +580,7 @@ public interface IWrongSessionEntity
 
 public sealed class TestBehaviorAgent : IAIAgent
 {
+    public static ConcurrentQueue<AIAgentId> BehaviorIds { get; } = new();
     public static bool CheckEntityOperations { get; set; }
     public static bool EntityOperationsChecked { get; set; }
     public string? Name => "test";
@@ -381,6 +592,7 @@ public sealed class TestBehaviorAgent : IAIAgent
 
     public async Task<Microsoft.Agents.AI.AIAgent> BuildAgentAsync(IAIAgentContext aiAgentContext, AITool[] frameworkTools)
     {
+        BehaviorIds.Enqueue(aiAgentContext.Id);
         SharedTestAIAgent.Instance.LastTools = frameworkTools;
         if (CheckEntityOperations)
         {
@@ -424,6 +636,10 @@ public sealed class SharedTestAIAgent : Microsoft.Agents.AI.AIAgent
     public AITool[] LastTools { get; set; } = [];
     public string? ToolNameToInvoke { get; set; }
     public string? ToolDescriptionToInvoke { get; set; }
+    public string? ResponseText { get; set; }
+    public TaskCompletionSource? EnteredRun { get; set; }
+    public TaskCompletionSource? ReleaseRun { get; set; }
+    public ConcurrentQueue<string> ReceivedTexts { get; } = new();
     public bool GuardReached { get; set; }
 
     public void Reset()
@@ -441,6 +657,11 @@ public sealed class SharedTestAIAgent : Microsoft.Agents.AI.AIAgent
         LastTools = [];
         ToolNameToInvoke = null;
         ToolDescriptionToInvoke = null;
+        ResponseText = null;
+        EnteredRun = null;
+        ReleaseRun = null;
+        ReceivedTexts.Clear();
+        TestBehaviorAgent.BehaviorIds.Clear();
         GuardReached = false;
     }
 
@@ -491,12 +712,20 @@ public sealed class SharedTestAIAgent : Microsoft.Agents.AI.AIAgent
     {
         RunCalls++;
         LastRunMessages = messages.ToArray();
+        ReceivedTexts.Enqueue(string.Join(" ", LastRunMessages.Select(message => message.Text)));
         LastRunSession = session;
+        if (EnteredRun != null && ReleaseRun != null && RunCalls == 1)
+        {
+            EnteredRun.TrySetResult();
+            await ReleaseRun.Task.WaitAsync(cancellationToken);
+        }
         if (ToolNameToInvoke is not null)
             await ((AIFunction)LastTools.Single(tool => tool.Name == ToolNameToInvoke)).InvokeAsync(new AIFunctionArguments(), cancellationToken);
         if (ToolDescriptionToInvoke is not null)
             await ((AIFunction)LastTools.Single(tool => tool.Description == ToolDescriptionToInvoke)).InvokeAsync(new AIFunctionArguments(), cancellationToken);
-        return new AgentResponse();
+        return ResponseText == null
+            ? new AgentResponse()
+            : new AgentResponse(new ChatMessage(ChatRole.Assistant, ResponseText));
     }
 
     private sealed class TestAgentSession : AgentSession;
