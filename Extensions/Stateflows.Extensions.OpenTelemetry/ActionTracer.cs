@@ -14,7 +14,7 @@ namespace Stateflows.Extensions.OpenTelemetry
 {
     /// <summary>Creates diagnostic activities for action event processing and failures.</summary>
     /// <param name="logger">The logger used to report action processing outcomes.</param>
-    public class ActionTracer(ILogger<ActivityTracer> logger) : IActionInterceptor, IActionExceptionHandler
+    public class ActionTracer(ILogger<ActivityTracer> logger) : global::Stateflows.Common.Classes.BehaviorInterceptor, IActionExceptionHandler
     {
         private bool Skip = false;
         
@@ -27,7 +27,7 @@ namespace Stateflows.Extensions.OpenTelemetry
         // { }
         
         /// <inheritdoc/>
-        public async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             Before(context);
 
@@ -50,7 +50,7 @@ namespace Stateflows.Extensions.OpenTelemetry
                 After(context, status);
             }
 
-            void Before(IEventContext<TEvent> context)
+            void Before(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context)
             {
                 var noTracing = context.Headers != null &&
                     EventHeaderValues.IsEnabled(context.Headers, EventHeaderNames.NoTracing);
@@ -86,7 +86,7 @@ namespace Stateflows.Extensions.OpenTelemetry
 
             }
 
-            void After(IEventContext<TEvent> context, EventStatus eventStatus)
+            void After(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, EventStatus eventStatus)
             {
                 if (!Skip)
                 {
@@ -100,7 +100,7 @@ namespace Stateflows.Extensions.OpenTelemetry
             }
         }
 
-        private void StopProcessingAction<TEvent>(IEventContext<TEvent> context, EventStatus eventStatus, Exception exception = null!)
+        private void StopProcessingAction<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, EventStatus eventStatus, Exception exception = null!)
         {
             if (exception == null!)
             {

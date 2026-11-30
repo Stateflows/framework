@@ -46,6 +46,8 @@ namespace Stateflows.Activities.Engine
         private readonly object crossingScopesLock = new();
         private readonly Dictionary<(Node Node, NodeScope Parent), NodeScope> crossingScopes = [];
         private readonly Dictionary<Node, Edge[]> ownedCrossingEdges;
+        private readonly object graphExecutionSync = new();
+        private int graphExecutions;
 
         private static NodeScope FindOwningScope(NodeScope scope, Node node)
         {
@@ -255,6 +257,7 @@ namespace Stateflows.Activities.Engine
         private static readonly NodeType[] CancellableTypes =
         [
             NodeType.Action,
+            NodeType.CallBehaviorAction,
             NodeType.Decision,
             NodeType.Fork,
             NodeType.Join,
@@ -340,36 +343,41 @@ namespace Stateflows.Activities.Engine
         }
 
         public IEnumerable<Node> GetActiveNodes()
-            => Context.ActiveNodes.Keys
-                .Select(nodeId => Graph.AllNodes[nodeId])
-                .OrderByDescending(node => node.Level)
-                .ToArray();
+        {
+            lock (Context.ActiveNodes)
+                return Context.ActiveNodes.Keys
+                    .Select(nodeId => Graph.AllNodes[nodeId])
+                    .OrderByDescending(node => node.Level)
+                    .ToArray();
+        }
         
         public Tree<Node> NodesTree { get; private set; } = null;
 
         private void RebuildNodesTree()
         {
-            NodesTree = new Tree<Node>();
+            var tree = new Tree<Node>();
+            var activeNodes = GetActiveNodes().ToArray();
             
-            if (Context.ActiveNodes.Any())
+            if (activeNodes.Length != 0)
             {
-                NodesTree.Root = new TreeNode<Node>(Graph);
+                tree.Root = new TreeNode<Node>(Graph);
             }
 
-            foreach (var node in Context.ActiveNodes.Keys.Select(nodeId => Graph.AllNodes[nodeId]))
+            foreach (var node in activeNodes)
             {
-                AddActiveBranch(node);
+                AddActiveBranch(tree, node);
             }
+            NodesTree = tree;
         }
 
-        private void AddActiveBranch(Node node)
+        private static void AddActiveBranch(Tree<Node> tree, Node node)
         {
-            if (node.Parent != null && !NodesTree.Contains(node.Parent))
+            if (node.Parent != null && !tree.Contains(node.Parent))
             {
-                AddActiveBranch(node.Parent);
+                AddActiveBranch(tree, node.Parent);
             }
             
-            NodesTree.AddTo(node, node.Parent);
+            tree.AddTo(node, node.Parent);
         }
 
         public IReadOnlyTree<string> GetNodesTree()
@@ -512,6 +520,9 @@ namespace Stateflows.Activities.Engine
                     }
 
                     var (_, outputTokens) = await ExecuteGraphAsync(input);
+                    HandleGuardRequest(outputTokens, eventHolder);
+                    if (eventHolder.Payload is IRequest<TokensOutput> request)
+                        request.Respond(new TokensOutput { Tokens = outputTokens.ToList() });
 
                     if (result == InitializationStatus.InitializedImplicitly)
                     {
@@ -545,11 +556,15 @@ namespace Stateflows.Activities.Engine
             {
                 lock (crossingScopesLock)
                     crossingScopes.Clear();
-                Context.ActiveNodes.Clear();
+                lock (Context.ActiveNodes)
+                    Context.ActiveNodes.Clear();
                 Context.FlowTokensCount.Clear();
                 Context.NodeTimeEvents.Clear();
                 Context.NodeThreads.Clear();
                 Context.OutputTokens.Clear();
+                Context.PendingBehaviorCalls.Clear();
+                Context.Caller = null;
+                Context.CallerOutput.Clear();
                 Context.Streams.Clear();
                 Context.Context.PendingTimeEvents.Clear();
                 Context.Context.PendingStartupEvents.Clear();
@@ -630,6 +645,8 @@ namespace Stateflows.Activities.Engine
 
             if (eventHolder.Payload is TokensInputEvent inputBatch && !Graph.AcceptsInput(inputBatch.Tokens))
                 return EventStatus.Rejected;
+            if (eventHolder.Payload is BehaviorOutput behaviorOutput)
+                return await ProcessBehaviorOutputAsync(behaviorOutput, eventHolder.SenderId);
 
             Node activeNode = null;
 
@@ -678,6 +695,8 @@ namespace Stateflows.Activities.Engine
 
         private async Task<(EventStatus, IEnumerable<TokenHolder>)> ExecuteGraphAsync(IEnumerable<TokenHolder> input = null, bool resume = false)
         {
+            lock (graphExecutionSync)
+                graphExecutions++;
             HandoffCoordinator coordinator = null;
             if (!resume && StreamedWorkHost != null && Context.IsCurrentCallStreamed == false)
             {
@@ -686,12 +705,49 @@ namespace Stateflows.Activities.Engine
             }
 
             (IEnumerable<TokenHolder> Output, bool Finalized) structure;
+            bool quiescent;
+            List<TokenHolder> returnedOutput = null;
+            BehaviorCall caller = null;
+            var succeeded = false;
             try
             {
                 structure = await DoExecuteStructuredNodeAsync(Graph, NodeScope, input, resume);
+                lock (graphExecutionSync)
+                {
+                    if (Context.Caller != null)
+                        Context.CallerOutput.AddRange(structure.Output.Where(token => token.PayloadType != typeof(ControlToken)));
+                }
+                succeeded = true;
+            }
+            catch (Exception exception) when (exception is not ActivityCheckpointPauseException)
+            {
+                BehaviorCall failedCaller;
+                lock (graphExecutionSync)
+                {
+                    failedCaller = Context.Caller;
+                    Context.Caller = null;
+                    Context.CallerOutput.Clear();
+                }
+                if (failedCaller != null)
+                {
+                    await BehaviorOutputDelivery.DispatchAsync(NodeScope.ServiceProvider.GetRequiredService<IBehaviorLocator>(),
+                        Context.Id, failedCaller, [], true, exception.Message);
+                }
+                throw;
             }
             finally
             {
+                lock (graphExecutionSync)
+                {
+                    quiescent = --graphExecutions == 0;
+                    if (succeeded && quiescent && Context.Caller != null)
+                    {
+                        caller = Context.Caller;
+                        Context.Caller = null;
+                        returnedOutput = Context.CallerOutput.ToList();
+                        Context.CallerOutput.Clear();
+                    }
+                }
                 if (coordinator != null)
                 {
                     handoffCoordinator.Value = null;
@@ -701,12 +757,17 @@ namespace Stateflows.Activities.Engine
 
             var (output, finalized) = structure;
 
-            if (finalized)
+            if (quiescent && Context.IsNodeCompleted(Graph, rootNodeScope))
             {
                 await DoFinalizeAsync(output);
             }
 
             output = output.Where(h => h.PayloadType != typeof(ControlToken)).ToList();
+            if (caller != null)
+            {
+                await BehaviorOutputDelivery.DispatchAsync(NodeScope.ServiceProvider.GetRequiredService<IBehaviorLocator>(),
+                    Context.Id, caller, returnedOutput, true);
+            }
             
             return (EventStatus.Consumed, output);
         }
@@ -832,8 +893,9 @@ namespace Stateflows.Activities.Engine
                 resume: resume
             );
 
-            var output = node.OutputPins
-                .SelectMany(pin => Context.TakeOutputTokens(pin.Identifier, nodeScope.ThreadId)).ToList();
+            var output = node.Type == NodeType.StructuredActivity && !finalized
+                ? new List<TokenHolder>()
+                : node.OutputPins.SelectMany(pin => Context.TakeOutputTokens(pin.Identifier, nodeScope.ThreadId)).ToList();
 
             if (node.ExceptionHandlers.Any())
             {
@@ -1430,7 +1492,7 @@ namespace Stateflows.Activities.Engine
                 }
                 else
                 {
-                    DoHandleOutput(exceptionContext);
+                    await DoHandleOutputAsync(exceptionContext);
                 }
 
                 ReportExceptionHandled(handlerOwner, exceptionName, exceptionContext.OutputTokens.Where(t => !(t is TokenHolder<ControlToken>)).ToArray(), Context);
@@ -1496,13 +1558,27 @@ namespace Stateflows.Activities.Engine
             }
 
             bool activated;
+            var behaviorResponse = false;
+            if (node.Type == NodeType.CallBehaviorAction)
+            {
+                lock (Context.PendingBehaviorCalls)
+                {
+                    var pending = Context.PendingBehaviorCalls.FirstOrDefault(call =>
+                        call.NodeIdentifier == node.Identifier && call.ThreadId == nodeScope.ThreadId);
+                    behaviorResponse = pending != null &&
+                        Context.EventHolder?.BoxedPayload is BehaviorOutput output && output.CallId == pending.Id;
+                    if (pending != null && !behaviorResponse)
+                        return;
+                }
+            }
 
             IEnumerable<TokenHolder> inputTokens;
             IEnumerable<Stream> streams;
 
             lock (GetLock(node))
             {
-                streams = Context.GetNodeStreams(node, nodeScope, node.Type != NodeType.OutputPin).ToArray();
+                streams = behaviorResponse ? [] :
+                    Context.GetNodeStreams(node, nodeScope, node.Type != NodeType.OutputPin).ToArray();
 
                 activated =
                     ( // initial node case
@@ -1591,7 +1667,7 @@ namespace Stateflows.Activities.Engine
             };
             using var invocationProvenance = Context.BeginInvocationProvenance(actionContext.IsStreamed);
 
-            var actuallyActivated = resumeFrame == null && !Context.ActiveNodes.Keys.Contains(node.Identifier);
+            var actuallyActivated = resumeFrame == null && !Context.IsNodeActive(node.Identifier);
             try
             {
                 if (actuallyActivated)
@@ -1663,6 +1739,11 @@ namespace Stateflows.Activities.Engine
                         throw;
                     }
 
+                    if (actionContext.AwaitingBehaviorOutput)
+                        return;
+                    if (behaviorResponse)
+                        Context.NodesToExecute.Remove(node);
+
                     if (InteractiveNodeTypes.Contains(node.Type))
                     {
                         var @event = Context.EventHolder;
@@ -1698,7 +1779,7 @@ namespace Stateflows.Activities.Engine
 
                     if (node.Type is NodeType.OutputPin or NodeType.ExceptionHandler)
                     {
-                        DoHandleOutput(actionContext);
+                        await DoHandleOutputAsync(actionContext);
                     }
                     else
                     {
@@ -1724,7 +1805,8 @@ namespace Stateflows.Activities.Engine
                         var nodes = (
                             await Task.WhenAll(
                                 node.Edges
-                                    .Where(edge => edge.Target.Type == NodeType.OutputPin || outputTokens.Any(t => t is TokenHolder<ControlToken>))
+                                    .Where(edge => edge.Target.Type == NodeType.OutputPin || node.Type == NodeType.CallBehaviorAction ||
+                                        outputTokens.Any(t => t is TokenHolder<ControlToken>))
                                     .Where(edge => outputTokens.Any(edge.SourceKey.Matches) || edge.Weight == 0)
                                     .OrderBy(edge => edge.IsElse)
                                     .Select(async edge =>
@@ -1750,6 +1832,9 @@ namespace Stateflows.Activities.Engine
                             .Select(group => HandleCrossingSuccessorAsync(group.First(), nodeScope)).ToArray();
                         nodes = nodes.Except(crossingNodes).ToArray();
                         await Task.WhenAll(crossingWork.Append(ExecuteSuccessorsAsync(nodes, nodeScope)));
+                        if (behaviorResponse && !actionContext.SuppressControlOutput &&
+                            Context.GetNodeStreams(node, nodeScope, activatedOnly: true).Any())
+                            await DoHandleNodeAsync(node, null, nodeScope.BaseNodeScope);
                     }
                 }
 
@@ -2012,8 +2097,23 @@ namespace Stateflows.Activities.Engine
             }
         }
 
-        internal void DoHandleOutput(ActionContext context)
+        internal async Task DoHandleOutputAsync(ActionContext context)
         {
+            if (context.Node.Parent is Graph && context.Node.Type == NodeType.OutputPin)
+            {
+                var tokens = context.OutputTokens.Where(token => token.PayloadType != typeof(ControlToken)).ToList();
+                if (Context.Caller != null && context.Node.StreamingOutput)
+                {
+                    await DeliverOutputAsync(tokens, false);
+                    return;
+                }
+                if (Context.Caller == null &&
+                    Context.ExecutionEventHolder?.BoxedPayload is not IRequest<TokensOutput> &&
+                    (Context.ExecutionEventHolder == null ||
+                        EventHeaderValues.Get<TransitionGuardRequest>(Context.ExecutionEventHolder.Headers,
+                            EventHeaderNames.TransitionGuardRequest) == null))
+                    return;
+            }
             var output = context.Context.GetOutputTokens(context.Node.Identifier, context.NodeScope.ThreadId);
             lock (output)
                 output.AddRange(context.OutputTokens);

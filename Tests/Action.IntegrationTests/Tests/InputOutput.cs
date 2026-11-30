@@ -1,6 +1,8 @@
 using StateMachine.IntegrationTests.Utils;
+using Microsoft.Extensions.DependencyInjection;
 using Stateflows.Actions;
 using Stateflows.Common;
+using Stateflows.Common.Classes;
 
 namespace Action.IntegrationTests.Tests;
 
@@ -10,6 +12,9 @@ public class InputOutput : StateflowsTestClass
     private int[] receivedNumbers = [];
     private string[] receivedLabels = [];
     private int executionCount;
+    private readonly OutputProbe outputProbe = new();
+    private readonly OutputProbe typeOutputProbe = new();
+    private readonly OutputProbe localOutputProbe = new();
 
     [TestInitialize]
     public override void Initialize()
@@ -17,6 +22,7 @@ public class InputOutput : StateflowsTestClass
         receivedNumbers = [];
         receivedLabels = [];
         executionCount = 0;
+        ServiceCollection.AddSingleton<IBehaviorInterceptor>(outputProbe);
         base.Initialize();
     }
 
@@ -34,11 +40,16 @@ public class InputOutput : StateflowsTestClass
                 context.Output(receivedNumbers.Sum());
                 context.Output("processed");
                 return Task.CompletedTask;
-            })
+            }, action => action.AddInterceptor(_ => localOutputProbe))
             .AddAction("variance", context =>
             {
                 OutputBase token = new OutputDerived();
                 context.Output(token);
+                return Task.CompletedTask;
+            })
+            .AddAction("null-output", context =>
+            {
+                context.Output<string?>(null);
                 return Task.CompletedTask;
             })
             .AddAction("empty", context => Task.CompletedTask)
@@ -46,7 +57,84 @@ public class InputOutput : StateflowsTestClass
             {
                 context.Output(42);
                 throw new InvalidOperationException("Execution failed after producing a token.");
-            }));
+            })
+            .AddInterceptor(_ => typeOutputProbe));
+
+    [TestMethod]
+    [DataRow("execute")]
+    [DataRow("initialize")]
+    [DataRow("event")]
+    public async Task InterceptorObservesEachOutputForEveryInvocationKind(string invocation)
+    {
+        using var action = LocateAction();
+        SendResult result = invocation switch
+        {
+            "execute" => await action.ExecuteAsync(),
+            "initialize" => await action.SendAsync(new Initialize()),
+            "event" => await action.SendAsync(10),
+            _ => throw new ArgumentOutOfRangeException(nameof(invocation))
+        };
+
+        Assert.AreEqual(EventStatus.Consumed, result.Status);
+        CollectionAssert.AreEqual(new[] { typeof(int), typeof(string) }, outputProbe.Tokens.Select(item => item.Type).ToArray());
+        CollectionAssert.AreEqual(new object[] { invocation == "event" ? 10 : 0, "processed" }, outputProbe.Tokens.Select(item => item.Token).ToArray());
+        Assert.IsTrue(outputProbe.Tokens.All(item => item.Behavior == action.Id));
+        CollectionAssert.AreEqual(outputProbe.Tokens.ToArray(), typeOutputProbe.Tokens.ToArray());
+        CollectionAssert.AreEqual(outputProbe.Tokens.ToArray(), localOutputProbe.Tokens.ToArray());
+    }
+
+    [TestMethod]
+    public async Task InterceptorReceivesDeclaredTokenTypeAndNoOutputForFailure()
+    {
+        using var variance = LocateAction("variance");
+        Assert.AreEqual(EventStatus.Consumed, (await variance.ExecuteAsync()).Status);
+        Assert.AreEqual(typeof(OutputBase), outputProbe.Tokens.Single().Type);
+        Assert.IsInstanceOfType<OutputDerived>(outputProbe.Tokens.Single().Token);
+        Assert.HasCount(1, typeOutputProbe.Tokens);
+        Assert.IsEmpty(localOutputProbe.Tokens);
+
+        outputProbe.Tokens.Clear();
+        using var nullOutput = LocateAction("null-output");
+        Assert.AreEqual(EventStatus.Consumed, (await nullOutput.ExecuteAsync()).Status);
+        Assert.AreEqual(typeof(string), outputProbe.Tokens.Single().Type);
+        Assert.IsNull(outputProbe.Tokens.Single().Token);
+
+        outputProbe.Tokens.Clear();
+        using var failed = LocateAction("failed");
+        Assert.AreEqual(EventStatus.Failed, (await failed.ExecuteAsync()).Status);
+        Assert.IsEmpty(outputProbe.Tokens);
+    }
+
+    [TestMethod]
+    [DataRow("global")]
+    [DataRow("type")]
+    [DataRow("local")]
+    public async Task OutputInterceptorFailureFailsExecution(string scope)
+    {
+        (scope switch
+        {
+            "global" => outputProbe,
+            "type" => typeOutputProbe,
+            "local" => localOutputProbe,
+            _ => throw new ArgumentOutOfRangeException(nameof(scope))
+        }).Fail = true;
+        using var action = LocateAction();
+        Assert.AreEqual(EventStatus.Failed, (await action.ExecuteAsync()).Status);
+    }
+
+    private sealed class OutputProbe : BehaviorInterceptor
+    {
+        public readonly List<(Type Type, object? Token, BehaviorId Behavior)> Tokens = [];
+        public bool Fail;
+
+        public override async Task TokenOutputAsync<TToken>(IBehaviorActionContext context, TToken token)
+        {
+            await Task.Yield();
+            if (Fail)
+                throw new InvalidOperationException("Output interception failed.");
+            Tokens.Add((typeof(TToken), token, context.Behavior.Id));
+        }
+    }
 
     [TestMethod]
     public async Task BuilderInputUnpacksMixedBatchAndReturnsOutput()
@@ -184,6 +272,7 @@ public class InputOutput : StateflowsTestClass
         var result = await action.ExecuteAsync();
 
         Assert.AreEqual(expectedStatus, result.Status);
+        Assert.IsEmpty(outputProbe.Tokens);
         if (expectedStatus == EventStatus.Consumed)
         {
             Assert.IsNotNull(result.Response);

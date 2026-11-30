@@ -1,16 +1,15 @@
 ﻿using System;
 using System.Threading.Tasks;
 using Stateflows.Common;
-using Stateflows.Common.Context.Classes;
 using Stateflows.Actions.Context.Interfaces;
 using Stateflows.Actions.Registration.Interfaces;
 using Stateflows.StateMachines;
 
 namespace Stateflows.Actions;
 
-internal class CompletionNotification : ActionInterceptor
+internal class CompletionNotification : global::Stateflows.Common.Classes.BehaviorInterceptor
 {
-    public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+    public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
     {
         var status = EventStatus.Failed;
         try
@@ -21,12 +20,10 @@ internal class CompletionNotification : ActionInterceptor
         {
             if (status == EventStatus.Consumed)
             {
-                var stateflowsContext = ((BaseContext)context).Context;
                 if (
-                    stateflowsContext.ContextParentId != null &&
-                    stateflowsContext.ContextParentId.Value.Type == BehaviorType.StateMachine &&
                     status is EventStatus.Consumed or EventStatus.Initialized &&
-                    context.TryGetParentBehaviorContext(out var parentBehaviorContext)
+                    context.TryGetParentBehaviorContext(out var parentBehaviorContext) &&
+                    parentBehaviorContext.Id.Type == BehaviorType.StateMachine
                 )
                 {
                     await parentBehaviorContext.DispatchAsync(new Completion());

@@ -15,7 +15,7 @@ namespace Stateflows.Extensions.OpenTelemetry
 {
     /// <summary>Creates diagnostic activities for activity, node, and flow execution callbacks.</summary>
     /// <param name="logger">The logger used to report activity processing outcomes.</param>
-    public class ActivityTracer(ILogger<ActivityTracer> logger) : IActivityObserver, IActivityInterceptor, IActivityExceptionHandler
+    public class ActivityTracer(ILogger<ActivityTracer> logger) : global::Stateflows.Common.Classes.BehaviorInterceptor, IActivityObserver, IActivityExceptionHandler
     {
         public Task OnActionAsync(IActivityActionObservationContext context, Func<Task> next) => next();
         public Task OnPredicateAsync(IActivityPredicateObservationContext predicateContext, Func<Task<bool>> next) => next();
@@ -24,7 +24,7 @@ namespace Stateflows.Extensions.OpenTelemetry
 
         private TracingActivity? EventProcessingActivity;
         /// <inheritdoc/>
-        public async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             Before(context);
 
@@ -47,7 +47,7 @@ namespace Stateflows.Extensions.OpenTelemetry
                 After(context, status);
             }
 
-            void Before(IEventContext<TEvent> context)
+            void Before(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context)
             {
                 var noTracing = context.Headers != null &&
                     EventHeaderValues.IsEnabled(context.Headers, EventHeaderNames.NoTracing);
@@ -83,7 +83,7 @@ namespace Stateflows.Extensions.OpenTelemetry
 
             }
 
-            void After(IEventContext<TEvent> context, EventStatus eventStatus)
+            void After(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, EventStatus eventStatus)
             {
                 lock (ExecutionActivities)
                 {

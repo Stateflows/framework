@@ -46,8 +46,87 @@ public sealed class ActivityStreamingContractTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     [Timeout(60_000)]
-    public async Task TypedPinAdmissionRejectsWholeUnsupportedBatchesAndPreservesStreamedOutputs()
+    public async Task EmbeddedOutputsResumeCallerUsingSystemStream(bool streaming)
+    {
+        var probe = new ContractProbe();
+        BehaviorId? childId = null;
+        void BuildOutputChild(IActivityBuilder activity) => activity
+                .AddInputPin<int>(pin => pin.AddFlow("produce"))
+                .AddAction("produce", context =>
+                {
+                    context.PassTokensOfTypeOn<int>();
+                    return Task.CompletedTask;
+                }, node => node.AddFlow<int, OutputPin<int>>().AddControlFlow("block"))
+                .AddOutputPin<int>(pin => pin.SetStreaming(streaming))
+                .AddPublishEventAction("x", async c => c.GetTokensOfType<object>())
+                .AddAction("block", async context =>
+                {
+                    childId = context.Behavior.Id;
+                    probe.Started("child").TrySetResult();
+                    await probe.Gate("child").Task;
+                });
+        await using var cluster = await ContractCluster.StartAsync(probe, activities => activities
+            .AddActivity("output-caller", activity => activity
+                .AddInitial(node => node.AddControlFlow("input"))
+                .AddAction("input", context =>
+                {
+                    context.Output(42);
+                    return Task.CompletedTask;
+                }, node => node.AddFlow<int>("call").AddControlFlow("busy"))
+                .AddAction("busy", async _ =>
+                {
+                    probe.Started("caller").TrySetResult();
+                    await probe.Gate("caller").Task;
+                })
+                .AddActivityBehavior("call", BuildOutputChild, node => node.AddFlow<int>("sink").AddControlFlow("done"))
+                .AddAction("sink", async context =>
+                {
+                    probe.Record("output", string.Join(",", context.GetTokensOfType<int>()));
+                    probe.Record("streamed", IsStreamed(context).ToString());
+                    probe.Completion("output").TrySetResult();
+                    if (streaming)
+                        await probe.Gate("sink").Task;
+                })
+                .AddAction("done", _ =>
+                {
+                    probe.Completion("call").TrySetResult();
+                    return Task.CompletedTask;
+                })), maxQueued: 1);
+
+        using var caller = cluster.Factory.CreateBehavior(new ActivityId("output-caller", "a"));
+        var invocation = caller.SendAsync(new Initialize());
+        await probe.Started("caller").Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await probe.Started("child").Task.WaitAsync(TimeSpan.FromSeconds(10));
+        if (streaming)
+        {
+            await probe.Completion("output").Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.IsFalse(invocation.IsCompleted, "Output must interleave with the running caller invocation.");
+            Assert.IsFalse(probe.Completion("call").Task.IsCompleted, "Control waits for child quiescence.");
+        }
+        else
+        {
+            Assert.IsFalse(probe.Completion("output").Task.IsCompleted);
+        }
+        probe.Gate("caller").TrySetResult();
+        Assert.AreEqual(EventStatus.Initialized, (await invocation.WaitAsync(TimeSpan.FromSeconds(10))).Status);
+        probe.Gate("child").TrySetResult();
+        Assert.IsNotNull(childId);
+        using var child = cluster.Factory.CreateBehavior(childId.Value);
+        Assert.AreEqual(BehaviorStatus.Initialized,
+            (await child.GetStatusAsync().WaitAsync(TimeSpan.FromSeconds(10))).Response.BehaviorStatus);
+        probe.Gate("sink").TrySetResult();
+        await probe.Completion("call").Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await probe.Completion("output").Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.AreEqual("42", probe.Recorded("output"));
+        Assert.AreEqual(bool.TrueString, probe.Recorded("streamed"));
+    }
+
+    [TestMethod]
+    [Timeout(60_000)]
+    public async Task TypedPinAdmissionRejectsUnsupportedBatchesAndDiscardsUncalledOutputs()
     {
         var probe = new ContractProbe();
         await using var cluster = await ContractCluster.StartAsync(probe, activities => activities
@@ -59,8 +138,8 @@ public sealed class ActivityStreamingContractTests
                 })
                 .AddInputPin<int>(pin => pin.AddFlow("number"))
                 .AddInputPin<string>(pin => pin.AddFlow("text"))
-                .AddOutputPin<int>(pin => pin.SetTimeToLive(300))
-                .AddOutputPin<string>(pin => pin.SetTimeToLive(300))
+                .AddOutputPin<int>()
+                .AddOutputPin<string>()
                 .AddAction("number", context =>
                 {
                     probe.Record($"{context.Behavior.Id.Instance}:number-mode", IsStreamed(context).ToString());
@@ -92,8 +171,8 @@ public sealed class ActivityStreamingContractTests
         Assert.AreEqual("True", probe.Recorded("a:text-mode"));
         Assert.AreEqual(EventStatus.Rejected, (await behavior.SendAsync(new TokensInput().Add(43).Add(1.5), StreamHeader)).Status);
         Assert.AreEqual(1, probe.Get("a", "number"));
-        CollectionAssert.AreEqual(new[] { 42 }, (await behavior.GetNotificationsAsync<int>(DateTime.MinValue)).ToArray());
-        CollectionAssert.AreEqual(new[] { "hello" }, (await behavior.GetNotificationsAsync<string>(DateTime.MinValue)).ToArray());
+        Assert.IsEmpty(await behavior.GetNotificationsAsync<int>(DateTime.MinValue));
+        Assert.IsEmpty(await behavior.GetNotificationsAsync<string>(DateTime.MinValue));
     }
 
     [TestMethod]
@@ -421,7 +500,8 @@ public sealed class ActivityStreamingContractTests
 
         public IBehaviorFactory Factory => host.Services.GetRequiredService<IBehaviorFactory>();
 
-        public static async Task<ContractCluster> StartAsync(ContractProbe probe, Stateflows.Activities.Registration.Interfaces.ActivitiesBuildAction build)
+        public static async Task<ContractCluster> StartAsync(ContractProbe probe, Stateflows.Activities.Registration.Interfaces.ActivitiesBuildAction build,
+            int? maxQueued = null)
         {
             var ports = GetPorts();
             var cluster = Guid.NewGuid().ToString("N");
@@ -430,6 +510,8 @@ public sealed class ActivityStreamingContractTests
                 {
                     services.AddSingleton(probe);
                     services.AddStateflows(sf => sf.AddActivities(build));
+                    if (maxQueued.HasValue)
+                        services.Configure<StateflowsRuntimeOptions>(options => options.MaxQueuedActivityStreamEvents = maxQueued.Value);
                 })
                 .ConfigureLogging(logging => logging.SetMinimumLevel(LogLevel.Error))
                 .UseOrleans(silo => silo

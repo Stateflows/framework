@@ -5,12 +5,21 @@ using Stateflows.Activities.Context.Interfaces;
 
 namespace Stateflows.Activities
 {
-    internal abstract class ActivityPlugin : IActivityPlugin
+    internal abstract class ActivityPlugin : global::Stateflows.Common.Classes.BehaviorInterceptor, IActivityPlugin
     {
+        protected Engine.Executor Executor { get; private set; } = null!;
+
+        public void BindExecutor(Engine.Executor executor)
+        {
+            if (Executor != null && !ReferenceEquals(Executor, executor))
+                throw new InvalidOperationException("An activity plugin cannot be shared between executors.");
+            Executor = executor;
+        }
+
         public virtual Task OnActionAsync(IActivityActionObservationContext context, Func<Task> next) => next();
         public virtual Task OnPredicateAsync(IActivityPredicateObservationContext predicateContext, Func<Task<bool>> next) => next();
 
-        public virtual Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
             => next();
 
         public virtual Task OnActivityInitializeAsync(IActivityInitializationContext context, bool implicitInitialization, Func<Task<bool>> next)

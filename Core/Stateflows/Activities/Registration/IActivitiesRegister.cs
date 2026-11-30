@@ -57,7 +57,7 @@ namespace Stateflows.Activities
         /// <summary>Registers a global activity interceptor implementation type.</summary>
         /// <typeparam name="TInterceptor">The interceptor type.</typeparam>
         void AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IActivityInterceptor;
+            where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor;
 
         /// <summary>Registers an asynchronously constructed global activity exception handler.</summary>
         /// <param name="exceptionHandlerFactory">The handler factory.</param>

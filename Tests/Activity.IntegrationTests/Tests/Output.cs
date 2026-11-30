@@ -1,5 +1,8 @@
 using StateMachine.IntegrationTests.Utils;
 using Activity.IntegrationTests.Classes.Events;
+using Microsoft.Extensions.DependencyInjection;
+using Stateflows.Common;
+using Stateflows.Common.Classes;
 
 namespace Activity.IntegrationTests.Tests
 {
@@ -7,10 +10,16 @@ namespace Activity.IntegrationTests.Tests
     public class Output : StateflowsTestClass
     {
         private bool Executed1 = false;
+        private readonly List<int> structuredOutput = [];
+        private bool structuredFinalized;
+        private readonly OutputProbe outputProbe = new();
 
         [TestInitialize]
         public override void Initialize()
-            => base.Initialize();
+        {
+            ServiceCollection.AddSingleton<IBehaviorInterceptor>(outputProbe);
+            base.Initialize();
+        }
 
         [TestCleanup]
         public override void Cleanup()
@@ -46,6 +55,27 @@ namespace Activity.IntegrationTests.Tests
                             Executed1 = c.GetTokensOfType<int>().Any();
                         })
                     )
+                    .AddActivity("structured-wait", b => b
+                        .AddInitial(initial => initial.AddControlFlow("scope"))
+                        .AddStructuredActivity("scope", scope => scope
+                            .AddOnFinalize(_ => { structuredFinalized = true; return Task.CompletedTask; })
+                            .AddInitial(initial => initial.AddControlFlow("generate").AddControlFlow("wait"))
+                            .AddAction("generate", c =>
+                            {
+                                c.Output(42);
+                                return Task.CompletedTask;
+                            }, action => action.AddFlow<int, OutputPin<int>>())
+                            .AddAcceptEventAction<Finish>("wait", _ => Task.CompletedTask,
+                                accept => accept.AddControlFlow(FinalNode.Name))
+                            .AddOutputPin<int>()
+                            .AddFinal()
+                            .AddFlow<int>("sink"))
+                        .AddAction("sink", c =>
+                        {
+                            Assert.IsTrue(structuredFinalized);
+                            structuredOutput.AddRange(c.GetTokensOfType<int>());
+                            return Task.CompletedTask;
+                        }))
                 )
                 ;
         }
@@ -60,5 +90,31 @@ namespace Activity.IntegrationTests.Tests
 
             Assert.IsTrue(Executed1);
         }
+
+        [TestMethod]
+        public async Task StructuredOutputIsReleasedOnlyAfterFinalization()
+        {
+            Assert.IsTrue(ActivityLocator.TryLocateActivity(new ActivityId("structured-wait", "x"), out var activity));
+            await activity.SendAsync(new Stateflows.Common.Initialize());
+            Assert.IsFalse(structuredFinalized);
+            Assert.AreEqual(0, structuredOutput.Count);
+
+            await activity.SendAsync(new Finish());
+            Assert.IsTrue(structuredFinalized);
+            CollectionAssert.AreEqual(new[] { 42 }, structuredOutput);
+            Assert.AreEqual(0, outputProbe.Count);
+        }
+
+        private sealed class OutputProbe : BehaviorInterceptor
+        {
+            public int Count;
+            public override Task TokenOutputAsync<TToken>(IBehaviorActionContext context, TToken token)
+            {
+                Interlocked.Increment(ref Count);
+                return Task.CompletedTask;
+            }
+        }
+
+        public sealed class Finish;
     }
 }

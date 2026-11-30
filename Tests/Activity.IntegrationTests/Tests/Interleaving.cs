@@ -351,6 +351,7 @@ public sealed class Interleaving
         var initialized = 0;
         var initial = 0;
         var finalized = 0;
+        var consumed = 0;
         var outputs = new List<int>();
         await using var harness = await Harness.CreateAsync(activity => activity
             .AddInputPin<int>(input => input.AddFlow("work"))
@@ -363,10 +364,11 @@ public sealed class Interleaving
                 .AddInputPin<int>(input => input.AddFlow("consume"))
                 .AddAction("consume", context =>
                 {
+                    consumed++;
                     context.PassAllTokensOn();
                     return Task.CompletedTask;
                 }, action => action.AddFlow<int>("result").AddControlFlow(FinalNode.Name, flow =>
-                    flow.AddGuard(context => Task.FromResult(outputs.Count > 0))))
+                    flow.AddGuard(context => Task.FromResult(consumed > 1))))
                 .AddOutputPin<int>("result").AddFinal()
                 .AddFlow<int>("sink"))
             .AddAction("sink", context =>
@@ -376,6 +378,7 @@ public sealed class Interleaving
             }));
         await harness.InputAsync(1);
         Assert.AreEqual(0, finalized);
+        Assert.AreEqual(0, outputs.Count);
         if (rehydrate) await harness.RehydrateAsync();
         await harness.InputAsync(2);
         Assert.AreEqual(1, initialized);

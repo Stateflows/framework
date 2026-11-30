@@ -9,7 +9,7 @@ namespace Stateflows.Activities.Engine;
 
 internal class Behaviors : ActivityPlugin
 {
-    public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+    public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
     {
         var status = EventStatus.Failed;
         try

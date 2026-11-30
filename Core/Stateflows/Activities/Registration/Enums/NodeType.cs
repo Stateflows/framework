@@ -41,5 +41,7 @@
         ExceptionHandler,
         /// <summary>A node that stores tokens for subsequent graph processing.</summary>
         DataStore,
+        /// <summary>A node that invokes a separate behavior and routes its returned tokens.</summary>
+        CallBehaviorAction,
     }
 }

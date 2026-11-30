@@ -9,6 +9,8 @@ namespace Stateflows.Tools.Visualizer.DevHost;
 
 public sealed class MachineObserver(Capture capture) : StateMachineObserver
 {
+    public override Task OnActionAsync(IStateMachineActionObservationContext context, Func<Task> next)
+        => capture.ObserveStateActionAsync(context, next);
     public override Task OnStateEntryAsync(MachineContext context, Func<Task> next)
         => capture.ObserveAsync(context, context.State.Identifier, "state.entry", next, "entered");
     public override Task OnStateExitAsync(MachineContext context, Func<Task> next)

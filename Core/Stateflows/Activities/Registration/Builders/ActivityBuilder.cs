@@ -43,6 +43,14 @@ namespace Stateflows.Activities.Registration.Builders
             Graph = new Graph(name, version, stateflowsBuilder, ownerClass, parentClass);
         }
 
+        IActivityBuilder IActivityBehaviorBase<IActivityBuilder>.AddCallBehavior(string nodeName,
+            Func<IActionContext, Task> action, ActionBuildAction buildAction)
+            => AddNode(NodeType.CallBehaviorAction, nodeName, action, builder => buildAction?.Invoke(builder)) as IActivityBuilder;
+
+        IOverridenActivityBuilder IActivityBehaviorBase<IOverridenActivityBuilder>.AddCallBehavior(string nodeName,
+            Func<IActionContext, Task> action, ActionBuildAction buildAction)
+            => AddNode(NodeType.CallBehaviorAction, nodeName, action, builder => buildAction?.Invoke(builder)) as IOverridenActivityBuilder;
+
         public IActivityBuilder AddDefaultInitializer(Func<IActivityInitializationContext, Task<bool>> actionAsync)
         {
             Graph.DefaultInitializer = new Logic<ActivityPredicateAsync>(Constants.Initialize);
@@ -168,11 +176,11 @@ namespace Stateflows.Activities.Registration.Builders
 
         IActivityBuilder IInputBase<IActivityBuilder>.AddInputPin<TToken>(System.Action<IInputPinBuilder<TToken>> buildAction)
             => (IActivityBuilder)AddInputPin(buildAction);
-        IActivityBuilder IActivityOutputBase<IActivityBuilder>.AddOutputPin<TToken>(string? name, PublishEventActionBuildAction buildAction)
-            => (IActivityBuilder)AddRootOutputPin<TToken>(name, buildAction);
+        IActivityBuilder IActivityOutputBase<IActivityBuilder>.AddOutputPin<TToken>(string? name, System.Action<IOutputPinBuilder> buildAction)
+            => (IActivityBuilder)AddOutputPin<TToken>(name, buildAction);
 
-        IActivityBuilder IActivityOutputBase<IActivityBuilder>.AddOutputPin<TToken>(PublishEventActionBuildAction buildAction)
-            => (IActivityBuilder)AddRootOutputPin<TToken>(null, buildAction);
+        IActivityBuilder IActivityOutputBase<IActivityBuilder>.AddOutputPin<TToken>(System.Action<IOutputPinBuilder> buildAction)
+            => (IActivityBuilder)AddOutputPin<TToken>(null, buildAction);
 
         IOverridenActivityBuilder IReactiveActivityBase<IOverridenActivityBuilder>.AddStructuredActivity(string actionNodeName,
             ReactiveStructuredActivityBuildAction buildAction)
@@ -245,7 +253,7 @@ namespace Stateflows.Activities.Registration.Builders
         }
 
         public IActivityBuilder AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IActivityInterceptor
+            where TInterceptor : class, IBehaviorInterceptor
         {
             AddInterceptor(async serviceProvider => await StateflowsActivator.CreateModelElementInstanceAsync<TInterceptor>(serviceProvider, "interceptor"));
 
@@ -384,11 +392,11 @@ namespace Stateflows.Activities.Registration.Builders
 
         IOverridenActivityBuilder IInputBase<IOverridenActivityBuilder>.AddInputPin<TToken>(System.Action<IInputPinBuilder<TToken>> buildAction)
             => (IOverridenActivityBuilder)AddInputPin(buildAction);
-        IOverridenActivityBuilder IActivityOutputBase<IOverridenActivityBuilder>.AddOutputPin<TToken>(string? name, PublishEventActionBuildAction buildAction)
-            => (IOverridenActivityBuilder)AddRootOutputPin<TToken>(name, buildAction);
+        IOverridenActivityBuilder IActivityOutputBase<IOverridenActivityBuilder>.AddOutputPin<TToken>(string? name, System.Action<IOutputPinBuilder> buildAction)
+            => (IOverridenActivityBuilder)AddOutputPin<TToken>(name, buildAction);
 
-        IOverridenActivityBuilder IActivityOutputBase<IOverridenActivityBuilder>.AddOutputPin<TToken>(PublishEventActionBuildAction buildAction)
-            => (IOverridenActivityBuilder)AddRootOutputPin<TToken>(null, buildAction);
+        IOverridenActivityBuilder IActivityOutputBase<IOverridenActivityBuilder>.AddOutputPin<TToken>(System.Action<IOutputPinBuilder> buildAction)
+            => (IOverridenActivityBuilder)AddOutputPin<TToken>(null, buildAction);
 
         IOverridenActivityBuilder ISendEventBase<IOverridenActivityBuilder>.AddSendEventAction<TEvent>(string actionNodeName, SendEventActionDelegateAsync<TEvent> actionAsync,
             BehaviorIdSelectorAsync targetSelectorAsync, SendEventActionBuildAction buildAction)
@@ -441,14 +449,6 @@ namespace Stateflows.Activities.Registration.Builders
             PublishEventActionDelegateAsync<TEvent> actionAsync,
             PublishEventActionBuildAction buildAction)
             => AddPublishEventAction<TEvent>(actionNodeName, actionAsync, buildAction) as IActivityBuilder;
-
-        IActivityBuilder IPublishEventBase<IActivityBuilder>.AddPublishEventAction<TEvent>(string actionNodeName,
-            Func<IActionContext, Task<IEnumerable<TEvent>>> actionAsync, PublishEventActionBuildAction buildAction)
-            => (IActivityBuilder)AddPublishEventAction(actionNodeName, actionAsync, buildAction);
-
-        IOverridenActivityBuilder IPublishEventBase<IOverridenActivityBuilder>.AddPublishEventAction<TEvent>(string actionNodeName,
-            Func<IActionContext, Task<IEnumerable<TEvent>>> actionAsync, PublishEventActionBuildAction buildAction)
-            => (IOverridenActivityBuilder)AddPublishEventAction(actionNodeName, actionAsync, buildAction);
 
         IOverridenActivityBuilder ISendEventOverrides<IOverridenActivityBuilder>.UseSendEventAction<TEvent>(string actionNodeName, OverridenSendEventActionBuildAction buildAction)
             => UseSendEventAction<TEvent>(actionNodeName, buildAction) as IOverridenActivityBuilder;

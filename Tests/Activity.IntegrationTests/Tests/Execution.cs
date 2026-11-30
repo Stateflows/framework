@@ -130,13 +130,10 @@ namespace Activity.IntegrationTests.Tests
 
             if (ActivityLocator.TryLocateActivity(new ActivityId("output", "x"), out var a))
             {
-                await a.WatchOutputAsync<int>(t =>
-                {
-                    outputAvailable = true;
-                    output = t;
-                });
-                var result = await a.SendAsync(new Initialize());
-                initialized = result.Status == EventStatus.Initialized;
+                var result = await a.RequestAsync(new TokensInput());
+                outputAvailable = result.Response != null;
+                output = result.Response?.GetOfType<int>().Single() ?? 0;
+                initialized = result.Status == EventStatus.Consumed;
                 finalized = (await a.GetStatusAsync()).Response.BehaviorStatus == BehaviorStatus.Finalized;
             }
 

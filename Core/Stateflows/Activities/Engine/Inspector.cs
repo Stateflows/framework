@@ -48,8 +48,12 @@ namespace Stateflows.Activities.Engine
             Observers = await Task.WhenAll(ObserverFactories.Select(t => t(serviceProvider)));
             
             Interceptors = await Task.WhenAll(InterceptorFactories.Select(t => t(serviceProvider)));
+            CommonInterceptor.SetScopedInterceptors(Executor.Context.Context, Interceptors);
             
             ExceptionHandlers = await Task.WhenAll(ExceptionHandlerFactories.Select(t => t(serviceProvider)));
+            plugins = serviceProvider.GetRequiredService<IEnumerable<IActivityPlugin>>().ToArray();
+            foreach (var plugin in plugins)
+                plugin.BindExecutor(Executor);
         }
 
         public IDictionary<Node, NodeInspection> InspectionNodes { get; } = new Dictionary<Node, NodeInspection>();
@@ -63,7 +67,7 @@ namespace Stateflows.Activities.Engine
 
         private IActivityObserver[] Observers;
 
-        private IActivityInterceptor[] Interceptors;
+        private IBehaviorInterceptor[] Interceptors;
 
         private IActivityExceptionHandler[] ExceptionHandlers;
 
@@ -88,6 +92,7 @@ namespace Stateflows.Activities.Engine
                 if (context.Context.EventHolder.IsRespondedTo())
                 {
                     await GlobalInterceptor.DoRequestRespondedAsync(
+                        context.Context.Context,
                         context,
                         context.Context.EventHolder,
                         context.Context.EventHolder.GetResponseHolder());

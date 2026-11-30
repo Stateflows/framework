@@ -13,6 +13,8 @@ export interface Observation {
   executionMode: string;
   elementId: string;
   operation: string;
+  actionIndex?: number | null;
+  actionId?: string | null;
   stage: 'started' | 'completed' | 'failed';
   status: ElementStatus;
   tokenCount: number | null;

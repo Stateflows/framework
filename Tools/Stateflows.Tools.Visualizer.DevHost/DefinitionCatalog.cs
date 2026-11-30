@@ -139,9 +139,11 @@ public sealed class DefinitionCatalog
         public override Task StateMachineAddedAsync(string id, string name, int version)
         {
             var parts = pending[(name, version)];
-            string[] Actions(string owner, StateMachineOperation operation) => parts.Actions
+            string[] ActionIds(string owner, StateMachineOperation operation) => parts.Actions
                 .Where(pair => pair.Value.Owner == owner && pair.Value.Operation == operation).OrderBy(pair => pair.Value.Index)
-                .Select(pair => parts.Labels.GetValueOrDefault(pair.Key, operation == StateMachineOperation.Effect ? "effect" : "action")).ToArray();
+                .Select(pair => pair.Key).ToArray();
+            string[] Actions(string owner, StateMachineOperation operation) => ActionIds(owner, operation)
+                .Select(id => parts.Labels.GetValueOrDefault(id, operation == StateMachineOperation.Effect ? "effect" : "action")).ToArray();
             string Guard(string guardId)
             {
                 var guard = parts.Guards[guardId];
@@ -174,6 +176,10 @@ public sealed class DefinitionCatalog
                     ExitNames = Actions(state.Id, StateMachineOperation.Exit),
                     InitializeNames = Actions(state.Id, StateMachineOperation.Initialize),
                     FinalizeNames = Actions(state.Id, StateMachineOperation.Finalize),
+                    InitializeActionIds = ActionIds(state.Id, StateMachineOperation.Initialize),
+                    FinalizeActionIds = ActionIds(state.Id, StateMachineOperation.Finalize),
+                    EntryActionIds = ActionIds(state.Id, StateMachineOperation.Entry),
+                    ExitActionIds = ActionIds(state.Id, StateMachineOperation.Exit),
                     BehaviorImplementation = parts.Labels.GetValueOrDefault($"{state.Id}/hosted"),
                     DeferredEvents = parts.Deferrals.GetValueOrDefault(state.Id)?.Select(item => item.Trigger).ToArray() ?? [],
                     Deferrals = parts.Deferrals.GetValueOrDefault(state.Id) ?? []
@@ -223,6 +229,7 @@ public sealed class DefinitionCatalog
         }
 
         private readonly Dictionary<(string Name, int Version), Parts> pending = [];
+        private readonly Dictionary<(string Name, int Version, string EmbeddingId), string> embeddingNodes = [];
 
         public override Task ActivityAddingAsync(string id, string name, int version, BehaviorClass? ownerClass = null,
             BehaviorClass? parentClass = null, bool hasDefaultInstance = false)
@@ -262,6 +269,32 @@ public sealed class DefinitionCatalog
 
         public override Task OutputPinAddedAsync<TToken>(string id, string name, int version, string? parentNodeId)
             => InputPinAddedAsync<TToken>(id, name, version, parentNodeId);
+
+        public override Task EmbeddedBehaviorAddedAsync(string embeddingId, string name, int version,
+            string nodeId, BehaviorClass behaviorClass, bool registeredForEmbedding)
+        {
+            embeddingNodes.Add((name, version, embeddingId), nodeId);
+            UpdateNode(nodeId, name, version, node => node with
+            {
+                BehaviorType = behaviorClass.Type,
+                BehaviorName = behaviorClass.Name,
+                RegisteredForEmbedding = registeredForEmbedding
+            });
+            return Task.CompletedTask;
+        }
+
+        public override Task EmbeddedBehaviorTypeAddedAsync<TImplementation>(string embeddingId, string name, int version)
+        {
+            UpdateNode(embeddingNodes[(name, version, embeddingId)], name, version,
+                node => node with { BehaviorImplementation = typeof(TImplementation).Name });
+            return Task.CompletedTask;
+        }
+
+        public override Task OutputPinConfigurationAddedAsync(string pinId, string name, int version, bool streaming)
+        {
+            UpdateNode(pinId, name, version, node => node with { StreamingOutput = streaming });
+            return Task.CompletedTask;
+        }
 
         public override Task TokenNamesDeclaredAsync(string id, string name, int version,
             TokenNamesDeclarationKind kind, IReadOnlyList<string> tokenNames)

@@ -80,7 +80,7 @@ public sealed class PayloadTokenInjection : StateflowsTestClass
             .AddActivities(b => b.AddActivity("named-token-injection", b => b
                 .AddPayloadInputPin(["first", "second"], pin => pin.AddFlow<NamedTokenAction>())
                 .AddAction<NamedTokenAction>(action => action.AddPayloadFlow(["first", "second"], "output"))
-                .AddPayloadOutputPin(["first", "second"], "output", pin => pin.SetTimeToLive(300).SetRetain(true))));
+                .AddPayloadOutputPin(["first", "second"], "output")));
 
     [TestMethod]
     public async Task TokenNameFiltersInputAndOutputCollections()
@@ -88,7 +88,7 @@ public sealed class PayloadTokenInjection : StateflowsTestClass
         Assert.IsTrue(ActivityLocator.TryLocateActivity(
             new ActivityId("named-token-injection", Guid.NewGuid().ToString()), out var activity));
 
-        var result = await activity.SendAsync(new TokensInput()
+        var result = await activity.RequestAsync(new TokensInput()
             .Add<Payload>(payloadFactory.Create("first", _ => { }))
             .Add<Payload>(payloadFactory.Create("second", _ => { })));
 
@@ -102,8 +102,8 @@ public sealed class PayloadTokenInjection : StateflowsTestClass
             Assert.IsTrue(Inspected.Any(item => item.TargetNames.Contains("first") && item.TargetNames.Contains("second")));
         }
 
-        var output = await activity.GetOutputAsync(["first", "second"]);
-        CollectionAssert.AreEquivalent(new[] { "first", "second" }, output.Select(token => token.Name).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "first", "second" },
+            result.Response.GetPayloadTokens(["first", "second"]).Select(token => token.Name).ToArray());
     }
 
     [TestMethod]

@@ -11,7 +11,7 @@ namespace Stateflows.Activities
     /// <see href="https://github.com/Stateflows/framework/wiki/4.2.-Messaging-Patterns">messaging patterns</see>.</remarks>
     public interface IActivityBehavior : IBehavior
     {
-        /// <summary>Sends input tokens. Root output pins publish notifications rather than response tokens.</summary>
+        /// <summary>Sends input tokens and returns root output tokens when this invocation reaches quiescence.</summary>
         Task<RequestResult<TokensOutput>> SendInputAsync(Action<ITokensInput> tokensAction, IDictionary<string, object> headers = null);
 
         /// <summary>Sends a typed input batch. Legacy output boundaries can still return response tokens.</summary>

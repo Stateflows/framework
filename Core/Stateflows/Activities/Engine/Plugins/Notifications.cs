@@ -12,7 +12,7 @@ namespace Stateflows.Activities.Engine
 {
     internal class Notifications(IStateflowsValueStorage valueStorage) : ActivityPlugin
     {
-        public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             var status = EventStatus.Failed;
             try
@@ -24,9 +24,9 @@ namespace Stateflows.Activities.Engine
                 After(context, status);
             }
 
-            void After(IEventContext<TEvent> context, EventStatus eventStatus)
+            void After(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, EventStatus eventStatus)
             {
-                var executor = context.Behavior.GetExecutor();
+                var executor = Executor;
                 if (!executor.StateHasChanged) return;
                 var notification = new ActivityInfo()
                 {
@@ -107,9 +107,7 @@ namespace Stateflows.Activities.Engine
             await next();
             Trace.WriteLine($"⦗→s⦘ Activity '{context.Behavior.Id.Name}:{context.Behavior.Id.Instance}': finalized");
 
-            var stateflowsContext = ((BaseContext)context).Context.Context;
-
-            context.Behavior.GetExecutor().AddPendingTask(valueStorage.RemoveAsync(stateflowsContext.Id, CommonValues.ForceFinalizeKey));
+            Executor.AddPendingTask(valueStorage.RemoveAsync(context.Behavior.Id, CommonValues.ForceFinalizeKey));
         }
     }
 }

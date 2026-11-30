@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Engine;
 using Stateflows.Common.Interfaces;
@@ -23,10 +24,12 @@ namespace Stateflows.Common
         private readonly IStateflowsValueStorage ValueStorage;
         private readonly IStateflowsValidator[] Validators;
         private readonly Dictionary<string, IEventProcessor> Processors;
+        private readonly ILogger<StateflowsEngine> logger;
 
         public StateflowsEngine(IServiceProvider serviceProvider, StateflowsBuilder stateflowsBuilder)
         {
             StateflowsBuilder = stateflowsBuilder;
+            logger = serviceProvider.GetRequiredService<ILogger<StateflowsEngine>>();
             Scope = serviceProvider.CreateAsyncScope();
             Lock = ServiceProvider.GetRequiredService<IStateflowsLock>();
             Interceptor = ServiceProvider.GetRequiredService<CommonInterceptor>();
@@ -47,21 +50,37 @@ namespace Stateflows.Common
         {
             await Task.Delay(1);
             
-            ResponseHolder.SetResponses(token.Responses);
-
-            token.Validation = await token.EventHolder.ValidateAsync(Validators);
-
-            ResponseHolder.ClearResponses();
-
             var status = EventStatus.Invalid;
+            var admittedOutput = false;
 
             try
             {
+                ResponseHolder.SetResponses(token.Responses);
+                try
+                {
+                    token.Validation = await token.EventHolder.ValidateAsync(Validators);
+                }
+                finally
+                {
+                    ResponseHolder.ClearResponses();
+                }
                 if (token.Validation.IsValid)
                 {
+                    if (token.EventHolder.BoxedPayload is BehaviorOutput)
+                    {
+                        admittedOutput = true;
+                        token.Status = EventStatus.Accepted;
+                        token.Handled.Set();
+                    }
                     status = await token.EventHolder.ProcessEventAsync(this, token.TargetId, token.Exceptions, token.Responses);
                 }
 
+                if (admittedOutput)
+                {
+                    if (status != EventStatus.Consumed)
+                        logger.LogError("System output processing for {BehaviorId} returned {Status}.", token.TargetId, status);
+                    return;
+                }
                 token.Validation = token.EventHolder.Validation;
                 token.Status = status == EventStatus.Failed || token.Validation.IsValid
                     ? status
@@ -69,8 +88,14 @@ namespace Stateflows.Common
 
                 token.Handled.Set();
             }
-            catch (Exception)
+            catch (Exception exception)
             {
+                if (admittedOutput)
+                {
+                    logger.LogError(exception, "System output processing failed for {BehaviorId}.", token.TargetId);
+                    return;
+                }
+                logger.LogError(exception, "Event processing failed for {BehaviorId}.", token.TargetId);
                 token.Status = EventStatus.Failed;
                 token.Handled.Set();
             }
@@ -95,6 +120,7 @@ namespace Stateflows.Common
             }
 
             await using var lockHandle = await (
+                eventHolder.Payload is BehaviorOutput ||
                 id.Type is not BehaviorType.Activity and not BehaviorType.Entity and not BehaviorType.StateMachine
                     ? Lock.AquireNoLockAsync(id)
                     : Lock.AquireLockAsync(id)
@@ -106,7 +132,10 @@ namespace Stateflows.Common
                 {
                     ResponseHolder.SetResponses(responses);
 
-                    result = await processor.ProcessEventAsync(id, eventHolder, exceptions);
+                    result = processor is Stateflows.Activities.Engine.Processor activities &&
+                        (eventHolder.Payload is BehaviorOutput || activities.HasBehaviorCalls(id))
+                        ? await activities.ProcessLocalEventAsync(id, eventHolder, exceptions)
+                        : await processor.ProcessEventAsync(id, eventHolder, exceptions);
                 }
                 finally
                 {

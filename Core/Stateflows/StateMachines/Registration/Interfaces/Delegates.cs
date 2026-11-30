@@ -244,18 +244,18 @@ namespace Stateflows.StateMachines.Registration.Interfaces
     /// <seealso href="https://github.com/Stateflows/framework/wiki/4.5.-Observability" />
     public delegate Task<IStateMachineObserver> StateMachineObserverFactoryAsync(IServiceProvider serviceProvider, IStateMachineActionContext context);
 
-    /// <summary>Creates event-processing middleware for a machine execution scope.</summary>
+    /// <summary>Creates a behavior interceptor for a machine execution scope.</summary>
     /// <param name="serviceProvider">The execution's scoped service provider.</param>
     /// <param name="context">The machine action context.</param>
     /// <returns>The interceptor, which may short-circuit processing or replace its status.</returns>
     /// <seealso href="https://github.com/Stateflows/framework/wiki/4.5.-Observability" />
-    public delegate IStateMachineInterceptor StateMachineInterceptorFactory(IServiceProvider serviceProvider, IStateMachineActionContext context);
-    /// <summary>Asynchronously creates event-processing middleware for a machine execution scope.</summary>
+    public delegate global::Stateflows.Common.IBehaviorInterceptor StateMachineInterceptorFactory(IServiceProvider serviceProvider, IStateMachineActionContext context);
+    /// <summary>Asynchronously creates a behavior interceptor for a machine execution scope.</summary>
     /// <param name="serviceProvider">The execution's scoped service provider.</param>
     /// <param name="context">The machine action context.</param>
     /// <returns>A task producing the interceptor.</returns>
     /// <seealso href="https://github.com/Stateflows/framework/wiki/4.5.-Observability" />
-    public delegate Task<IStateMachineInterceptor> StateMachineInterceptorFactoryAsync(IServiceProvider serviceProvider, IStateMachineActionContext context);
+    public delegate Task<global::Stateflows.Common.IBehaviorInterceptor> StateMachineInterceptorFactoryAsync(IServiceProvider serviceProvider, IStateMachineActionContext context);
 
     /// <summary>Creates a failure acknowledgement handler for a machine execution scope.</summary>
     /// <param name="serviceProvider">The execution's scoped service provider.</param>

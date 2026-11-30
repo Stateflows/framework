@@ -7,9 +7,9 @@ using StateMachine.IntegrationTests.Utils;
 
 namespace StateMachine.IntegrationTests.Tests
 {
-    public class RequestInterceptor : StateMachineInterceptor
+    public class RequestInterceptor : global::Stateflows.Common.Classes.BehaviorInterceptor
     {
-        public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             if (context.Event is Req req)
             {

@@ -7,7 +7,7 @@ using Stateflows.StateMachines.Context.Interfaces;
 
 namespace Stateflows.StateMachines.Context.Classes
 {
-    internal class EventContext<TEvent> : BaseContext, IEventContext<TEvent>, IRootContext
+    internal class EventContext<TEvent> : BaseContext, IEventContext<TEvent>, Common.Context.Interfaces.IEventContext<TEvent>, IRootContext
     {
         public EventContext(RootContext context) : base(context)
         {

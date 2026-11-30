@@ -34,10 +34,12 @@ namespace Stateflows.StateMachines.Registration.Builders
         IEdgeBuilder,
         IVertexBuilder,
         IMetadataBuilder,
-        IParentMetadataBuilder
+        IParentMetadataBuilder,
+        IStateMachineMetadataBuilder
     {
         public Edge Edge { get; private set; }
         public Vertex Vertex { get; private set; }
+        public Dictionary<string, object> StateMachineMetadata => Edge.Source.Graph.Metadata;
 
         private readonly IEnumerable<VertexType> transitiveVertexTypes = new HashSet<VertexType>() {
             VertexType.Junction,

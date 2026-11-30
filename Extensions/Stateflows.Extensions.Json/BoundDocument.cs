@@ -252,7 +252,7 @@ internal sealed partial class BoundDocument(
         foreach (var (property, contract) in new (string, Type)[]
         {
             ("finalizers", typeof(IFinalizer)), ("observers", typeof(IStateMachineObserver)),
-            ("interceptors", typeof(IStateMachineInterceptor)), ("exceptionHandlers", typeof(IStateMachineExceptionHandler))
+            ("interceptors", typeof(IBehaviorInterceptor)), ("exceptionHandlers", typeof(IStateMachineExceptionHandler))
         })
             foreach (var (node, path) in Items(document, "", property))
                 BindClr(node, path, contract);

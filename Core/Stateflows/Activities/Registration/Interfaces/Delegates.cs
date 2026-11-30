@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Stateflows.Activities.Context.Interfaces;
 
@@ -66,13 +67,13 @@ namespace Stateflows.Activities.Registration.Interfaces
     public delegate Task<TEvent> SendEventActionDelegateAsync<TEvent>(IActionContext context)
 ;
 
-    /// <summary>Creates an event to publish from an activity node.</summary>
+    /// <summary>Creates events to publish from an activity node.</summary>
     /// <typeparam name="TEvent">Event payload type accepted by this event action node.</typeparam>
     /// <param name="context">Action context for the current node activation, including its inputs, outputs, and
     /// cancellation token.</param>
-    /// <returns>The event to publish.</returns>
+    /// <returns>The events to publish.</returns>
     /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.2.1.12.-Publish-Event-Action-Node" />
-    public delegate Task<TEvent> PublishEventActionDelegateAsync<TEvent>(IActionContext context)
+    public delegate Task<IEnumerable<TEvent>> PublishEventActionDelegateAsync<TEvent>(IActionContext context)
 ;
 
     /// <summary>Selects the behavior instance that receives an event sent by an activity node.</summary>
@@ -402,13 +403,13 @@ namespace Stateflows.Activities.Registration.Interfaces
     /// <param name="serviceProvider">The service provider available to the activity runtime.</param>
     /// <returns>The interceptor instance.</returns>
     /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.-Activities" />
-    public delegate IActivityInterceptor ActivityInterceptorFactory(IServiceProvider serviceProvider);
+    public delegate global::Stateflows.Common.IBehaviorInterceptor ActivityInterceptorFactory(IServiceProvider serviceProvider);
 
     /// <summary>Asynchronously creates an activity interceptor using the current service provider.</summary>
     /// <param name="serviceProvider">The service provider available to the activity runtime.</param>
     /// <returns>A task containing the interceptor instance.</returns>
     /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.-Activities" />
-    public delegate Task<IActivityInterceptor> ActivityInterceptorFactoryAsync(IServiceProvider serviceProvider);
+    public delegate Task<global::Stateflows.Common.IBehaviorInterceptor> ActivityInterceptorFactoryAsync(IServiceProvider serviceProvider);
 
     /// <summary>Creates an activity exception handler using the current service provider.</summary>
     /// <param name="serviceProvider">The service provider available to the activity runtime.</param>

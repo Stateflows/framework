@@ -6,6 +6,7 @@ using Stateflows.Actions;
 using Stateflows.Actions.Registration.Interfaces;
 using Stateflows.Activities;
 using Stateflows.Activities.Registration.Interfaces;
+using Stateflows.Common;
 using Stateflows.Common.Interfaces;
 using Stateflows.Common.Registration.Builders;
 using Stateflows.StateMachines.Context.Classes;
@@ -38,13 +39,18 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         [DebuggerHidden]
         public TReturn AddOnInitializeActivity<TActivity>()
             where TActivity : class, IActivity
+            => AddOnInitializeActivity<TActivity>(null);
+
+        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        public TReturn AddOnInitializeActivity<TActivity>(BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector)
+            where TActivity : class, IActivity
         {
             var vertex = ((IVertexBuilder)this).Vertex;
-            var activityName = $"{vertex.Graph.Name}.{vertex.Name}.onInitialize.{vertex.Entry.Actions.Count}";
+            var activityName = vertex.Graph.GetStateEmbeddingName(vertex, Constants.Initialization, BehaviorType.Activity, $"{vertex.Graph.Name}.{vertex.Name}.onInitialize.{vertex.Entry.Actions.Count}");
             vertex.Graph.StateflowsBuilder.AddActivities(b => b.AddActivity<TActivity>(activityName), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             vertex.Graph.RecordStateActionType(vertex, Constants.Initialization, vertex.Initialize.Actions.Count, typeof(TActivity));
             vertex.Graph.RecordStateActionBehavior(vertex, Constants.Initialization, vertex.Initialize.Actions.Count, new BehaviorClass(BehaviorType.Activity, activityName));
-            return AddOnInitialize(c => StateMachineActivityExtensions.RunStateActivityAsync(Constants.Initialization, c, activityName));
+            return AddOnInitialize(c => StateMachineActivityExtensions.RunStateActivityAsync(Constants.Initialization, c, activityName, instanceIdSelector));
         }
 
         /// <summary>Runs a new embedded Activity for each execution of the state's nested-state initialization operation.
@@ -54,12 +60,16 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         /// <returns>The current state builder for continued configuration.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddOnInitializeActivity(ReactiveActivityBuildAction activityBuildAction)
+            => AddOnInitializeActivity(activityBuildAction, null);
+
+        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        public TReturn AddOnInitializeActivity(ReactiveActivityBuildAction activityBuildAction, BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector)
         {
             var vertex = ((IVertexBuilder)this).Vertex;
-            var activityName = $"{vertex.Graph.Name}.{vertex.Name}.onInitialize.{vertex.Entry.Actions.Count}";
+            var activityName = vertex.Graph.GetStateEmbeddingName(vertex, Constants.Initialization, BehaviorType.Activity, $"{vertex.Graph.Name}.{vertex.Name}.onInitialize.{vertex.Entry.Actions.Count}");
             vertex.Graph.StateflowsBuilder.AddActivities(b => b.AddActivity(activityName, activityBuildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             vertex.Graph.RecordStateActionBehavior(vertex, Constants.Initialization, vertex.Initialize.Actions.Count, new BehaviorClass(BehaviorType.Activity, activityName));
-            return AddOnInitialize(c => StateMachineActivityExtensions.RunStateActivityAsync(Constants.Initialization, c, activityName));
+            return AddOnInitialize(c => StateMachineActivityExtensions.RunStateActivityAsync(Constants.Initialization, c, activityName, instanceIdSelector));
         }
         #endregion
         
@@ -75,13 +85,18 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         [DebuggerHidden]
         public TReturn AddOnInitializeAction<TAction>(ActionBuildAction<TAction> buildAction = null)
             where TAction : class, IAction
+            => AddOnInitializeAction<TAction>(buildAction, null);
+
+        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        public TReturn AddOnInitializeAction<TAction>(ActionBuildAction<TAction> buildAction, BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector)
+            where TAction : class, IAction
         {
             var vertex = ((IVertexBuilder)this).Vertex;
-            var actionName = $"{vertex.Graph.Name}.{vertex.Name}.onInitialize.{vertex.Entry.Actions.Count}";
+            var actionName = vertex.Graph.GetStateEmbeddingName(vertex, Constants.Initialization, BehaviorType.Action, $"{vertex.Graph.Name}.{vertex.Name}.onInitialize.{vertex.Entry.Actions.Count}");
             vertex.Graph.StateflowsBuilder.AddActions(b => b.AddAction<TAction>(actionName, buildAction: buildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             vertex.Graph.RecordStateActionType(vertex, Constants.Initialization, vertex.Initialize.Actions.Count, typeof(TAction));
             vertex.Graph.RecordStateActionBehavior(vertex, Constants.Initialization, vertex.Initialize.Actions.Count, new BehaviorClass(BehaviorType.Action, actionName));
-            return AddOnInitialize(c => StateMachineActionExtensions.RunStateActionAsync(Constants.Initialization, c, actionName));
+            return AddOnInitialize(c => StateMachineActionExtensions.RunStateActionAsync(Constants.Initialization, c, actionName, instanceIdSelector));
         }
         
         /// <summary>Runs a new embedded Action for each execution of the state's nested-state initialization operation.
@@ -93,12 +108,16 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         /// <returns>The current state builder for continued configuration.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddOnInitializeAction(ActionDelegateAsync actionDelegateAsync, ActionBuildAction buildAction = null)
+            => AddOnInitializeAction(actionDelegateAsync, buildAction, null);
+
+        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        public TReturn AddOnInitializeAction(ActionDelegateAsync actionDelegateAsync, ActionBuildAction buildAction, BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector)
         {
             var vertex = ((IVertexBuilder)this).Vertex;
-            var actionName = $"{vertex.Graph.Name}.{vertex.Name}.onInitialize.{vertex.Entry.Actions.Count}";
+            var actionName = vertex.Graph.GetStateEmbeddingName(vertex, Constants.Initialization, BehaviorType.Action, $"{vertex.Graph.Name}.{vertex.Name}.onInitialize.{vertex.Entry.Actions.Count}");
             vertex.Graph.StateflowsBuilder.AddActions(b => b.AddAction(actionName, actionDelegateAsync, buildAction: buildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             vertex.Graph.RecordStateActionBehavior(vertex, Constants.Initialization, vertex.Initialize.Actions.Count, new BehaviorClass(BehaviorType.Action, actionName));
-            return AddOnInitialize(c => StateMachineActionExtensions.RunStateActionAsync(Constants.Initialization, c, actionName));
+            return AddOnInitialize(c => StateMachineActionExtensions.RunStateActionAsync(Constants.Initialization, c, actionName, instanceIdSelector));
         }
         #endregion
         

@@ -41,8 +41,8 @@ public sealed class Pins : StateflowsTestClass
                     .AddFlow("number"))
                 .AddInputPin<string>(pin => pin.AddFlow<OutputPin<string>>()
                     .AddFlow("text"))
-                .AddOutputPin<int>(pin => pin.SetTimeToLive(300))
-                .AddOutputPin<string>(pin => pin.SetTimeToLive(300))
+                .AddOutputPin<int>()
+                .AddOutputPin<string>()
                 .AddAction("number", context =>
                 {
                     foreach (var value in context.GetTokensOfType<int>())
@@ -58,14 +58,14 @@ public sealed class Pins : StateflowsTestClass
                 .AddObserver(_ => observer));
             activities.AddActivity("pin-variance", activity => activity
                 .AddInputPin<IAnimal>(pin => pin.AddFlow<OutputPin<IAnimal>>())
-                .AddOutputPin<IAnimal>(pin => pin.SetTimeToLive(300)));
+                .AddOutputPin<IAnimal>());
             activities.AddActivity("pin-transform", activity => activity
                 .AddInputPin<int>(pin => pin.AddFlow<OutputPin<string>>(flow =>
                     flow.AddTransformation<string>(context => Task.FromResult(context.Token.ToString()))))
-                .AddOutputPin<string>(pin => pin.SetTimeToLive(300)));
+                .AddOutputPin<string>());
             activities.AddActivity("pin-direct-output", activity => activity
                 .AddInputPin<int>(pin => pin.AddFlow<OutputPin<int>>())
-                .AddOutputPin<int>(pin => pin.SetTimeToLive(300)));
+                .AddOutputPin<int>());
             activities.AddActivity("no-input-pins", activity => activity
                 .AddInitial(initial => initial.AddControlFlow("unreachable"))
                 .AddAction("unreachable", _ =>
@@ -79,8 +79,8 @@ public sealed class Pins : StateflowsTestClass
                 {
                     activity.AddInputPin<int>(pin => pin.AddFlow("scope"))
                         .AddInputPin<string>(pin => pin.AddFlow("scope"))
-                        .AddOutputPin<int>("root-int", pin => pin.SetTimeToLive(300))
-                        .AddOutputPin<string>("root-text", pin => pin.SetTimeToLive(300));
+                        .AddOutputPin<int>("root-int")
+                        .AddOutputPin<string>("root-text");
                     void Configure(IStructuredActivityBuilder scope) => scope
                         .AddInputPin<int>(pin => pin.AddFlow("scope-int"))
                         .AddInputPin<string>(pin => pin.AddFlow("scope-text"))
@@ -122,14 +122,16 @@ public sealed class Pins : StateflowsTestClass
     public async Task DistinctPinsRouteEverySupportedTypeAndDoNotExecuteUnmatchedPins()
     {
         var activity = Locate("pins");
-        Assert.AreEqual(EventStatus.Consumed, (await activity.SendAsync(new TokensInput().Add(42))).Status);
+        var first = await activity.RequestAsync(new TokensInput().Add(42));
+        Assert.AreEqual(EventStatus.Consumed, first.Status);
         CollectionAssert.AreEquivalent(new[] { "number:42" }, executions.ToArray());
         Assert.AreEqual(1, observer.Executed.Count(type => type == typeof(int)));
         Assert.AreEqual(0, observer.Executed.Count(type => type == typeof(string)));
-        Assert.AreEqual(EventStatus.Consumed, (await activity.SendAsync(new TokensInput().Add(43).Add("hello"))).Status);
+        var second = await activity.RequestAsync(new TokensInput().Add(43).Add("hello"));
+        Assert.AreEqual(EventStatus.Consumed, second.Status);
         CollectionAssert.AreEquivalent(new[] { "number:42", "number:43", "text:hello" }, executions.ToArray());
-        CollectionAssert.AreEquivalent(new[] { 42, 43 }, (await activity.GetOutputAsync<int>(DateTime.MinValue)).ToArray());
-        CollectionAssert.AreEqual(new[] { "hello" }, (await activity.GetOutputAsync<string>(DateTime.MinValue)).ToArray());
+        CollectionAssert.AreEquivalent(new[] { 42, 43 }, first.Response.GetOfType<int>().Concat(second.Response.GetOfType<int>()).ToArray());
+        CollectionAssert.AreEqual(new[] { "hello" }, second.Response.GetOfType<string>().ToArray());
     }
 
     [TestMethod]
@@ -161,10 +163,10 @@ public sealed class Pins : StateflowsTestClass
     {
         var activity = Locate("pin-variance");
         IAnimal animal = new Dog { Name = "Rex" };
-        Assert.AreEqual(EventStatus.Consumed, (await activity.SendAsync(new TokensInput().Add(animal))).Status);
-        Assert.AreEqual("Rex", (await activity.GetOutputAsync<IAnimal>(DateTime.MinValue)).Single().Name);
-        Assert.AreEqual(0, (await activity.GetOutputAsync<Dog>(DateTime.MinValue)).Count(),
-            "Publication uses the pin's declared event type, without synthesizing subtype notifications.");
+        var result = await activity.RequestAsync(new TokensInput().Add(animal));
+        Assert.AreEqual(EventStatus.Consumed, result.Status);
+        Assert.AreEqual("Rex", result.Response.GetOfType<IAnimal>().Single().Name);
+        Assert.AreEqual("Rex", result.Response.GetOfType<Dog>().Single().Name);
         Assert.AreEqual(EventStatus.Rejected, (await activity.SendAsync(new TokensInput().Add(new object()))).Status);
         var text = Locate("pins");
         Assert.AreEqual(EventStatus.Consumed, (await text.SendAsync(new TokensInput().Add<string>(null!))).Status);
@@ -174,16 +176,18 @@ public sealed class Pins : StateflowsTestClass
     public async Task InputPinFlowTransformationUsesTransformedOutputType()
     {
         var activity = Locate("pin-transform");
-        Assert.AreEqual(EventStatus.Consumed, (await activity.SendAsync(new TokensInput().Add(42))).Status);
-        CollectionAssert.AreEqual(new[] { "42" }, (await activity.GetOutputAsync<string>(DateTime.MinValue)).ToArray());
+        var result = await activity.RequestAsync(new TokensInput().Add(42));
+        Assert.AreEqual(EventStatus.Consumed, result.Status);
+        CollectionAssert.AreEqual(new[] { "42" }, result.Response.GetOfType<string>().ToArray());
     }
 
     [TestMethod]
     public async Task InputPinRoutesToItsTypedOutputPin()
     {
         var activity = Locate("pin-direct-output");
-        Assert.AreEqual(EventStatus.Consumed, (await activity.SendAsync(new TokensInput().Add(42))).Status);
-        CollectionAssert.AreEqual(new[] { 42 }, (await activity.GetOutputAsync<int>(DateTime.MinValue)).ToArray());
+        var result = await activity.RequestAsync(new TokensInput().Add(42));
+        Assert.AreEqual(EventStatus.Consumed, result.Status);
+        CollectionAssert.AreEqual(new[] { 42 }, result.Response.GetOfType<int>().ToArray());
     }
 
     [TestMethod]
@@ -194,9 +198,10 @@ public sealed class Pins : StateflowsTestClass
     public async Task EveryPayloadBuilderRoutesAndCollectsAllPins(string kind)
     {
         var activity = Locate($"pins-{kind}");
-        Assert.AreEqual(EventStatus.Consumed, (await activity.SendAsync(new TokensInput().Add(42).Add("hello"))).Status);
-        CollectionAssert.AreEqual(new[] { 42 }, (await activity.GetOutputAsync<int>(DateTime.MinValue)).ToArray());
-        CollectionAssert.AreEqual(new[] { "hello" }, (await activity.GetOutputAsync<string>(DateTime.MinValue)).ToArray());
+        var result = await activity.RequestAsync(new TokensInput().Add(42).Add("hello"));
+        Assert.AreEqual(EventStatus.Consumed, result.Status);
+        CollectionAssert.AreEqual(new[] { 42 }, result.Response.GetOfType<int>().ToArray());
+        CollectionAssert.AreEqual(new[] { "hello" }, result.Response.GetOfType<string>().ToArray());
         Assert.IsNotNull(observer.Scope);
         CollectionAssert.AreEquivalent(new[] { typeof(int), typeof(string) }, observer.InputTypes);
         CollectionAssert.AreEquivalent(new[] { typeof(int), typeof(string) }, observer.OutputTypes);
@@ -304,7 +309,7 @@ public sealed class Pins : StateflowsTestClass
         Assert.AreEqual(NodeType.InputPin, graph.InputPins.Single().Type);
         var rootOutput = graph.OutputPins.Single();
         Assert.IsTrue(rootOutput.IsOutputPin);
-        Assert.AreEqual(NodeType.PublishEventAction, rootOutput.Type);
+        Assert.AreEqual(NodeType.OutputPin, rootOutput.Type);
         var scope = graph.Nodes.Values.Single(node => node.Name == "scope");
         Assert.AreEqual(NodeType.InputPin, scope.InputPins.Single().Type);
         Assert.AreEqual(NodeType.OutputPin, scope.OutputPins.Single().Type);

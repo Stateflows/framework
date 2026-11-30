@@ -71,6 +71,11 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         [DebuggerHidden]
         public TReturn AddGuardActivity<TActivity>(ActivityUtilsBuildAction buildAction = null)
             where TActivity : class, IActivity
+            => AddGuardActivity<TActivity>(buildAction, null);
+
+        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        public TReturn AddGuardActivity<TActivity>(ActivityUtilsBuildAction buildAction, BehaviorInstanceIdSelectorAsync<IDeferralContext<TEvent>> instanceIdSelector)
+            where TActivity : class, IActivity
         {
             var deferral = (IDeferralBuilder)this;
             var vertex = deferral.Vertex;
@@ -79,7 +84,7 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             
             vertex.Graph.StateflowsBuilder.AddActivities(b => b.AddActivity<TActivity>(activityName, buildAction: buildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             deferral.RecordGuard(new OperationRegistration { ImplementationType = typeof(TActivity), Behavior = new BehaviorClass(BehaviorType.Activity, activityName) });
-            return AddGuard(c => StateMachineActivityExtensions.RunDeferralGuardActivityAsync(guardIndex, c, activityName));
+            return AddGuard(c => StateMachineActivityExtensions.RunDeferralGuardActivityAsync(guardIndex, c, activityName, instanceIdSelector));
         }
 
         /// <summary>Runs a new embedded Activity whenever this guard is evaluated.</summary>
@@ -88,6 +93,10 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         /// <returns>The current deferral builder with the activity guard registered.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddGuardActivity(ReactiveActivityBuildAction activityBuildAction)
+            => AddGuardActivity(activityBuildAction, null);
+
+        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        public TReturn AddGuardActivity(ReactiveActivityBuildAction activityBuildAction, BehaviorInstanceIdSelectorAsync<IDeferralContext<TEvent>> instanceIdSelector)
         {
             var deferral = (IDeferralBuilder)this;
             var vertex = deferral.Vertex;
@@ -96,7 +105,7 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             
             vertex.Graph.StateflowsBuilder.AddActivities(b => b.AddActivity(activityName, activityBuildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             deferral.RecordGuard(new OperationRegistration { ImplementationType = null, Behavior = new BehaviorClass(BehaviorType.Activity, activityName) });
-            return AddGuard(c => StateMachineActivityExtensions.RunDeferralGuardActivityAsync(guardIndex, c, activityName));
+            return AddGuard(c => StateMachineActivityExtensions.RunDeferralGuardActivityAsync(guardIndex, c, activityName, instanceIdSelector));
         }
 
         /// <summary>Runs a new embedded Action whenever this guard is evaluated.</summary>
@@ -109,6 +118,11 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         [DebuggerHidden]
         public TReturn AddGuardAction<TAction>(ActionBuildAction<TAction> buildAction = null)
             where TAction : class, IAction
+            => AddGuardAction<TAction>(buildAction, null);
+
+        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        public TReturn AddGuardAction<TAction>(ActionBuildAction<TAction> buildAction, BehaviorInstanceIdSelectorAsync<IDeferralContext<TEvent>> instanceIdSelector)
+            where TAction : class, IAction
         {
             var deferral = (IDeferralBuilder)this;
             var vertex = deferral.Vertex;
@@ -117,7 +131,7 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             
             vertex.Graph.StateflowsBuilder.AddActions(b => b.AddAction<TAction>(actionName, buildAction: buildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             deferral.RecordGuard(new OperationRegistration { ImplementationType = typeof(TAction), Behavior = new BehaviorClass(BehaviorType.Action, actionName) });
-            return AddGuard(c => StateMachineActionExtensions.RunDeferralGuardActionAsync(guardIndex, c, actionName));
+            return AddGuard(c => StateMachineActionExtensions.RunDeferralGuardActionAsync(guardIndex, c, actionName, instanceIdSelector));
         }
 
         /// <summary>Runs a new embedded Action whenever this guard is evaluated.</summary>
@@ -128,6 +142,10 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         /// <returns>The current deferral builder with the action guard registered.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddGuardAction(ActionDelegateAsync actionDelegate, ActionBuildAction buildAction = null)
+            => AddGuardAction(actionDelegate, buildAction, null);
+
+        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        public TReturn AddGuardAction(ActionDelegateAsync actionDelegate, ActionBuildAction buildAction, BehaviorInstanceIdSelectorAsync<IDeferralContext<TEvent>> instanceIdSelector)
         {
             var deferral = (IDeferralBuilder)this;
             var vertex = deferral.Vertex;
@@ -136,7 +154,7 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             
             vertex.Graph.StateflowsBuilder.AddActions(b => b.AddAction(actionName, actionDelegate, buildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             deferral.RecordGuard(new OperationRegistration { ImplementationType = null, Behavior = new BehaviorClass(BehaviorType.Action, actionName) });
-            return AddGuard(c => StateMachineActionExtensions.RunDeferralGuardActionAsync(guardIndex, c, actionName));
+            return AddGuard(c => StateMachineActionExtensions.RunDeferralGuardActionAsync(guardIndex, c, actionName, instanceIdSelector));
         }
 
         /// <summary>Registers predicates for the current deferral rule.</summary>

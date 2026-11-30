@@ -41,7 +41,7 @@ public sealed class PayloadNamedNodes : StateflowsTestClass
                         c.PassAllTokensOn();
                         return Task.CompletedTask;
                     }, b => b.AddPayloadFlow(["first", "second"], "output"))
-                    .AddPayloadOutputPin(["first", "second"], "output", pin => pin.SetTimeToLive(300).SetRetain(true)))
+                    .AddPayloadOutputPin(["first", "second"], "output"))
                 .AddActivity("named-decision", b => b
                     .AddPayloadInputPin(["first", "second", "other"], pin => pin.AddFlow("decision"))
                     .AddPayloadDecision(["first", "second"], "decision", decision => decision.AddFlow("capture"))
@@ -70,15 +70,16 @@ public sealed class PayloadNamedNodes : StateflowsTestClass
                         }))));
 
     [TestMethod]
-    public async Task NamedPinsRoutePayloadTokensAndPublishOutput()
+    public async Task NamedPinsRoutePayloadTokensAndReturnOutput()
     {
         var activity = Locate("named-input-output");
-        Assert.AreEqual(EventStatus.Consumed, (await activity.SendAsync(new TokensInput()
+        var result = await activity.RequestAsync(new TokensInput()
             .Add(Create("first"))
-            .Add(Create("second")))).Status);
+            .Add(Create("second")));
+        Assert.AreEqual(EventStatus.Consumed, result.Status);
 
         CollectionAssert.AreEquivalent(new[] { "first", "second" }, Snapshot());
-        var outputs = await activity.GetOutputAsync(["first", "second"]);
+        var outputs = result.Response.GetPayloadTokens(["first", "second"]);
         CollectionAssert.AreEquivalent(new[] { "first", "second" }, outputs.Select(output => output.Name).ToArray());
     }
 

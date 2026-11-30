@@ -120,6 +120,26 @@ namespace Stateflows.Activities
         /// <returns>A task completed when this visitor has finished handling the notification.</returns>
         Task NodeAddedAsync(string nodeId, string activityName, int activityVersion, string nodeName, NodeType nodeType, string? parentNodeId) => Task.CompletedTask;
 
+        /// <summary>Reports a behavior-call relationship immediately after its caller node is declared.</summary>
+        /// <param name="embeddingId">The definition-level relationship identifier, not a runtime call identifier.</param>
+        /// <param name="activityName">The registered calling activity name.</param>
+        /// <param name="activityVersion">The calling activity definition version.</param>
+        /// <param name="nodeId">The caller node identifier.</param>
+        /// <param name="behaviorClass">The actual target behavior class, including custom behavior types.</param>
+        /// <param name="registeredForEmbedding">Whether this node registers its own target rather than referencing an existing registration.</param>
+        /// <remarks>The target definition is visited independently, not recursively within this visit.</remarks>
+        Task EmbeddedBehaviorAddedAsync(string embeddingId, string activityName, int activityVersion,
+            string nodeId, BehaviorClass behaviorClass, bool registeredForEmbedding) => Task.CompletedTask;
+
+        /// <summary>Reports the declared user implementation type immediately after its embedding relationship.</summary>
+        /// <typeparam name="TImplementation">The action, activity, or agent implementation, not an internal adapter.</typeparam>
+        /// <param name="embeddingId">The embedding relationship identifier.</param>
+        /// <param name="activityName">The registered calling activity name.</param>
+        /// <param name="activityVersion">The calling activity definition version.</param>
+        /// <remarks>Omitted when no implementation type was declared, including delegate and factory definitions.</remarks>
+        Task EmbeddedBehaviorTypeAddedAsync<TImplementation>(string embeddingId, string activityName,
+            int activityVersion) where TImplementation : class => Task.CompletedTask;
+
         /// <summary>Reports a node's concrete CLR implementation type when that type is registered.</summary>
         /// <typeparam name="TNode">The concrete node implementation type.</typeparam>
         /// <param name="nodeId">The engine identity of the node within this activity definition.</param>
@@ -159,6 +179,14 @@ namespace Stateflows.Activities
         /// <param name="parentNodeId">The owning node's identity, or <see langword="null"/> for a root-level pin.</param>
         /// <returns>A task completed when this visitor has finished handling the notification.</returns>
         Task OutputPinAddedAsync<TToken>(string pinId, string activityName, int activityVersion, string? parentNodeId) => Task.CompletedTask;
+
+        /// <summary>Reports output delivery configuration immediately after the output pin declaration.</summary>
+        /// <param name="pinId">The output pin identifier.</param>
+        /// <param name="activityName">The registered activity name.</param>
+        /// <param name="activityVersion">The activity definition version.</param>
+        /// <param name="streaming">Whether tokens are forwarded to an embedded caller immediately rather than at quiescence.</param>
+        Task OutputPinConfigurationAddedAsync(string pinId, string activityName, int activityVersion,
+            bool streaming) => Task.CompletedTask;
 
         /// <summary>Reports the mapped event names accepted by an accept-event node.</summary>
         /// <typeparam name="TEvent">The CLR event type accepted by the node.</typeparam>

@@ -417,7 +417,7 @@ internal sealed partial class BoundActivityDocument(
         BindBindings(document, "", "defaultInitializers", typeof(IDefaultInitializer));
         BindBindings(document, "", "finalizers", typeof(IFinalizer));
         BindBindings(document, "", "observers", typeof(IActivityObserver));
-        BindBindings(document, "", "interceptors", typeof(IActivityInterceptor));
+        BindBindings(document, "", "interceptors", typeof(IBehaviorInterceptor));
         BindBindings(document, "", "exceptionHandlers", typeof(IActivityExceptionHandler));
         if (document["resource"] is { Type: not JTokenType.String })
             Error("/resource", "Resource must be a string.");
@@ -606,8 +606,7 @@ internal sealed partial class BoundActivityDocument(
                         .MakeGenericMethod(eventType, binding.Type).Invoke(null, [child]);
                     callback(child);
                 });
-                var generate = CreateBoundDelegate(typeof(Func<,>).MakeGenericType(typeof(IActionContext),
-                        typeof(Task<>).MakeGenericType(typeof(IEnumerable<>).MakeGenericType(eventType))),
+                var generate = CreateBoundDelegate(typeof(PublishEventActionDelegateAsync<>).MakeGenericType(eventType),
                     nameof(GeneratePublishEvent), eventType, binding.Type, binding);
                 CallGenericInterface(parent, typeof(IPublishEventBase<>), "AddPublishEventAction",
                     [eventType], [name!, generate, actionCallback], methodParameterCount: 3);
@@ -1246,7 +1245,7 @@ internal sealed partial class BoundActivityDocument(
                 builder.AddObserver(async provider => (IActivityObserver)await factory(provider));
                 break;
             case "interceptor":
-                builder.AddInterceptor(async provider => (IActivityInterceptor)await factory(provider));
+                builder.AddInterceptor(async provider => (IBehaviorInterceptor)await factory(provider));
                 break;
             case "exceptionHandler":
                 builder.AddExceptionHandler(async provider => (IActivityExceptionHandler)await factory(provider));

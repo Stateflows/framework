@@ -1,17 +1,18 @@
 <script lang="ts">
   import type { BreakpointTarget } from './model.js';
+  import { sameBreakpointTarget } from './stateMachine.js';
   let { target, label = target.elementId, breakpoints, ontoggle }: {
     target: BreakpointTarget;
     label?: string;
     breakpoints: readonly BreakpointTarget[];
     ontoggle: (target: BreakpointTarget) => void;
   } = $props();
-  let enabled = $derived(breakpoints.some(item => item.elementId === target.elementId && item.operation === target.operation));
+  let enabled = $derived(breakpoints.some(item => sameBreakpointTarget(item, target)));
 </script>
 
 <button class="breakpoint nodrag nopan" class:enabled aria-pressed={enabled}
-  aria-label={`${enabled ? 'Remove' : 'Add'} breakpoint ${label} ${target.operation}`}
-  title={`${enabled ? 'Remove' : 'Add'} breakpoint: ${target.operation}`}
+  aria-label={`${enabled ? 'Remove' : 'Add'} breakpoint ${label} ${target.operation}${target.actionIndex == null ? '' : ` action ${target.actionIndex + 1}`}`}
+  title={`${enabled ? 'Remove' : 'Add'} breakpoint: ${target.operation}${target.actionIndex == null ? '' : ` action ${target.actionIndex + 1}`}`}
   onclick={event => { event.stopPropagation(); ontoggle(target); }}><span></span></button>
 
 <style>

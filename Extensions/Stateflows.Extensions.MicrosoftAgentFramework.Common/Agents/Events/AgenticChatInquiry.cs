@@ -10,4 +10,6 @@ public class AgenticChatInquiry
     public required ChatMessage Message { get; set; }
     /// <summary>Gets or sets the original event and headers whose transition guard requested agent input.</summary>
     public EventHolder GuardTriggerHolder { get; set; }
+    /// <summary>Gets or sets the identifier of the guard awaiting this inquiry.</summary>
+    public string GuardIdentifier { get; set; } = string.Empty;
 }

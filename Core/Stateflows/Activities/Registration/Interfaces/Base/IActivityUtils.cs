@@ -9,14 +9,14 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
     /// <seealso href="https://github.com/Stateflows/framework/wiki/4.5.-Observability">Observability documentation</seealso>
     public interface IActivityUtils<out TReturn>
     {
-        /// <summary>Adds an asynchronously constructed event interceptor.</summary>
+        /// <summary>Adds an asynchronously constructed behavior interceptor.</summary>
         /// <param name="interceptorFactory">Factory that creates the Activity-local component using the current execution's
         /// service provider.</param>
         /// <returns>The current builder.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/4.5.-Observability" />
         TReturn AddInterceptor(ActivityInterceptorFactoryAsync interceptorFactory);
 
-        /// <summary>Adds a synchronously constructed event interceptor.</summary>
+        /// <summary>Adds a synchronously constructed behavior interceptor.</summary>
         /// <param name="interceptorFactory">Factory that creates the Activity-local component using the current execution's
         /// service provider.</param>
         /// <returns>The current builder.</returns>
@@ -26,12 +26,12 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
 
         /// <summary>Adds an interceptor implementation type constructed through the Stateflows activation services.
         /// </summary>
-        /// <typeparam name="TInterceptor">Typed Activity event interceptor implementing <see cref="IActivityInterceptor" />
+        /// <typeparam name="TInterceptor">Typed Activity behavior interceptor implementing <see cref="global::Stateflows.Common.IBehaviorInterceptor" />
         /// .</typeparam>
         /// <returns>The current builder.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/4.5.-Observability" />
         TReturn AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IActivityInterceptor;
+            where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor;
 
         /// <summary>Adds an asynchronously constructed activity observer.</summary>
         /// <param name="observerFactory">Factory that creates the Activity-local component using the current execution's

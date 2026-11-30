@@ -203,7 +203,7 @@ namespace Stateflows.Actions.Registration
 
         [DebuggerHidden]
         public void AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IActionInterceptor
+            where TInterceptor : class, IBehaviorInterceptor
             => AddInterceptor(async serviceProvider => await StateflowsActivator.CreateModelElementInstanceAsync<TInterceptor>(serviceProvider));
 
         [DebuggerHidden]
