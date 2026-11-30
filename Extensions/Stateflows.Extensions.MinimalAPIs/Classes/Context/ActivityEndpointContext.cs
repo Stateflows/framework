@@ -7,6 +7,8 @@ namespace Stateflows.Extensions.MinimalAPIs;
 /// <summary>Implements the request-scoped Activity endpoint context populated by the endpoint filter.</summary>
 public class ActivityEndpointContext : BehaviorEndpointContext, IActivityEndpointContext
 {
+    internal Dictionary<(string ActivityName, string NodeName), Stateflows.Activities.NodeType> NodeTypes { get; set; } = new();
+
     private IReadOnlyTree<IActivityNodeContext>? activeNodes;
     /// <inheritdoc/>
     public IReadOnlyTree<IActivityNodeContext> ActiveNodes =>
@@ -14,7 +16,7 @@ public class ActivityEndpointContext : BehaviorEndpointContext, IActivityEndpoin
             .Translate<IActivityNodeContext>(name => new ActivityNodeContext()
             {
                 Name = name,
-                NodeType = ActivityVisitor.GetNodeType(Behavior.Id.Name, name)
+                NodeType = NodeTypes.GetValueOrDefault((Behavior.Id.Name, name))
             })
             .AsReadOnly();
 }

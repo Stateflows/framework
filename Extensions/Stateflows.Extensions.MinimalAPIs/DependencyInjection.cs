@@ -21,13 +21,9 @@ namespace Stateflows.Extensions.MinimalAPIs;
 /// <remarks>See <see href="https://github.com/Stateflows/framework/wiki/6.4.-Minimal-APIs"/>.</remarks>
 public static class DependencyInjection
 {
-    internal static readonly List<System.Action<StateMachineVisitor>> StateMachineEndpointBuilders = [];
-    
-    internal static readonly List<System.Action<ActivityVisitor>> ActivityEndpointBuilders = [];
-    
-    internal static string ApiRoutePrefix = string.Empty;
-    
-    internal static Interceptor Interceptor { get; private set; }
+    private sealed record StateMachineEndpointRegistration(System.Action<StateMachineVisitor> Build);
+
+    private sealed record ActivityEndpointRegistration(System.Action<ActivityVisitor> Build);
     
     /// <summary>
     /// Registers custom Minimal API endpoints scoped to a State Machine state.
@@ -42,11 +38,11 @@ public static class DependencyInjection
     {
         var stateMachineClass = ((IBehaviorBuilder)stateBuilder).BehaviorClass;
         var stateName = ((IStateBuilderInfo)stateBuilder).Name;
-        StateMachineEndpointBuilders.Add(visitor =>
+        ((IBehaviorBuilder)stateBuilder).ServiceCollection.AddSingleton(new StateMachineEndpointRegistration(visitor =>
         {
-            var builder = new EndpointsBuilder(visitor.RouteBuilder, visitor, visitor.Interceptor, stateMachineClass, visitor.HasDefaultInstance, stateName);
+            var builder = new EndpointsBuilder(visitor.RouteBuilder, visitor, visitor.Interceptor, stateMachineClass, visitor.HasDefaultInstanceFor(stateMachineClass.Name), stateName);
             endpointsBuilder(builder);
-        });
+        }));
         
         return (TReturn)stateBuilder;
     }
@@ -62,11 +58,11 @@ public static class DependencyInjection
         System.Action<IEndpointsBuilder> endpointsBuilder)
     {
         var stateMachineClass = ((IBehaviorBuilder)stateMachineBuilder).BehaviorClass;
-        StateMachineEndpointBuilders.Add(visitor =>
+        ((IBehaviorBuilder)stateMachineBuilder).ServiceCollection.AddSingleton(new StateMachineEndpointRegistration(visitor =>
         {
-            var builder = new EndpointsBuilder(visitor.RouteBuilder, visitor, visitor.Interceptor, stateMachineClass, visitor.HasDefaultInstance);
+            var builder = new EndpointsBuilder(visitor.RouteBuilder, visitor, visitor.Interceptor, stateMachineClass, visitor.HasDefaultInstanceFor(stateMachineClass.Name));
             endpointsBuilder(builder);
-        });
+        }));
 
         return (TReturn)stateMachineBuilder;
     }
@@ -82,11 +78,11 @@ public static class DependencyInjection
         System.Action<IEndpointsBuilder> endpointsBuilder)
     {
         var activityClass = ((IBehaviorBuilder)activityBuilder).BehaviorClass;
-        ActivityEndpointBuilders.Add(visitor =>
+        ((IBehaviorBuilder)activityBuilder).ServiceCollection.AddSingleton(new ActivityEndpointRegistration(visitor =>
         {
-            var builder = new EndpointsBuilder(visitor.RouteBuilder, visitor, visitor.Interceptor, activityClass, visitor.HasDefaultInstance);
+            var builder = new EndpointsBuilder(visitor.RouteBuilder, visitor, visitor.Interceptor, activityClass, visitor.HasDefaultInstanceFor(activityClass.Name));
             endpointsBuilder(builder);
-        });
+        }));
 
         return (TReturn)activityBuilder;
     }
@@ -104,11 +100,11 @@ public static class DependencyInjection
     {
         var activityClass = ((IBehaviorBuilder)structuredActivityBuilder).BehaviorClass;
         var nodeName = ((INodeBuilder)structuredActivityBuilder).Name;
-        ActivityEndpointBuilders.Add(visitor =>
+        ((IBehaviorBuilder)structuredActivityBuilder).ServiceCollection.AddSingleton(new ActivityEndpointRegistration(visitor =>
         {
-            var builder = new EndpointsBuilder(visitor.RouteBuilder, visitor, visitor.Interceptor, activityClass, visitor.HasDefaultInstance, nodeName);
+            var builder = new EndpointsBuilder(visitor.RouteBuilder, visitor, visitor.Interceptor, activityClass, visitor.HasDefaultInstanceFor(activityClass.Name), nodeName);
             endpointsBuilder(builder);
-        });
+        }));
 
         return (TReturn)structuredActivityBuilder;
     }
@@ -121,33 +117,33 @@ public static class DependencyInjection
     /// <remarks>
     /// The default prefix is <c>/stateflows</c>. Behavior definitions must be registered before mapping:
     /// mapping visits the registered definitions to discover events and custom endpoints.
+    /// Each call owns its prefix, interceptors, and HATEOAS links. Call this method multiple times
+    /// with distinct prefixes to expose independent API layers for the same behaviors.
     /// Endpoint conventions, including authorization, must be configured for the application's needs.
     /// </remarks>
     public static void MapStateflowsMinimalAPIsEndpoints(this IEndpointRouteBuilder builder, System.Action<IMinimalAPIsBuilder>? minimalAPIsBuilderAction = null)
     {
-        ApiRoutePrefix = "stateflows";
-
         var interceptors = GetInterceptors(builder, minimalAPIsBuilderAction, out var minimalAPIsBuilder);
 
-        Interceptor = new Interceptor(interceptors)
+        var interceptor = new Interceptor(interceptors)
         {
             ValidationSchemaMappers = new Dictionary<Type, System.Action<System.ComponentModel.DataAnnotations.ValidationAttribute, Microsoft.OpenApi.OpenApiSchema>>(minimalAPIsBuilder.ValidationSchemaMappers)
         };
         
-        var root = string.IsNullOrEmpty(ApiRoutePrefix)
+        var root = string.IsNullOrEmpty(minimalAPIsBuilder.ApiRoutePrefix)
             ? builder
-            : builder.MapGroup($"/{ApiRoutePrefix}");
+            : builder.MapGroup($"/{minimalAPIsBuilder.ApiRoutePrefix}");
 
         var route = "/classes";
         var method = HttpMethods.Get;
-        if (Interceptor.BeforeGetAllClassesEndpointDefinition(ref method, ref route))
+        if (interceptor.BeforeGetAllClassesEndpointDefinition(ref method, ref route))
         {
             var allClasses = root.MapMethods(
                 route,
                 [method],
                 (IBehaviorClassesProvider provider) =>
                 {
-                    var result = Interceptor.FilterBehaviorClasses(provider.AllBehaviorClasses).ToArray();
+                    var result = interceptor.FilterBehaviorClasses(provider.AllBehaviorClasses).ToArray();
                     return result.Length != 0
                         ? Results.Ok(result)
                         : Results.NotFound();
@@ -155,11 +151,11 @@ public static class DependencyInjection
             )
             .WithTags(nameof(Stateflows));
             
-            Interceptor.AfterGetAllClassesEndpointDefinition(method, route, allClasses);
+            interceptor.AfterGetAllClassesEndpointDefinition(method, route, allClasses);
         }
 
         route = "/";
-        if (Interceptor.BeforeGetAllInstancesEndpointDefinition(ref method, ref route))
+        if (interceptor.BeforeGetAllInstancesEndpointDefinition(ref method, ref route))
         {
             var endpointRouteBuilder = root.MapMethods(
                 route,
@@ -167,7 +163,7 @@ public static class DependencyInjection
                 async (IBehaviorClassesProvider provider, IStateflowsStorage storage, ITenantAccessor tenantAccessor) =>
                 {
                     tenantAccessor.CurrentTenantId ??= "host";
-                    var behaviorClasses = Interceptor.FilterBehaviorClasses(provider.AllBehaviorClasses)
+                    var behaviorClasses = interceptor.FilterBehaviorClasses(provider.AllBehaviorClasses)
                         .ToArray();
                     var contextIds = await storage.GetAllContextIdsAsync(behaviorClasses);
                     return Results.Ok(contextIds.Select(id => new { Id = id }));
@@ -175,16 +171,20 @@ public static class DependencyInjection
             )
             .WithTags(nameof(Stateflows));
             
-            Interceptor.AfterGetAllInstancesEndpointDefinition(method, route, endpointRouteBuilder);
+            interceptor.AfterGetAllInstancesEndpointDefinition(method, route, endpointRouteBuilder);
         }
 
-        RegisterActionsApi(builder, Interceptor, root);
+        var apiRoutePrefix = string.IsNullOrEmpty(minimalAPIsBuilder.ApiRoutePrefix)
+            ? string.Empty
+            : $"/{minimalAPIsBuilder.ApiRoutePrefix}";
 
-        RegisterActivitiesApi(builder, Interceptor, root);
+        RegisterActionsApi(builder, interceptor, root, apiRoutePrefix);
 
-        RegisterStateMachinesApi(builder, Interceptor, root);
+        RegisterActivitiesApi(builder, interceptor, root, apiRoutePrefix);
 
-        RegisterEntitiesApi(builder, Interceptor, root);
+        RegisterStateMachinesApi(builder, interceptor, root, apiRoutePrefix);
+
+        RegisterEntitiesApi(builder, interceptor, root, apiRoutePrefix);
     }
 
     private static IEnumerable<IEndpointDefinitionInterceptor> GetInterceptors(IEndpointRouteBuilder builder, System.Action<IMinimalAPIsBuilder>? minimalAPIsBuilderAction, out MinimalAPIsBuilder minimalAPIsBuilder)
@@ -224,7 +224,7 @@ public static class DependencyInjection
     }
 
     private static void RegisterActivitiesApi(IEndpointRouteBuilder builder, Interceptor interceptor,
-        IEndpointRouteBuilder root)
+        IEndpointRouteBuilder root, string apiRoutePrefix)
     {
         var activitiesRegister = builder.ServiceProvider.GetService<IActivitiesRegister>();
         if (activitiesRegister != null)
@@ -275,21 +275,23 @@ public static class DependencyInjection
                 root,
                 interceptor,
                 builder.ServiceProvider.GetRequiredService<ITypeMapper>(),
-                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>()
+                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>(),
+                apiRoutePrefix
             );
 
             activitiesRegister.VisitActivitiesAsync(visitor).GetAwaiter().GetResult();
             visitor.RegisterPinEndpoints();
 
-            foreach (var action in ActivityEndpointBuilders)
+            foreach (var registration in builder.ServiceProvider.GetServices<ActivityEndpointRegistration>())
             {
-                action(visitor);
+                registration.Build(visitor);
             }
+            visitor.RegisterCustomEndpoints();
         }
     }
 
     private static void RegisterActionsApi(IEndpointRouteBuilder builder, Interceptor interceptor,
-        IEndpointRouteBuilder root)
+        IEndpointRouteBuilder root, string apiRoutePrefix)
     {
         var actionsRegister = builder.ServiceProvider.GetService<IActionsRegister>();
         if (actionsRegister != null)
@@ -337,14 +339,14 @@ public static class DependencyInjection
             }
 
             var visitor = new ActionVisitor(root, interceptor, builder.ServiceProvider.GetRequiredService<ITypeMapper>(),
-                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>());
+                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>(), apiRoutePrefix);
 
             actionsRegister.VisitActionsAsync(visitor).GetAwaiter().GetResult();
         }
     }
 
     private static void RegisterStateMachinesApi(IEndpointRouteBuilder builder, Interceptor interceptor,
-        IEndpointRouteBuilder root)
+        IEndpointRouteBuilder root, string apiRoutePrefix)
     {
         var stateMachinesRegister = builder.ServiceProvider.GetService<IStateMachinesRegister>();
         if (stateMachinesRegister != null)
@@ -394,20 +396,22 @@ public static class DependencyInjection
             var visitor = new StateMachineVisitor(
                 root,
                 interceptor,
-                builder.ServiceProvider.GetRequiredService<ITypeMapper>()
+                builder.ServiceProvider.GetRequiredService<ITypeMapper>(),
+                apiRoutePrefix
             );
             
             stateMachinesRegister.VisitStateMachinesAsync(visitor).GetAwaiter().GetResult();
 
-            foreach (var action in StateMachineEndpointBuilders)
+            foreach (var registration in builder.ServiceProvider.GetServices<StateMachineEndpointRegistration>())
             {
-                action(visitor);
+                registration.Build(visitor);
             }
+            visitor.RegisterCustomEndpoints();
         }
     }
 
     private static void RegisterEntitiesApi(IEndpointRouteBuilder builder, Interceptor interceptor,
-        IEndpointRouteBuilder root)
+        IEndpointRouteBuilder root, string apiRoutePrefix)
     {
         var entitiesRegister = builder.ServiceProvider.GetService<IEntitiesRegister>();
         if (entitiesRegister == null)
@@ -460,7 +464,7 @@ public static class DependencyInjection
 
         var visitor = new EntityVisitor(root, interceptor,
                 builder.ServiceProvider.GetRequiredService<ITypeMapper>(),
-                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>());
+                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>(), apiRoutePrefix);
         entitiesRegister.VisitEntitiesAsync(visitor).GetAwaiter().GetResult();
         visitor.RegisterEndpoints();
     }

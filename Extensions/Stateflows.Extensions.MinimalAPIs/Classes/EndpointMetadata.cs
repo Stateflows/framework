@@ -15,6 +15,8 @@ public class EndpointMetadata
     public bool RequireContext { get; set; }
     /// <summary>Gets or sets operation links and their supported lifecycle statuses by scope.</summary>
     public Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; set; }
+
+    internal Dictionary<(string ActivityName, string NodeName), Stateflows.Activities.NodeType> NodeTypes { get; set; } = new();
     
     /// <summary>Gets or sets the asynchronous-flow-local general endpoint context slot.</summary>
     public AsyncLocal<BehaviorEndpointContext> BehaviorContext { get; set; } = new();

@@ -35,6 +35,8 @@ namespace Stateflows.StateMachines.Registration.Builders
 
         int IBehaviorBuilder.BehaviorVersion => Region.Graph.Version;
 
+        Microsoft.Extensions.DependencyInjection.IServiceCollection IBehaviorBuilder.ServiceCollection => Region.Graph.StateflowsBuilder.ServiceCollection;
+
         public RegionBuilder(Region region)
         {
             Region = region;

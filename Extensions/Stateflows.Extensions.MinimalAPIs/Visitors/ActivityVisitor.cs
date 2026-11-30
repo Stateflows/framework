@@ -15,7 +15,8 @@ internal class ActivityVisitor(
     IEndpointRouteBuilder routeBuilder,
     Interceptor interceptor,
     ITypeMapper typeMapper,
-    IPayloadsRegister eventsRegister
+    IPayloadsRegister eventsRegister,
+    string apiRoutePrefix
 ) : BehaviorVisitor(routeBuilder, typeMapper), IActivityVisitor, IBehaviorClassVisitor, ITypeVisitor
 {
     public IEndpointRouteBuilder RouteBuilder => routeBuilder;
@@ -94,9 +95,18 @@ internal class ActivityVisitor(
         RegisterEventEndpoint<T>(CurrentActivityName);
     }
 
-    public static Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; } = new();
+    public HateoasLinksRegistry HateoasLinks { get; } = new(apiRoutePrefix);
 
-    Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> IBehaviorClassVisitor.HateoasLinks => HateoasLinks;
+    private readonly Dictionary<string, bool> defaultInstances = new();
+    private readonly List<System.Action> customEndpoints = [];
+
+    internal bool HasDefaultInstanceFor(string name) => defaultInstances[name];
+
+    internal void RegisterCustomEndpoints()
+    {
+        foreach (var register in customEndpoints)
+            register();
+    }
 
     Task IActivityVisitor.ActivityTypeAddedAsync<TActivity>(string activityId, string activityName, int activityVersion)
     {
@@ -140,10 +150,7 @@ internal class ActivityVisitor(
     private readonly Dictionary<(string Name, int Version, string Id), string> nodeNames = new();
 
     // Node types are taken from the model, so endpoint contexts don't need to hydrate behavior state.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string ActivityName, string NodeName), NodeType> NodeTypes = new();
-
-    internal static NodeType GetNodeType(string activityName, string nodeName)
-        => NodeTypes.TryGetValue((activityName, nodeName), out var nodeType) ? nodeType : default;
+    internal Dictionary<(string ActivityName, string NodeName), NodeType> NodeTypes { get; } = new();
 
     Task IActivityVisitor.NodeTypeAddedAsync<TNode>(string nodeId, string activityName, int activityVersion)
     {
@@ -175,6 +182,7 @@ internal class ActivityVisitor(
     public Task ActivityAddingAsync(string activityId, string activityName, int activityVersion, BehaviorClass? ownerClass = null, BehaviorClass? parentClass = null, bool hasDefaultInstance = false)
     {
         HasDefaultInstance = hasDefaultInstance;
+        defaultInstances[activityName] = hasDefaultInstance;
         OwnerClass = ownerClass;
         if (ownerClass == null)
         {
@@ -656,15 +664,12 @@ internal class ActivityVisitor(
         {
             var behaviorClass = new ActivityClass(activityName);
 
-            DependencyInjection.ActivityEndpointBuilders.Add(visitor =>
+            var hasDefaultInstance = HasDefaultInstance;
+            customEndpoints.Add(() =>
             {
-                var endpointsBuilder = new EndpointsBuilder(routeBuilder, visitor, interceptor, behaviorClass, HasDefaultInstance, nodeName);
+                var endpointsBuilder = new EndpointsBuilder(routeBuilder, this, interceptor, behaviorClass, hasDefaultInstance, nodeName);
 
                 nodeType.CallStaticMethod(nameof(IStructuredActivityNodeEndpoints.RegisterEndpoints), [typeof(IEndpointsBuilder)], [endpointsBuilder]);
-                // RegisterEndpoints<TNode>(endpointsBuilder);
-
-                // var node = (IStructuredActivityNodeEndpoints)StateflowsActivator.CreateUninitializedInstance<TNode>();
-                // node.RegisterEndpoints(endpointsBuilder);
             });
         }
 

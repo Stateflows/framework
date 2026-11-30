@@ -38,6 +38,8 @@ namespace Stateflows.StateMachines.Registration.Builders
 
         int IBehaviorBuilder.BehaviorVersion => Vertex.Graph.Version;
 
+        Microsoft.Extensions.DependencyInjection.IServiceCollection IBehaviorBuilder.ServiceCollection => Vertex.Graph.StateflowsBuilder.ServiceCollection;
+
         public OrthogonalStateBuilder(Vertex vertex)
         {
             Vertex = vertex;

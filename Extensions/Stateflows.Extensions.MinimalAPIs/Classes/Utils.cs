@@ -43,14 +43,14 @@ internal static class Utils
         links.AddRange(
             behaviorInfo.ExpectedEvents.SelectMany(expectedEvent =>
                 hateoasLinks.TryGetValue($"{behaviorInfo.Id.Name}:{(behaviorInfo.Id.Instance == string.Empty ? "default" : "standard")}:event:{expectedEvent.ToShortName().ToCamelCase()}", out var eventLinks)
-                    ? eventLinks.ToInstanceLinks(DependencyInjection.ApiRoutePrefix, behaviorInfo)
+                    ? eventLinks.ToInstanceLinks(behaviorInfo)
                     : []
             )
         );
         
         if (hateoasLinks.TryGetValue(behaviorInfo.Id.Name, out var globalLinks))
         {
-            links.AddRange(globalLinks.ToInstanceLinks(DependencyInjection.ApiRoutePrefix, behaviorInfo));
+            links.AddRange(globalLinks.ToInstanceLinks(behaviorInfo));
         }
         
         if (behaviorInfo is StateMachineInfo { CurrentStates: not null } stateMachineInfo)
@@ -58,7 +58,7 @@ internal static class Utils
             links.AddRange(
                 stateMachineInfo.CurrentStates.GetAllNodes().SelectMany(node =>
                     hateoasLinks.TryGetValue($"{behaviorInfo.Id.Name}:{(behaviorInfo.Id.Instance == string.Empty ? "default" : "standard")}:node:{node.Value}", out var stateLinks)
-                        ? stateLinks.ToInstanceLinks(DependencyInjection.ApiRoutePrefix, behaviorInfo)
+                        ? stateLinks.ToInstanceLinks(behaviorInfo)
                         : []
                 )
             );
@@ -69,7 +69,7 @@ internal static class Utils
             links.AddRange(
                 activityInfo.ActiveNodes.GetAllNodes().SelectMany(node =>
                     hateoasLinks.TryGetValue($"{behaviorInfo.Id.Name}:{(behaviorInfo.Id.Instance == string.Empty ? "default" : "standard")}:node:{node.Value}", out var nodeLinks)
-                        ? nodeLinks.ToInstanceLinks(DependencyInjection.ApiRoutePrefix, behaviorInfo)
+                        ? nodeLinks.ToInstanceLinks(behaviorInfo)
                         : []
                 )
             );
@@ -124,12 +124,12 @@ internal static class Utils
         return metadata;
     }
 
-    private static IEnumerable<HateoasLink> ToInstanceLinks(this IEnumerable<(HateoasLink, BehaviorStatus[])> links, string routePrefix, BehaviorInfo behaviorInfo)
+    private static IEnumerable<HateoasLink> ToInstanceLinks(this IEnumerable<(HateoasLink, BehaviorStatus[])> links, BehaviorInfo behaviorInfo)
         => links
             .Where(link => link.Item2.Contains(behaviorInfo.BehaviorStatus))
             .Select(link => link.Item1 with
             {
-                Href = $"/{routePrefix}{link.Item1.Href.Replace("{instance}", behaviorInfo.Id.Instance)}"
+                Href = link.Item1.Href.Replace("{instance}", behaviorInfo.Id.Instance)
             });
     
     public static IResult ToResult<TResponse>(this RequestResult<TResponse> result, string method, string path, IEnumerable<EventHolder> notifications, BehaviorInfo behaviorInfo, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks)

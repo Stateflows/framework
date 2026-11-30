@@ -16,7 +16,8 @@ namespace Stateflows.Extensions.MinimalAPIs;
 internal class StateMachineVisitor(
     IEndpointRouteBuilder routeBuilder,
     Interceptor interceptor,
-    ITypeMapper typeMapper
+    ITypeMapper typeMapper,
+    string apiRoutePrefix
 ) : StateMachines.StateMachineVisitor, IBehaviorClassVisitor, ITypeVisitor
 {
     public IEndpointRouteBuilder RouteBuilder => routeBuilder;
@@ -41,9 +42,18 @@ internal class StateMachineVisitor(
         RegisterEventEndpoint<T>(CurrentStateMachineName);
     }
 
-    public static Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; } = new();
+    public HateoasLinksRegistry HateoasLinks { get; } = new(apiRoutePrefix);
 
-    Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> IBehaviorClassVisitor.HateoasLinks => HateoasLinks;
+    private readonly Dictionary<string, bool> defaultInstances = new();
+    private readonly List<System.Action> customEndpoints = [];
+
+    internal bool HasDefaultInstanceFor(string name) => defaultInstances[name];
+
+    internal void RegisterCustomEndpoints()
+    {
+        foreach (var register in customEndpoints)
+            register();
+    }
 
     public override Task InitializerAddedAsync<TInitializationEvent>(string id, string stateMachineName, int stateMachineVersion, IReadOnlyList<string> eventNames)
     {
@@ -91,6 +101,7 @@ internal class StateMachineVisitor(
         BehaviorClass? owner, BehaviorClass? parent, bool hasDefaultInstance)
     {
         HasDefaultInstance = hasDefaultInstance;
+        defaultInstances[stateMachineName] = hasDefaultInstance;
 
         return Task.CompletedTask;
     }
@@ -561,9 +572,10 @@ internal class StateMachineVisitor(
         {
             var behaviorClass = new StateMachineClass(stateMachineName);
 
-            DependencyInjection.StateMachineEndpointBuilders.Add(visitor =>
+            var hasDefaultInstance = HasDefaultInstance;
+            customEndpoints.Add(() =>
             {
-                var endpointsBuilder = new EndpointsBuilder(routeBuilder, visitor, interceptor, behaviorClass, HasDefaultInstance, vertexName);
+                var endpointsBuilder = new EndpointsBuilder(routeBuilder, this, interceptor, behaviorClass, hasDefaultInstance, vertexName);
 
                 vertexType.CallStaticMethod(nameof(IStateEndpoints.RegisterEndpoints), [typeof(IEndpointsBuilder)], [endpointsBuilder]);
             });

@@ -37,7 +37,7 @@ internal static class RequestBodyExtensions
         Interceptor interceptor,
         string behaviorType,
         string behaviorName,
-        Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks,
+        HateoasLinksRegistry customHateoasLinks,
         bool hasDefaultInstance = false,
         BehaviorStatus[]? supportedStatuses = null,
         IAuthorizeData[]? authorization = null
@@ -315,7 +315,7 @@ internal static class RequestBodyExtensions
         Interceptor interceptor,
         string behaviorType,
         string behaviorName,
-        Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks,
+        HateoasLinksRegistry customHateoasLinks,
         bool hasDefaultInstance = false,
         BehaviorStatus[]? supportedStatuses = null
     )

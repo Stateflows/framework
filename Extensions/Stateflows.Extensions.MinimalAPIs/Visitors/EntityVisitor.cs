@@ -25,7 +25,8 @@ internal class EntityVisitor(
     IEndpointRouteBuilder routeBuilder,
     Interceptor interceptor,
     ITypeMapper typeMapper,
-    IPayloadsRegister payloadsRegister
+    IPayloadsRegister payloadsRegister,
+    string apiRoutePrefix
 ) : Entities.EntityVisitor
 {
     private sealed class EntityDefinition(string name, int version)
@@ -42,7 +43,7 @@ internal class EntityVisitor(
     private readonly Dictionary<string, EntityDefinition> definitions = new();
     private EntityDefinition? current;
 
-    public Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; } = new();
+    public HateoasLinksRegistry HateoasLinks { get; } = new(apiRoutePrefix);
 
     // Runs after all configured interceptors, so it observes the final method and route of every entity endpoint.
     private readonly Interceptor entityInterceptor = new([interceptor, new RouteConflictDetector()]);

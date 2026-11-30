@@ -15,12 +15,13 @@ internal class ActionVisitor(
     IEndpointRouteBuilder routeBuilder,
     Interceptor interceptor,
     ITypeMapper typeMapper,
-    IPayloadsRegister eventsRegister
+    IPayloadsRegister eventsRegister,
+    string apiRoutePrefix
 )
     : BehaviorVisitor(routeBuilder, typeMapper), IActionVisitor, IBehaviorClassVisitor, ITypeVisitor
 {
     public IEndpointRouteBuilder RouteBuilder => routeBuilder;
-    public Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; set; } = new();
+    public HateoasLinksRegistry HateoasLinks { get; } = new(apiRoutePrefix);
     private BehaviorClass? OwnerClass = null;
     public bool HasDefaultInstance { get; private set; } = false;
     private string CurrentActionName = string.Empty;

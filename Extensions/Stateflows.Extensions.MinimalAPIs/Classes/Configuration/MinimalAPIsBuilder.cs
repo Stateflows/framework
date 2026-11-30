@@ -24,6 +24,8 @@ internal class MinimalAPIsBuilder(IServiceProvider serviceProvider) :
     public EndpointKind CurrentKind = EndpointKind.All;
     public bool? CurrentIsDefaultInstance = null;
 
+    internal string ApiRoutePrefix { get; private set; } = "stateflows";
+
     private ConfigurationInterceptor Interceptor
     {
         get
@@ -58,7 +60,8 @@ internal class MinimalAPIsBuilder(IServiceProvider serviceProvider) :
 
     public IMinimalAPIsBuilder SetApiRoutePrefix(string apiRoutePrefix)
     {
-        DependencyInjection.ApiRoutePrefix = apiRoutePrefix;
+        ArgumentNullException.ThrowIfNull(apiRoutePrefix);
+        ApiRoutePrefix = apiRoutePrefix.Trim('/');
         return this;
     }
 

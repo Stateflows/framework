@@ -65,7 +65,8 @@ internal class EndpointsBuilder(
                     Pattern = pattern,
                     RequireContext = requireContext,
                     ScopeName = scopeName,
-                    HateoasLinks = visitor.HateoasLinks
+                    HateoasLinks = visitor.HateoasLinks,
+                    NodeTypes = visitor is ActivityVisitor activityVisitor ? activityVisitor.NodeTypes : new()
                 })
                 .WithTags($"{behaviorClass.Type} {behaviorClass.Name}")
             ;
@@ -90,7 +91,7 @@ internal class EndpointsBuilder(
         if (hasDefaultInstance)
         {
             var defaultHandler = handler;
-            route = $"/{behaviorClass.Type.ToResource()}/{behaviorClass.Name}/{pattern}";
+            route = $"/{behaviorClass.Type.ToResource()}/{behaviorClass.Name}{pattern}";
             endpointEnabled = interceptor.BeforeCustomEndpointDefinition(behaviorClass, isDefaultInstance: true, ref methods, ref route);
 
             requireContext = defaultHandler.Method.GetParameters().Any(parameter =>
@@ -134,7 +135,8 @@ internal class EndpointsBuilder(
                         Pattern = pattern,
                         RequireContext = requireContext,
                         ScopeName = scopeName,
-                        HateoasLinks = visitor.HateoasLinks
+                        HateoasLinks = visitor.HateoasLinks,
+                        NodeTypes = visitor is ActivityVisitor defaultActivityVisitor ? defaultActivityVisitor.NodeTypes : new()
                     })
                     .WithTags($"{behaviorClass.Type} {behaviorClass.Name}")
                 ;
