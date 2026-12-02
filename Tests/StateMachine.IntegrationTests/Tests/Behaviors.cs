@@ -11,7 +11,7 @@ using Deny = Stateflows.Common.Deny;
 
 namespace StateMachine.IntegrationTests.Tests
 {
-    public class TypedAcceptEventAction(IBehaviorContext context, [FromProjection<ExtendedState<bool>>(EntityScope.Owner)] bool value, IParentBehaviorContext parentContext, IActivityContext activityContext) : IAcceptEventActionNode<SomeEvent>
+    public class TypedAcceptEventAction(IOwnerBehaviorContext context, [FromProjection<ExtendedState<bool>>(EntityScope.Owner)] bool value, IParentBehaviorContext parentContext, IActivityContext activityContext) : IAcceptEventActionNode<SomeEvent>
     {
         public async Task ExecuteAsync(SomeEvent @event, CancellationToken cancellationToken)
         {
@@ -45,12 +45,19 @@ namespace StateMachine.IntegrationTests.Tests
     {
         public interface EntityWithList
         {
-            [Field]
-            public IList<string>? Messages { get; set; }
+            [CollectionField]
+            public IList<string>? Messages { get; }
     
             [Mutation]
-            public void SetMessages(List<string> messages) => Messages = messages;
-            
+            public void SetMessages(List<string> messages)
+            {
+                Messages.Clear();
+                foreach (var message in messages)
+                {
+                    Messages.Add(message);
+                }
+            }
+
             [Projection(PublishScope.Owner)]
             public string[] MessagesProjection => Messages?.ToArray() ?? [];
         }

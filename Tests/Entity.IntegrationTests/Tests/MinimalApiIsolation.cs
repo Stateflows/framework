@@ -34,6 +34,14 @@ public sealed class MinimalApiIsolation
         void Increment(Verify mutation) => Count++;
     }
 
+    public record ReadLayerCount(int Offset) : IQuery<int>;
+
+    public interface IQueriedLayerEntity
+    {
+        [Field] int Count { get; set; }
+        [Query] int Read(ReadLayerCount query) => Count + query.Offset;
+    }
+
     public sealed class Waiting : IStateEndpoints
     {
         public static void RegisterEndpoints(IEndpointsBuilder endpoints)
@@ -110,6 +118,30 @@ public sealed class MinimalApiIsolation
         var operations = body.GetProperty("links").EnumerateArray()
             .Select(link => $"{link.GetProperty("method").GetString()} {link.GetProperty("href").GetString()}").ToArray();
         Assert.AreEqual(operations.Length, operations.Distinct().Count(), "Links must not accumulate across mappings or hosts.");
+    }
+
+    [TestMethod]
+    public async Task CustomEndpointCanQueryRelatedEntity()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Error);
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(machines =>
+            machines.AddStateMachine("query-endpoint", machine => machine
+                .AddEntity<IQueriedLayerEntity>(entity => entity.AddDefaultInitializer(context => context.Entity.Count = 5))
+                .AddInitialState("waiting")
+                .AddEndpoints(endpoints => endpoints.AddGet("/read", async (IStateMachineEndpointContext context) =>
+                {
+                    var result = await context.Behavior.TryQueryAsync<IQueriedLayerEntity, ReadLayerCount, int>(new(3));
+                    Assert.AreEqual((true, 8), result);
+                    return context.Response(result.Result);
+                })))));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        await app.StartAsync();
+        using var client = Client(app);
+        await GetJson(client, "/stateflows/stateMachines/query-endpoint/one/status?implicitInitialization=true");
+        await GetJson(client, "/stateflows/stateMachines/query-endpoint/one/read");
     }
 
     [TestMethod]

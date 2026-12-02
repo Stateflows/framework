@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Stateflows.Common;
+using Stateflows.Common.Classes;
 using Stateflows.Common.Interfaces;
 using Stateflows.Entities;
 using IBehaviorContext = Stateflows.Extensions.MinimalAPIs.Interfaces.IBehaviorContext;
@@ -102,6 +103,11 @@ public class BehaviorContext : IBehaviorContext
         var result = await entity.RequestAsync(new ProjectionRequest<TProjection>(), headers);
         return (result.Status == EventStatus.Consumed, result.Response);
     }
+
+    /// <inheritdoc/>
+    public Task<(bool Success, TResult Result)> TryQueryAsync<TQuery, TResult>(string entityName, TQuery query, IDictionary<string, object>? headers = null)
+        where TQuery : IQuery<TResult>
+        => EntityOperations.QueryAsync<TQuery, TResult>(locator, Id, entityName, query, headers);
 
     /// <inheritdoc/>
     public async Task<bool> TrySetFieldAsync<TFieldType>(string entityName, string fieldName, TFieldType fieldValue, IDictionary<string, object>? headers = null)

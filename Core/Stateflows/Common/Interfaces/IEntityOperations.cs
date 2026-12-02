@@ -42,6 +42,29 @@ public interface IEntityOperations<TReturn>
         where TTemplate : class
         => TryGetProjectionAsync<TProjection>(Entity<TTemplate>.Name, headers);
 
+    /// <summary>Requests a parameterized, transactional read from an entity by its registered name.</summary>
+    /// <typeparam name="TQuery">The query parameter type.</typeparam>
+    /// <typeparam name="TResult">The query result type.</typeparam>
+    /// <param name="entityName">The registered entity name.</param>
+    /// <param name="query">The caller-supplied parameter.</param>
+    /// <param name="headers">Optional delivery headers.</param>
+    /// <returns>A success flag and the result, including a null result when the query succeeds.</returns>
+    /// <remarks>An unknown entity or query, a failed handler, or a request without a response returns an unsuccessful result.</remarks>
+    Task<(bool Success, TResult Result)> TryQueryAsync<TQuery, TResult>(string entityName, TQuery query, IDictionary<string, object>? headers = null)
+        where TQuery : IQuery<TResult>;
+
+    /// <summary>Requests a parameterized, transactional read from the entity identified by its template type.</summary>
+    /// <typeparam name="TTemplate">The entity template type.</typeparam>
+    /// <typeparam name="TQuery">The query parameter type.</typeparam>
+    /// <typeparam name="TResult">The query result type.</typeparam>
+    /// <param name="query">The caller-supplied parameter.</param>
+    /// <param name="headers">Optional delivery headers.</param>
+    /// <returns>A success flag and the result, including a null result when the query succeeds.</returns>
+    Task<(bool Success, TResult Result)> TryQueryAsync<TTemplate, TQuery, TResult>(TQuery query, IDictionary<string, object>? headers = null)
+        where TTemplate : class
+        where TQuery : IQuery<TResult>
+        => TryQueryAsync<TQuery, TResult>(Entity<TTemplate>.Name, query, headers);
+
     /// <summary>Sets a field on an entity by its registered name.</summary>
     /// <typeparam name="TFieldType">The field value type.</typeparam>
     /// <param name="entityName">The registered entity name.</param>

@@ -25,7 +25,7 @@ public sealed partial class BehaviorNotificationTests
                     {
                         context.Entity.Contact.Name = "initial";
                         context.Entity.Note = "initial note";
-                        var contact = EntityValue.Create<IStructuredContact>();
+                        var contact = EntityValue.Create<IListContact>();
                         contact.Name = "list";
                         context.Entity.Contacts.Add(contact);
                     })))))
@@ -52,7 +52,8 @@ public sealed partial class BehaviorNotificationTests
             Assert.AreEqual("updated", after.Response.ListName);
 
             var read = await entity.RequestAsync(new FieldStateRequest<IStructuredContact> { Name = "Contact" });
-            Assert.AreEqual(EventStatus.Rejected, read.Status);
+            Assert.AreEqual(EventStatus.Consumed, read.Status);
+            Assert.AreEqual("updated", read.Response.Value.Name);
             var child = await entity.RequestAsync(new FieldStateRequest<string> { Name = "Contact.Name" });
             Assert.AreEqual(EventStatus.Consumed, child.Status);
             Assert.AreEqual("updated", child.Response.Value);
@@ -62,20 +63,20 @@ public sealed partial class BehaviorNotificationTests
                 (await entity.RequestAsync(new ProjectionRequest<StructuredContactProjection>())).Response.Name);
             Assert.AreEqual(EventStatus.Consumed,
                 (await entity.SendAsync(new FieldState<string> { Name = "Contact.Name", Value = "updated" })).Status);
-            var list = await entity.RequestAsync(new FieldStateRequest<IList<IStructuredContact>> { Name = "Contacts" });
+            var list = await entity.RequestAsync(new FieldStateRequest<IList<IListContact>> { Name = "Contacts" });
             Assert.AreEqual(EventStatus.Consumed, list.Status);
             Assert.AreEqual("updated", list.Response.Value[0].Name);
             var listChild = await entity.RequestAsync(new FieldStateRequest<string> { Name = "Contacts[0].Name" });
             Assert.AreEqual(EventStatus.Consumed, listChild.Status);
             Assert.AreEqual("updated", listChild.Response.Value);
-            var inserted = EntityValue.Create<IStructuredContact>();
+            var inserted = EntityValue.Create<IListContact>();
             inserted.Name = "inserted";
             Assert.AreEqual(EventStatus.Consumed,
-                (await entity.SendAsync(new FieldState<IStructuredContact> { Name = "Contacts[1]", Value = inserted })).Status);
+                (await entity.SendAsync(new FieldState<IListContact> { Name = "Contacts[1]", Value = inserted })).Status);
             Assert.AreEqual("inserted",
                 (await entity.RequestAsync(new FieldStateRequest<string> { Name = "Contacts[1].Name" })).Response.Value);
             Assert.AreEqual(EventStatus.Consumed, (await entity.SendAsync(new DeleteField { Name = "Contacts[1]" })).Status);
-            Assert.AreEqual(1, (await entity.RequestAsync(new FieldStateRequest<IList<IStructuredContact>> { Name = "Contacts" })).Response.Value.Count);
+            Assert.AreEqual(1, (await entity.RequestAsync(new FieldStateRequest<IList<IListContact>> { Name = "Contacts" })).Response.Value.Count);
             Assert.AreEqual(EventStatus.Consumed, (await entity.SendAsync(new DeleteField { Name = "Note" })).Status);
             var note = await entity.RequestAsync(new FieldStateRequest<string?> { Name = "Note" });
             Assert.AreEqual(EventStatus.Consumed, note.Status);
@@ -107,12 +108,17 @@ public sealed partial class BehaviorNotificationTests
         [Field] int NameLength => Name.Length;
     }
 
+    public interface IListContact
+    {
+        [Field(FieldAccess.Get | FieldAccess.Set)] string Name { get; set; }
+    }
+
     public interface IStructuredContactEntity
     {
-        [StructuredField] IStructuredContact Contact { get; }
-        [CollectionField(CollectionFieldAccess.Get | CollectionFieldAccess.Insert | CollectionFieldAccess.Delete)] IList<IStructuredContact> Contacts { get; }
+        [StructuredField(FieldAccess.Get | FieldAccess.Set)] IStructuredContact Contact { get; set; }
+        [CollectionField(CollectionFieldAccess.Get | CollectionFieldAccess.Insert | CollectionFieldAccess.Update | CollectionFieldAccess.Delete)] IList<IListContact> Contacts { get; }
         [Field(FieldAccess.Get | FieldAccess.Delete)] string? Note { get; set; }
-        [StructuredField] IRecursiveContact Recursive { get; }
+        [StructuredField(FieldAccess.Get)] IRecursiveContact Recursive { get; }
         [Field] int NameLength => Contact.NameLength;
         [Projection] StructuredContactProjection Snapshot => new(Contact.Name, NameLength, Contacts[0].Name);
         [Projection] IStructuredContact ContactProjection => Contact;
@@ -127,7 +133,7 @@ public sealed partial class BehaviorNotificationTests
     public interface IRecursiveContact
     {
         [Field(FieldAccess.Get)] string Name { get; set; }
-        [StructuredField] IRecursiveContact Child { get; }
+        [StructuredField(FieldAccess.Get)] IRecursiveContact Child { get; }
     }
 
     public record RenameStructuredContact(string Name);

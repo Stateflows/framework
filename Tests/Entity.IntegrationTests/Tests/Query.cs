@@ -6,6 +6,7 @@ using Stateflows.Common.Context.Interfaces;
 using Stateflows.Entities.Attributes;
 using Stateflows.Entities.Registration.Interfaces;
 using Stateflows.Payloads;
+using Stateflows.StateMachines;
 
 namespace Entity.IntegrationTests.Tests;
 
@@ -26,6 +27,7 @@ public record MultipleResultQuery : IQuery<int>, IQuery<string>;
 public readonly record struct StructQuery(int Offset) : IQuery<int>;
 public interface IAbstractQueryContract : IQuery<int>;
 public abstract record AbstractQuery : IQuery<int>;
+public record QueryRelatedEntity;
 
 public interface IQueryBase
 {
@@ -191,6 +193,52 @@ public class Query : StateflowsTestClass
         Assert.IsTrue(ServiceProvider.GetRequiredService<IEntityLocator>()
             .TryLocateEntity(new EntityClass(name).ToId(instance), out var entity));
         return entity;
+    }
+
+    [TestClass]
+    public class RelatedEntityQueries : StateflowsTestClass
+    {
+        [TestInitialize]
+        public override void Initialize() => base.Initialize();
+
+        [TestCleanup]
+        public override void Cleanup() => base.Cleanup();
+
+        protected override void InitializeStateflows(IStateflowsBuilder builder)
+            => builder.AddStateMachines(machines => machines.AddStateMachine("query-operations", machine => machine
+                .AddEntity<IQueryEntity>(entity => entity
+                    .AddDefaultInitializer(context => context.Entity.First = 4)
+                    .AddQuery<FailedQuery, int>((_, _) => throw new InvalidOperationException("query failed")))
+                .AddInitialState("initial", state => state.AddTransition<QueryRelatedEntity>("done",
+                    transition => transition.AddEffect(async context =>
+                    {
+                        var operations = context.Behavior;
+                        var noInitialization = new Dictionary<string, object> { [EventHeaderNames.NoImplicitInitialization] = true };
+                        Assert.IsFalse((await operations.TryQueryAsync<IQueryEntity, GetFirstQuery, string>(new(true), noInitialization)).Success);
+                        var named = await operations.TryQueryAsync<GetFirstQuery, string>(Entity<IQueryEntity>.Name, new(true));
+                        Assert.AreEqual((true, "VALUE:4"), named);
+                        var typed = await operations.TryQueryAsync<IQueryEntity, GetFirstQuery, string>(new(false));
+                        Assert.AreEqual((true, "value:4"), typed);
+                        var nullResult = await operations.TryQueryAsync<IQueryEntity, NullQuery, string?>(new());
+                        Assert.IsTrue(nullResult.Success);
+                        Assert.IsNull(nullResult.Result);
+                        Assert.IsFalse((await operations.TryQueryAsync<IQueryEntity, FailedQuery, int>(new())).Success);
+                        Assert.IsFalse((await operations.TryQueryAsync<IQueryEntity, UnknownQuery, int>(new())).Success);
+                        Assert.IsFalse((await operations.TryQueryAsync<GetFirstQuery, string>("missing", new(true))).Success);
+                        IQuery<int> invalid = new MultipleResultQuery();
+                        await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+                            () => operations.TryQueryAsync<IQuery<int>, int>("missing", invalid));
+                        await Assert.ThrowsExactlyAsync<ArgumentNullException>(
+                            () => operations.TryQueryAsync<GetFirstQuery, string>("missing", null!));
+                    })))
+                .AddState("done")));
+
+        [TestMethod]
+        public async Task QueryOperationsFollowEntityBehaviorSemantics()
+        {
+            Assert.IsTrue(StateMachineLocator.TryLocateStateMachine(new StateMachineId("query-operations", "one"), out var machine));
+            Assert.AreEqual(EventStatus.Consumed, (await machine.SendAsync(new QueryRelatedEntity())).Status);
+        }
     }
 
     [TestMethod]

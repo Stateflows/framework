@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Stateflows.Common.Engine;
 using Stateflows.Entities;
@@ -88,6 +89,26 @@ internal static class EntityOperations
             if (!locator.TryLocateBehavior(target!.Value, out var entity)) return (false, default(T)!);
             var result = await entity.RequestAsync(request, deliveryHeaders);
             return (result.Status == EventStatus.Consumed, result.Response);
+        });
+    }
+
+    public static async Task<(bool Success, TResult Result)> QueryAsync<TQuery, TResult>(IBehaviorLocator locator, BehaviorId? owner, string name, TQuery query, IDictionary<string, object>? headers)
+        where TQuery : IQuery<TResult>
+    {
+        QueryContract.Validate(typeof(TQuery), typeof(TResult));
+        ArgumentNullException.ThrowIfNull(query);
+        QueryContract.Validate(query.GetType(), typeof(TResult));
+        var target = Target(owner, name);
+        return await BehaviorObservation.EntityAsync(owner, target, name, EntityOperationKind.Query, query,
+            DefinitionId(target, $"query:{query.GetType().AssemblyQualifiedName}"), async () =>
+        {
+            if (!owner.HasValue) return (false, default(TResult)!);
+            var deliveryHeaders = Prepare(owner.Value, headers);
+            if (!locator.TryLocateBehavior(target!.Value, out var entity)) return (false, default(TResult)!);
+            var result = await entity.RequestAsync<TResult>(query, deliveryHeaders);
+            return result.Status == EventStatus.Consumed && result.HasResponse
+                ? (true, result.Response)
+                : (false, default!);
         });
     }
 }

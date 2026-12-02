@@ -66,7 +66,7 @@ public sealed record BehaviorCallContext(
 /// <param name="Target">The resolved entity instance, or null when no target can be resolved.</param>
 /// <param name="EntityName">The requested registered entity name.</param>
 /// <param name="Kind">The requested entity operation category.</param>
-/// <param name="Request">The mutation, field request, or projection request payload, when present.</param>
+/// <param name="Request">The mutation, field request, projection request, or query payload, when present.</param>
 /// <param name="DefinitionElementId">The canonical requested model element identifier, or null without an identifiable owner.</param>
 public sealed record EntityOperationContext(
     Guid OperationId, BehaviorId Source, BehaviorId? Owner, BehaviorId? Target,
@@ -82,5 +82,7 @@ public enum EntityOperationKind
     /// <summary>Requests a field's current value.</summary>
     FieldRead,
     /// <summary>Requests a projection value, potentially from a caller-side cache.</summary>
-    ProjectionRead
+    ProjectionRead,
+    /// <summary>Requests a parameterized query result.</summary>
+    Query
 }

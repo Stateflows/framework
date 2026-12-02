@@ -119,6 +119,15 @@ namespace Stateflows.Common.Context.Classes
         Task<(bool Success, TProjection Projection)> IEntityOperations<IOwnerBehaviorContext>.TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, object>? headers)
             => TryGetProjectionAsync<TProjection>(Context.ContextOwnerId, entityName, headers);
 
+        Task<(bool Success, TResult Result)> IEntityOperations<IBehaviorContext>.TryQueryAsync<TQuery, TResult>(string entityName, TQuery query, IDictionary<string, object>? headers)
+            => EntityOperations.QueryAsync<TQuery, TResult>(this, Id, entityName, query, headers);
+
+        Task<(bool Success, TResult Result)> IEntityOperations<IParentBehaviorContext>.TryQueryAsync<TQuery, TResult>(string entityName, TQuery query, IDictionary<string, object>? headers)
+            => EntityOperations.QueryAsync<TQuery, TResult>(this, Context.ContextParentId, entityName, query, headers);
+
+        Task<(bool Success, TResult Result)> IEntityOperations<IOwnerBehaviorContext>.TryQueryAsync<TQuery, TResult>(string entityName, TQuery query, IDictionary<string, object>? headers)
+            => EntityOperations.QueryAsync<TQuery, TResult>(this, Context.ContextOwnerId, entityName, query, headers);
+
         private Task SubscribeAsync<TNotification>(BehaviorId subscribeeBehaviorId, BehaviorId behaviorId)
             => Subscriber.SubscribeAsync<TNotification>(subscribeeBehaviorId, behaviorId);
 

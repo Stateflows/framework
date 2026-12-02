@@ -26,6 +26,7 @@ public class BehaviorOperationObservation : StateflowsTestClass
     private int parallelStarted;
     private Exception? observedFailure;
     public sealed record Question : IRequest<int>;
+    public sealed record EntityQuestion(bool Respond) : IQuery<int>;
 
     public sealed class Log
     {
@@ -112,7 +113,7 @@ public class BehaviorOperationObservation : StateflowsTestClass
         public bool TryProvideBehavior(BehaviorId id, out IBehavior behavior)
         {
             var found = id.Type == "fake" || id.Type == BehaviorType.Entity &&
-                id.Name is "source.entity.owned" or "declared-mutation.entity.owned" or "delete-field.entity.owned";
+                id.Name is "source.entity.owned" or "declared-mutation.entity.owned" or "delete-field.entity.owned" or "query-operation.entity.owned";
             behavior = found ? new Fake(id) : null!;
             return found;
         }
@@ -129,10 +130,13 @@ public class BehaviorOperationObservation : StateflowsTestClass
             => Task.FromResult(new SendResult(EventStatus.Dispatched, new EventValidation(true)));
         public Task<RequestResult<T>> RequestAsync<T>(IRequest<T> request, IDictionary<string, object>? headers = null)
         {
+            if (request is EntityQuestion { Respond: false })
+                return Task.FromResult(new RequestResult<T>(new RequestResult(null, EventStatus.Consumed)));
             object? value = request switch
             {
                 FieldStateRequest<int> => new FieldState<int> { Name = "count", Value = 7 },
                 ProjectionRequest<int> => 9,
+                EntityQuestion => 13,
                 _ => default(T)
             };
             return Task.FromResult(new RequestResult<T>(((T)value!).ToEventHolder(), EventStatus.Consumed));
@@ -229,6 +233,13 @@ public class BehaviorOperationObservation : StateflowsTestClass
                 Assert.IsFalse(await context.Behavior.TryDeleteFieldAsync("missing", "Value"));
                 Assert.IsFalse(await ((IEntityOperations<IParentBehaviorContext>)context).TryDeleteFieldAsync("owned", "Value"));
                 Assert.IsFalse(await ((IEntityOperations<IOwnerBehaviorContext>)context).TryDeleteFieldAsync("owned", "Value"));
+            })
+            .AddAction("query-operation", async context =>
+            {
+                Assert.AreEqual((true, 13), await context.Behavior.TryQueryAsync<EntityQuestion, int>("owned", new(true)));
+                Assert.IsFalse((await context.Behavior.TryQueryAsync<EntityQuestion, int>("owned", new(false))).Success);
+                Assert.IsFalse((await ((IEntityOperations<IParentBehaviorContext>)context).TryQueryAsync<EntityQuestion, int>("owned", new(true))).Success);
+                Assert.IsFalse((await ((IEntityOperations<IOwnerBehaviorContext>)context).TryQueryAsync<EntityQuestion, int>("owned", new(true))).Success);
             })
             .AddAction("dispatch", async context =>
             {
@@ -387,6 +398,24 @@ public class BehaviorOperationObservation : StateflowsTestClass
         Assert.IsNull(operations[3].Owner);
         Assert.AreEqual(1, log.Calls.Count);
         Assert.AreEqual(operations[0].OperationId, log.Calls.Single().ParentOperationId);
+    }
+
+    [TestMethod]
+    public async Task QueryOperationsAreObservedAndRequireAResponse()
+    {
+        Assert.IsTrue(ActionLocator.TryLocateAction(new ActionId("query-operation", "one"), out var action));
+        Assert.AreEqual(EventStatus.Consumed, (await action.ExecuteAsync()).Status);
+        var operations = log.Entities.ToArray();
+        Assert.AreEqual(4, operations.Length);
+        Assert.IsTrue(operations.All(operation => operation.Kind == EntityOperationKind.Query));
+        Assert.AreEqual($"entity:query-operation.entity.owned/query:{typeof(EntityQuestion).AssemblyQualifiedName}", operations[0].DefinitionElementId);
+        Assert.AreEqual(new EntityQuestion(true), operations[0].Request);
+        Assert.IsNull(operations[2].Owner);
+        Assert.IsNull(operations[3].Owner);
+        var calls = log.Calls.ToArray();
+        Assert.AreEqual(2, calls.Length);
+        Assert.AreEqual(operations[0].OperationId, calls[0].ParentOperationId);
+        Assert.AreEqual(operations[1].OperationId, calls[1].ParentOperationId);
     }
 
     [TestMethod]

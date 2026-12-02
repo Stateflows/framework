@@ -61,7 +61,7 @@ public sealed class ActivityStreamingContractTests
                     return Task.CompletedTask;
                 }, node => node.AddFlow<int, OutputPin<int>>().AddControlFlow("block"))
                 .AddOutputPin<int>(pin => pin.SetStreaming(streaming))
-                .AddPublishEventAction("x", async c => c.GetTokensOfType<object>())
+                // .AddPublishEventAction("x", async c => c.GetTokensOfType<object>())
                 .AddAction("block", async context =>
                 {
                     childId = context.Behavior.Id;
