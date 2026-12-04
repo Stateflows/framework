@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Microsoft.Extensions.DependencyInjection;
 using StateMachine.IntegrationTests.Utils;
 using Stateflows.Common;
+using Stateflows.Common.Interfaces;
 
 namespace Action.IntegrationTests.Tests;
 
@@ -18,8 +19,15 @@ public sealed class TenantInterception : StateflowsTestClass
 
     protected override void InitializeStateflows(IStateflowsBuilder builder)
     {
+        builder.ServiceCollection.AddSingleton<IStateflowsTenantProvider, TenantProvider>();
         builder.ServiceCollection.AddSingleton<IStateflowsTenantInterceptor>(new Probe(this, "first"));
         builder.ServiceCollection.AddSingleton<IStateflowsTenantInterceptor>(new Probe(this, "second"));
+    }
+
+    private sealed class TenantProvider : IStateflowsTenantProvider
+    {
+        public string GetCurrentTenantId() => "tenant";
+        public Task<IEnumerable<string>> GetAllTenantsAsync() => Task.FromResult<IEnumerable<string>>(["tenant"]);
     }
 
     [TestMethod]

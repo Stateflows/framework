@@ -257,6 +257,8 @@ namespace Stateflows.Actions.Engine
                     {
                         GuardIdentifier = guardRequest.GuardIdentifier
                     };
+                    if (LegacyExecutionScope.Current != null)
+                        headers[EventHeaderNames.EventId] = Guid.NewGuid();
 
                     await parentBehaviorContext.DispatchAsync(eventHolder.Payload, headers);
                 }

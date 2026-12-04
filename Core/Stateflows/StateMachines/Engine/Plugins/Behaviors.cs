@@ -37,6 +37,8 @@ namespace Stateflows.StateMachines.Engine
                             {
                                 headers[EventHeaderNames.NoForwarding] = true;
                             }
+                            if (LegacyExecutionScope.Current != null)
+                                headers[EventHeaderNames.EventId] = Guid.NewGuid();
 
                             if (context.TryGetParentBehaviorContext(out var parentBehaviorContext))
                             {

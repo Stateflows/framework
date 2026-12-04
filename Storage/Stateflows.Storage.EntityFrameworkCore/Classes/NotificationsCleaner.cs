@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Stateflows.Common;
 using Stateflows.Storage.EntityFrameworkCore.EntityFrameworkCore;
 
 namespace Stateflows.Classes;
@@ -20,6 +22,8 @@ public class NotificationsCleaner<TDbContext> : IHostedService
     }
 
     private readonly IServiceProvider ServiceProvider;
+    private ILogger<NotificationsCleaner<TDbContext>> Logger =>
+        ServiceProvider.GetRequiredService<ILogger<NotificationsCleaner<TDbContext>>>();
     private readonly CancellationTokenSource CancellationTokenSource = new CancellationTokenSource();
     
     /// <summary>Starts the periodic cleanup loop.</summary>
@@ -49,26 +53,38 @@ public class NotificationsCleaner<TDbContext> : IHostedService
 
                 var date = DateTime.Now.AddMinutes(-1);
 
-                await using var scope = ServiceProvider.CreateAsyncScope();
-                var context = scope.ServiceProvider.GetRequiredService<TDbContext>();
-
-                await context.Notifications_v1.Where(n =>
-                    n.SentAt.AddSeconds(n.TimeToLive) < date &&
-                    !n.Retained
-                ).ExecuteDeleteAsync(cancellationToken);
-                
-                // Remove older retained entries, keeping only the newest retained per group.
-                await context.Notifications_v1.Where(n =>
-                    n.Retained &&
-                    context.Notifications_v1.Any(m =>
-                        m.Retained &&
-                        m.SenderType == n.SenderType &&
-                        m.SenderName == n.SenderName &&
-                        m.SenderInstance == n.SenderInstance &&
-                        m.Name == n.Name &&
-                        m.SentAt > n.SentAt
-                    )
-                ).ExecuteDeleteAsync(cancellationToken);
+                try
+                {
+                    await using var scope = ServiceProvider.CreateAsyncScope();
+                    var executor = scope.ServiceProvider.GetRequiredService<IStateflowsTenantExecutor>();
+                    await executor.ExecuteByTenantsAsync(async () =>
+                    {
+                        await using var tenantScope = ServiceProvider.CreateAsyncScope();
+                        var context = tenantScope.ServiceProvider.GetRequiredService<TDbContext>();
+                        await context.Notifications_v1.Where(n =>
+                            n.Retained &&
+                            context.Notifications_v1.Any(m =>
+                                m.Retained &&
+                                m.SenderType == n.SenderType &&
+                                m.SenderName == n.SenderName &&
+                                m.SenderInstance == n.SenderInstance &&
+                                m.Name == n.Name &&
+                                m.SentAt > n.SentAt
+                            )
+                        ).ExecuteDeleteAsync(cancellationToken);
+                        await context.Notifications_v1.Where(n =>
+                            n.TimeToLive > 0 && n.SentAt.AddSeconds(n.TimeToLive) < date
+                        ).ExecuteDeleteAsync(cancellationToken);
+                    });
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception exception)
+                {
+                    Logger.LogError(exception, "Notification cleanup failed.");
+                }
             }
     
             await Task.Delay(1000, cancellationToken);
@@ -76,20 +92,19 @@ public class NotificationsCleaner<TDbContext> : IHostedService
     }
 
     /// <summary>Cancels the cleanup loop and waits for it to stop.</summary>
-    /// <param name="cancellationToken">The hosted-service shutdown token; the loop is stopped using its internal cancellation source.</param>
-    /// <returns>A completed task after the loop has been synchronously awaited.</returns>
-    public Task StopAsync(CancellationToken cancellationToken)
+    /// <param name="cancellationToken">The hosted-service shutdown deadline.</param>
+    /// <returns>A task that completes after the cleanup loop stops.</returns>
+    public async Task StopAsync(CancellationToken cancellationToken)
     {
+        await CancellationTokenSource.CancelAsync();
+        if (cleaningTask == null)
+            return;
         try
         {
-            CancellationTokenSource.Cancel();
-
-            cleaningTask.Wait();
+            await cleaningTask.WaitAsync(cancellationToken);
         }
-        catch (Exception)
+        catch (OperationCanceledException) when (cleaningTask.IsCanceled)
         {
         }
-
-        return Task.CompletedTask;
     }
 }

@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Medallion.Threading;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Interfaces;
+using Stateflows.Common.Lock;
 
 namespace Stateflows.Locks.DistributedLock.Classes
 {
@@ -12,11 +13,13 @@ namespace Stateflows.Locks.DistributedLock.Classes
     {
         private Func<string, Task<IDistributedLock>> DistributedLockFactory { get; }
         private readonly LocalLockGate localGate;
+        private readonly ITenantAccessor tenantAccessor;
 
-        public DistributedLockService(Func<string, Task<IDistributedLock>> distributedLockFactory, LocalLockGate localGate)
+        public DistributedLockService(Func<string, Task<IDistributedLock>> distributedLockFactory, LocalLockGate localGate, ITenantAccessor tenantAccessor)
         {
             DistributedLockFactory = distributedLockFactory;
             this.localGate = localGate;
+            this.tenantAccessor = tenantAccessor;
         }
 
         public Task<IStateflowsLockHandle> AquireLockAsync(BehaviorId id, TimeSpan? timeout = null)
@@ -33,7 +36,7 @@ namespace Stateflows.Locks.DistributedLock.Classes
 
             var started = Stopwatch.GetTimestamp();
             var key = scope == string.Empty ? id.ToString() : $"{id.ToString()}.{scope}";
-            var lease = await localGate.AcquireAsync(key, waitTimeout).ConfigureAwait(false);
+            var lease = await localGate.AcquireAsync((tenantAccessor.CurrentTenantId, key), waitTimeout).ConfigureAwait(false);
             try
             {
                 var distributedLock = await DistributedLockFactory(key).ConfigureAwait(false);
@@ -44,7 +47,7 @@ namespace Stateflows.Locks.DistributedLock.Classes
                     waitTimeout != Timeout.InfiniteTimeSpan && remaining < TimeSpan.Zero ? TimeSpan.Zero : remaining
                 ).ConfigureAwait(false);
 
-                return new StateflowsLockHandle(id, scope, new GatedHandle(handle, lease));
+                return new StateflowsLockHandle(id, scope, new GatedHandle(handle, lease), handle.HandleLostToken);
             }
             catch
             {

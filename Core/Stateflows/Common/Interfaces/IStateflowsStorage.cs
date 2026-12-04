@@ -17,11 +17,11 @@ namespace Stateflows.Common.Interfaces
         Task DehydrateAsync(StateflowsContext context);
         /// <summary>Retrieves contexts for the specified behavior classes.</summary>
         /// <param name="behaviorClasses">The behavior classes to include.</param>
-        /// <returns>The matching persisted contexts.</returns>
+        /// <returns>The matching persisted contexts, excluding receipt-only records.</returns>
         Task<IEnumerable<StateflowsContext>> GetAllContextsAsync(IEnumerable<BehaviorClass> behaviorClasses);
         /// <summary>Retrieves identifiers for contexts belonging to the specified behavior classes.</summary>
         /// <param name="behaviorClasses">The behavior classes to include.</param>
-        /// <returns>The matching behavior identifiers.</returns>
+        /// <returns>The matching behavior identifiers, excluding receipt-only records.</returns>
         Task<IEnumerable<BehaviorId>> GetAllContextIdsAsync(IEnumerable<BehaviorClass> behaviorClasses);
         /// <summary>Retrieves contexts that are due for time-triggered execution.</summary>
         /// <param name="behaviorClasses">The behavior classes to include.</param>

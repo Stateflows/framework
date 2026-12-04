@@ -37,6 +37,7 @@ namespace Stateflows.Activities.Engine
             public int Invocations { get; set; }
             public bool Retired { get; set; }
             public bool Persist { get; set; } = true;
+            public TaskCompletionSource Drained { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
         internal bool HasBehaviorCalls(BehaviorId id)
@@ -46,17 +47,48 @@ namespace Stateflows.Activities.Engine
         internal async Task<EventStatus> ProcessLocalEventAsync<TEvent>(
             BehaviorId id, EventHolder<TEvent> eventHolder, List<Exception> exceptions)
         {
+            if (eventHolder.Payload is BehaviorOutput)
+            {
+                var result = await ProcessLocalEventCoreAsync(id, eventHolder, exceptions, null);
+                if (result != EventStatus.Undelivered)
+                    return result;
+
+                await using var lockHandle = await provider.GetRequiredService<IStateflowsLock>().AquireLockAsync(id);
+                if (LegacyExecutionScope.Current is { } scope)
+                    scope.LockLost = lockHandle.LockLost;
+                return await ContextExecution.RunAsync(storage, id, exceptions,
+                    execution => ProcessLocalEventCoreAsync(id, eventHolder, exceptions, execution),
+                    deduplicate: false);
+            }
+
+            return await ContextExecution.RunAsync(storage, id, exceptions,
+                execution => ProcessLocalEventCoreAsync(id, eventHolder, exceptions, execution));
+        }
+
+        private async Task<EventStatus> ProcessLocalEventCoreAsync<TEvent>(
+            BehaviorId id, EventHolder<TEvent> eventHolder, List<Exception> exceptions, ContextExecution execution)
+        {
             var tenant = provider.GetRequiredService<ITenantAccessor>().CurrentTenantId;
             var key = (tenant, id);
             LocalSession local;
             while (true)
             {
-                local = localSessions.GetOrAdd(key, _ => new LocalSession());
+                if (execution == null)
+                {
+                    if (!localSessions.TryGetValue(key, out local))
+                        return EventStatus.Undelivered;
+                }
+                else
+                    local = localSessions.GetOrAdd(key, _ => new LocalSession());
                 await local.Gate.WaitAsync();
                 try
                 {
                     if (local.Retired)
+                    {
+                        if (execution == null)
+                            return EventStatus.Undelivered;
                         continue;
+                    }
                     local.Processor ??= new Processor(register, eventHandlers, storage, valueStorage, provider);
                     local.Invocations++;
                     break;
@@ -69,7 +101,7 @@ namespace Stateflows.Activities.Engine
             var result = EventStatus.Failed;
             try
             {
-                return result = await local.Processor.ExecuteInActivitySessionAsync(id, eventHolder,
+                result = await local.Processor.ExecuteInActivitySessionAsync(id, eventHolder,
                     eventHolder.Payload is BehaviorOutput, exceptions);
             }
             finally
@@ -79,17 +111,24 @@ namespace Stateflows.Activities.Engine
                 {
                     if (result == EventStatus.Failed)
                         local.Persist = false;
-                    if (--local.Invocations == 0)
+                    --local.Invocations;
+                    if (execution == null)
                     {
-                        try
+                        if (local.Invocations == 0)
+                            local.Drained.TrySetResult();
+                    }
+                    else
+                    {
+                        if (local.Invocations != 0)
                         {
-                            await local.Processor.EndActivitySessionAsync(id, persist: local.Persist);
+                            local.Gate.Release();
+                            try { await local.Drained.Task; }
+                            finally { await local.Gate.WaitAsync(); }
                         }
-                        finally
-                        {
-                            local.Retired = true;
-                            localSessions.TryRemove(key, out _);
-                        }
+                        local.Retired = true;
+                        localSessions.TryRemove(key, out _);
+                        execution.Context = local.Processor.GetActivitySessionContext(id) ?? execution.Context;
+                        await local.Processor.EndActivitySessionAsync(id, persist: false);
                     }
                 }
                 finally
@@ -97,6 +136,7 @@ namespace Stateflows.Activities.Engine
                     local.Gate.Release();
                 }
             }
+            return local.Persist ? result : EventStatus.Failed;
         }
 
         public string[] BehaviorTypes => [BehaviorType.Activity];
@@ -239,7 +279,8 @@ namespace Stateflows.Activities.Engine
                     session.Context.Context.Version = session.Executor.Graph.Version;
                 if (!streamed && !failed && result != EventStatus.Undelivered)
                     session.Context.Context.LastExecutedAt = DateTime.Now;
-                if (streamed || session.Context.IsStreamingBusyPeriod || (!failed && result != EventStatus.Undelivered))
+                if (LegacyExecutionScope.Current == null &&
+                    (streamed || session.Context.IsStreamingBusyPeriod || (!failed && result != EventStatus.Undelivered)))
                     await storage.DehydrateAsync(session.Context.Context);
                 if (session.Executor.Initialized)
                     session.InitializationCompletion.TrySetResult(true);
@@ -270,7 +311,7 @@ namespace Stateflows.Activities.Engine
 
                 var storedContext = await storage.HydrateAsync(id);
                 var stateflowsContext = StateflowsJsonConverter.Clone(storedContext);
-                stateflowsContext.Stored = storedContext.Stored;
+                stateflowsContext.Stored = storedContext.Stored && !storedContext.ReceiptOnly;
                 stateflowsContext.Deleted = storedContext.Deleted;
                 var selectedVersion = stateflowsContext.Version;
                 if (eventHolder != null && !BehaviorVersionSelection.TrySelect(eventHolder.Headers, selectedVersion, out selectedVersion))
@@ -600,7 +641,8 @@ namespace Stateflows.Activities.Engine
             {
                 if (Common.Context.Classes.BaseContext.Instances.TryGetValue(id, out var contextList))
                 {
-                    foreach (var context in contextList)
+                    var tenantAccessor = provider.GetRequiredService<ITenantAccessor>();
+                    foreach (var context in contextList.Where(context => context.BelongsTo(tenantAccessor)))
                     {
                         context.CancellationTokenSource.Cancel();
                     }

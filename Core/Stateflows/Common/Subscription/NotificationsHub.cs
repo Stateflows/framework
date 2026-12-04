@@ -30,7 +30,7 @@ namespace Stateflows.Common.Subscription
         
         private readonly CancellationTokenSource CancellationTokenSource = new();
 
-        private static readonly List<INotificationHandler> Handlers = [];
+        private readonly List<INotificationHandler> Handlers = [];
         
         public Task<IEnumerable<EventHolder>> GetNotificationsAsync(BehaviorId behaviorId, string[] notificationNames,
             DateTime? lastNotificationCheck = null)
@@ -56,7 +56,7 @@ namespace Stateflows.Common.Subscription
             }
         }
 
-        private static Task RunHandlersAsync(EventHolder eventHolder)
+        private Task RunHandlersAsync(EventHolder eventHolder)
         {
             INotificationHandler[] handlers;
             lock (Handlers)

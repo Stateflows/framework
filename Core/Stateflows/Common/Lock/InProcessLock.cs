@@ -9,7 +9,10 @@ namespace Stateflows.Common.Lock
 {
     internal class InProcessLock : IStateflowsLock
     {
-        private Dictionary<string, EventWaitHandle> Events { get; } = new Dictionary<string, EventWaitHandle>();
+        private readonly ITenantAccessor tenantAccessor;
+        private Dictionary<(string TenantId, string Key), EventWaitHandle> Events { get; } = new();
+
+        public InProcessLock(ITenantAccessor tenantAccessor) => this.tenantAccessor = tenantAccessor;
 
         public Task<IStateflowsLockHandle> AquireLockAsync(BehaviorId id, TimeSpan? timeout = null)
             => AquireLockAsync(id, string.Empty, timeout);
@@ -18,17 +21,19 @@ namespace Stateflows.Common.Lock
         {
             EventWaitHandle @event = null;
             var idString = scope == string.Empty ? id.ToString() : $"{id.ToString()}.{scope}";
+            var key = (tenantAccessor.CurrentTenantId, idString);
             
             lock (Events)
             {
-                if (!Events.TryGetValue(idString, out @event))
+                if (!Events.TryGetValue(key, out @event))
                 {
                     @event = new EventWaitHandle(true, EventResetMode.AutoReset);
-                    Events.Add(idString, @event);
+                    Events.Add(key, @event);
                 }
             }
 
-            @event.WaitOne((int)(timeout?.TotalMilliseconds ?? -1));
+            if (!@event.WaitOne(timeout ?? Timeout.InfiniteTimeSpan))
+                throw new TimeoutException($"Timed out waiting for the behavior lock '{idString}'.");
 
             return Task.FromResult(new StateflowsLockHandle(id, scope, new AsyncDisposableHandle(@event)) as IStateflowsLockHandle);
         }

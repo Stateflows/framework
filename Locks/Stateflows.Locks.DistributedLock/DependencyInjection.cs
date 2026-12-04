@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Stateflows.Common.Exceptions;
 using Stateflows.Common.Extensions;
 using Stateflows.Common.Interfaces;
+using Stateflows.Common.Lock;
 using Stateflows.Common.Registration.Interfaces;
 using Stateflows.Locks.DistributedLock.Classes;
 
@@ -36,7 +37,8 @@ namespace Stateflows
                 .AddSingleton<LocalLockGate>()
                 .AddScoped<IStateflowsLock>(serviceProvider => new DistributedLockService(
                     id => distributedLockFactory(serviceProvider, id),
-                    serviceProvider.GetRequiredService<LocalLockGate>()));
+                    serviceProvider.GetRequiredService<LocalLockGate>(),
+                    serviceProvider.GetRequiredService<ITenantAccessor>()));
 
             return builder;
         }

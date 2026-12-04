@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Threading;
 
 namespace Stateflows.Common.Interfaces
 {
@@ -7,5 +8,8 @@ namespace Stateflows.Common.Interfaces
     {
         /// <summary>Gets the behavior associated with this lock.</summary>
         public BehaviorId BehaviorId { get; }
+
+        /// <summary>Signals that the underlying distributed lock has been lost.</summary>
+        public CancellationToken LockLost => CancellationToken.None;
     }
 }

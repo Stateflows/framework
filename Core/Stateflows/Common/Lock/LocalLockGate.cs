@@ -3,13 +3,18 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Stateflows.Locks.DistributedLock.Classes
+namespace Stateflows.Common.Lock
 {
-    internal sealed class LocalLockGate
+    /// <summary>Serializes local lock contenders before they acquire an external lock.</summary>
+    public sealed class LocalLockGate
     {
-        private readonly Dictionary<string, Entry> entries = new(StringComparer.Ordinal);
+        private readonly Dictionary<(string TenantId, string Key), Entry> entries = new();
 
-        public async Task<IDisposable> AcquireAsync(string key, TimeSpan timeout)
+        /// <summary>Waits for an exclusive lease for the tenant and lock key.</summary>
+        /// <param name="key">The tenant and lock identity.</param>
+        /// <param name="timeout">The maximum time to wait.</param>
+        /// <returns>A lease that releases the local gate.</returns>
+        public async Task<IDisposable> AcquireAsync((string TenantId, string Key) key, TimeSpan timeout)
         {
             Entry entry;
             lock (entries)
@@ -27,7 +32,7 @@ namespace Stateflows.Locks.DistributedLock.Classes
             {
                 if (!await entry.Semaphore.WaitAsync(timeout).ConfigureAwait(false))
                 {
-                    throw new TimeoutException($"Timed out waiting for the local behavior lock '{key}'.");
+                    throw new TimeoutException($"Timed out waiting for the local behavior lock '{key.Key}'.");
                 }
             }
             catch
@@ -39,7 +44,7 @@ namespace Stateflows.Locks.DistributedLock.Classes
             return new Lease(this, key, entry);
         }
 
-        private void ReleaseReference(string key, Entry entry, bool acquired)
+        private void ReleaseReference((string TenantId, string Key) key, Entry entry, bool acquired)
         {
             lock (entries)
             {
@@ -63,7 +68,7 @@ namespace Stateflows.Locks.DistributedLock.Classes
             public int References;
         }
 
-        private sealed class Lease(LocalLockGate owner, string key, Entry entry) : IDisposable
+        private sealed class Lease(LocalLockGate owner, (string TenantId, string Key) key, Entry entry) : IDisposable
         {
             private LocalLockGate? owner = owner;
 

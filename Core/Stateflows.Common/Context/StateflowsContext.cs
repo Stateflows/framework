@@ -91,6 +91,9 @@ namespace Stateflows.Common.Context
         /// <summary>Gets or sets confirmed event identifiers and their absolute UTC deduplication expiry times.</summary>
         public Dictionary<Guid, DateTime> EventReceipts { get; set; } = [];
 
+        /// <summary>Indicates that this record contains receipts but no live behavior instance.</summary>
+        public bool ReceiptOnly { get; set; }
+
         private DateTime? triggerTime;
 
         /// <summary>Gets or sets the earliest pending time-event trigger in UTC.</summary>

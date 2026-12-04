@@ -52,6 +52,8 @@ namespace Stateflows.Actions.Engine
                         ? stateflowsLock.AquireNoLockAsync(id)
                         : stateflowsLock.AquireLockAsync(id)
                 );
+                if (LegacyExecutionScope.Current is { } legacyScope)
+                    legacyScope.LockLost = lockHandle.LockLost;
 
                 return await ContextExecution.RunAsync(storage, id, exceptions, async execution =>
                 {
@@ -137,7 +139,7 @@ namespace Stateflows.Actions.Engine
                     }
 
                     return result;
-                });
+                }, deduplicate: !action.IsStateless);
             }
             catch (Exception exception)
             {
@@ -152,7 +154,8 @@ namespace Stateflows.Actions.Engine
             {
                 if (Common.Context.Classes.BaseContext.Instances.TryGetValue(id, out var contextList))
                 {
-                    foreach (var context in contextList)
+                    var tenantAccessor = provider.GetRequiredService<ITenantAccessor>();
+                    foreach (var context in contextList.Where(context => context.BelongsTo(tenantAccessor)))
                     {
                         context.CancellationTokenSource.Cancel();
                     }

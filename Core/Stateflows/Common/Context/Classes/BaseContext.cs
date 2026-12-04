@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.Threading;
 using Microsoft.Extensions.DependencyInjection;
+using Stateflows.Common.Engine;
+using Stateflows.Common.Interfaces;
 
 namespace Stateflows.Common.Context.Classes
 {
@@ -10,6 +12,8 @@ namespace Stateflows.Common.Context.Classes
         public static Dictionary<BehaviorId, List<BaseContext>> Instances = [];
 
         private readonly bool ownsCancellationTokenSource;
+        private readonly ITenantAccessor? tenantAccessor;
+        private readonly string? tenantId;
         private int disposed;
 
         public BaseContext(StateflowsContext context, IServiceProvider serviceProvider,
@@ -17,8 +21,12 @@ namespace Stateflows.Common.Context.Classes
         {
             Context = context;
             ServiceProvider = serviceProvider;
+            tenantAccessor = serviceProvider.GetService<ITenantAccessor>();
+            tenantId = tenantAccessor?.CurrentTenantId;
             ownsCancellationTokenSource = cancellationTokenSource == null;
-            CancellationTokenSource = cancellationTokenSource ?? new CancellationTokenSource();
+            var lockLost = LegacyExecutionScope.Current?.LockLost ?? CancellationToken.None;
+            CancellationTokenSource = cancellationTokenSource ??
+                (lockLost.CanBeCanceled ? System.Threading.CancellationTokenSource.CreateLinkedTokenSource(lockLost) : new CancellationTokenSource());
             
             lock (Instances)
             {
@@ -53,6 +61,10 @@ namespace Stateflows.Common.Context.Classes
         
         public CancellationTokenSource CancellationTokenSource;
         public CancellationToken CancellationToken => CancellationTokenSource.Token;
+
+        internal bool BelongsTo(ITenantAccessor accessor)
+            => tenantAccessor != null && ReferenceEquals(tenantAccessor, accessor) &&
+               string.Equals(tenantId, accessor.CurrentTenantId, StringComparison.Ordinal);
 
         public void Dispose()
         {

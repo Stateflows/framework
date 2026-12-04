@@ -71,6 +71,7 @@ namespace Stateflows.Common.Storage
                 result = tenantContexts.Keys
                     .Where(key => behaviorClasses.Contains(key.BehaviorClass))
                     .Select(key => StateflowsJsonConverter.DeserializeObject<StateflowsContext>(tenantContexts[key]))
+                    .Where(context => !context.ReceiptOnly)
                     .ToArray();
             }
 
@@ -89,8 +90,10 @@ namespace Stateflows.Common.Storage
                     Contexts.Add(TenantAccessor.CurrentTenantId, tenantContexts);
                 }
 
-                result = tenantContexts.Keys
-                    .Where(key => behaviorClasses.Contains(key.BehaviorClass))
+                result = tenantContexts
+                    .Where(entry => behaviorClasses.Contains(entry.Key.BehaviorClass) &&
+                        !StateflowsJsonConverter.DeserializeObject<StateflowsContext>(entry.Value).ReceiptOnly)
+                    .Select(entry => entry.Key)
                     .ToArray();
             }
 

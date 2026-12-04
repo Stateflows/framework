@@ -1,81 +1,86 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Diagnostics;
 using Microsoft.Extensions.Hosting;
 using Stateflows.Common.Classes;
 
 namespace Stateflows.Common
 {
-    internal class StateflowsService(StateflowsEngine stateflowsEngine, StateflowsResources resources) :
-        IHostedService
+    internal class StateflowsService(StateflowsEngine stateflowsEngine, StateflowsResources resources) : IHostedService
     {
-        private readonly CancellationTokenSource CancellationTokenSource = new();
+        private readonly object sync = new();
+        private readonly TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool stopping;
+        private int active;
 
         public async ValueTask<ExecutionToken> EnqueueEventAsync(BehaviorId id, EventHolder eventHolder, IServiceProvider serviceProvider)
         {
-            var token = new ExecutionToken(id, eventHolder, serviceProvider);
-            if (eventHolder.BoxedPayload is BehaviorOutput)
+            var token = await ExecutionToken.CreateAsync(id, eventHolder, serviceProvider);
+            IDisposable? lease = null;
+            if (eventHolder.BoxedPayload is not BehaviorOutput)
             {
-                _ = stateflowsEngine.HandleEventAsync(token);
-                return token;
+                var resource = resources.ResourcesByName[resources.ResourcesByBehaviorClass[id.BehaviorClass].Name];
+                var admission = await resource.TryAcquireAsync();
+                if (!admission.IsAdmitted)
+                {
+                    Reject(token);
+                    return token;
+                }
+                lease = admission.Lease;
             }
 
-            var resource = resources.ResourcesByName[resources.ResourcesByBehaviorClass[id.BehaviorClass].Name];
-            
-            await resource.WriteAsync(token);
-            
+            lock (sync)
+            {
+                if (stopping)
+                {
+                    lease?.Dispose();
+                    Reject(token);
+                    return token;
+                }
+                active++;
+            }
+
+            _ = ExecuteAsync(token, lease);
             return token;
         }
-        
-        [DebuggerHidden]
-        public Task StartAsync(CancellationToken cancellationToken)
-        {
-            _ = ExecutionTaskAsync(CancellationTokenSource.Token);
 
-            return Task.CompletedTask;
+        private static void Reject(ExecutionToken token)
+        {
+            token.Status = EventStatus.Overloaded;
+            token.Validation = new EventValidation(true);
+            token.Handled.Set();
         }
 
-        [DebuggerHidden]
-        private Task ExecutionTaskAsync(CancellationToken cancellationToken)
+        private async Task ExecuteAsync(ExecutionToken token, IDisposable? lease)
         {
-            foreach (var resourceName in resources.ResourcesByName.Values)
+            try
             {
-                _ = Task.Run(
-                    async () =>
-                    {
-                        while (!cancellationToken.IsCancellationRequested)
-                        {
-                            var token = await resourceName.ReadAsync(cancellationToken);
-
-                            _ = Task.Run(
-                                async () =>
-                                {
-                                    try
-                                    {
-                                        await stateflowsEngine.HandleEventAsync(token);
-                                    }
-                                    finally
-                                    {
-                                        await resourceName.ReleaseAsync(cancellationToken);
-                                    }
-                                },
-                                cancellationToken
-                            );
-                        }
-                    },
-                    cancellationToken
-                );
+                await stateflowsEngine.HandleEventAsync(token);
             }
-
-            return Task.CompletedTask;
+            finally
+            {
+                lease?.Dispose();
+                lock (sync)
+                {
+                    active--;
+                    if (stopping && active == 0)
+                        drained.TrySetResult();
+                }
+            }
         }
 
-        public Task StopAsync(CancellationToken cancellationToken)
-        {
-            CancellationTokenSource.Cancel();
+        public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-            return Task.CompletedTask;
+        public async Task StopAsync(CancellationToken cancellationToken)
+        {
+            lock (sync)
+            {
+                stopping = true;
+                resources.BeginShutdown();
+                if (active == 0)
+                    drained.TrySetResult();
+            }
+            await drained.Task.WaitAsync(cancellationToken);
         }
     }
 }

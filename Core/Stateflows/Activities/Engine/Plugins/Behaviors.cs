@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using System.Linq;
 using System.Reflection;
 using Stateflows.Common;
+using Stateflows.Common.Engine;
 using Stateflows.Activities.Context.Interfaces;
 
 namespace Stateflows.Activities.Engine;
@@ -29,6 +30,8 @@ internal class Behaviors : ActivityPlugin
                     if (!EventHeaderValues.IsEnabled(headers, EventHeaderNames.NoBubbling))
                     {
                         headers[EventHeaderNames.NoForwarding] = true;
+                        if (LegacyExecutionScope.Current != null)
+                            headers[EventHeaderNames.EventId] = Guid.NewGuid();
 
                         if (context.TryGetParentBehaviorContext(out var parentBehaviorContext))
                         {

@@ -37,8 +37,15 @@ namespace Stateflows
         {
             if (!stateflowsBuilder.ServiceCollection.Any(x => x.ServiceType == typeof(StateflowsEngine)))
             {
+                stateflowsBuilder.EnsureStateflowServices();
                 stateflowsBuilder
                     .ServiceCollection
+                    .AddScoped<IStateflowsTenantExecutor>(services => new TenantExecutor(
+                        services.GetRequiredService<IStateflowsTenantProvider>(),
+                        services.GetRequiredService<ITenantAccessor>(),
+                        services.GetRequiredService<CommonInterceptor>(),
+                        services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<TenantExecutor>>(),
+                        validateTenant: true))
                     .AddSingleton<StateflowsEngine>(serviceProvider =>
                         new StateflowsEngine(serviceProvider, (StateflowsBuilder)stateflowsBuilder))
                     .AddSingleton<StateflowsService>()

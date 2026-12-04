@@ -9,6 +9,7 @@ using Stateflows.Common.Classes;
 using Stateflows.Common.Engine;
 using Stateflows.Common.Interfaces;
 using Stateflows.Common.Registration.Builders;
+using Stateflows.Common.Utilities;
 
 namespace Stateflows.Common
 {
@@ -48,6 +49,36 @@ namespace Stateflows.Common
         [DebuggerHidden]
         public async Task HandleEventAsync(ExecutionToken token)
         {
+            var previousTenant = TenantAccessor.CurrentTenantId;
+            var invoked = false;
+            try
+            {
+                TenantAccessor.CurrentTenantId = token.TenantId;
+                await Interceptor.ExecuteAsync(token.TenantId, async () =>
+                {
+                    invoked = true;
+                    if (!string.Equals(token.TenantId, TenantProvider.GetCurrentTenantId(), StringComparison.Ordinal) ||
+                        !string.Equals(token.TenantId, TenantAccessor.CurrentTenantId, StringComparison.Ordinal))
+                        throw new InvalidOperationException("The tenant interceptor changed the validated tenant.");
+                    await HandleTenantEventAsync(token);
+                });
+                if (!invoked)
+                    throw new InvalidOperationException("The tenant interceptor did not execute the event.");
+            }
+            catch (Exception exception)
+            {
+                logger.LogError(exception, "Tenant-scoped event processing failed for {BehaviorId}.", token.TargetId);
+                token.Status = EventStatus.Failed;
+                token.Handled.Set();
+            }
+            finally
+            {
+                TenantAccessor.CurrentTenantId = previousTenant;
+            }
+        }
+
+        private async Task HandleTenantEventAsync(ExecutionToken token)
+        {
             await Task.Delay(1);
             
             var status = EventStatus.Invalid;
@@ -55,6 +86,14 @@ namespace Stateflows.Common
 
             try
             {
+                if (token.EventHolder.TimeToLive > 0 &&
+                    token.EventHolder.SentAt.ToUniversalTime().AddSeconds(token.EventHolder.TimeToLive) <= DateTime.UtcNow)
+                {
+                    token.Validation = new EventValidation(false);
+                    token.Status = EventStatus.Invalid;
+                    token.Handled.Set();
+                    return;
+                }
                 ResponseHolder.SetResponses(token.Responses);
                 try
                 {
@@ -66,6 +105,9 @@ namespace Stateflows.Common
                 }
                 if (token.Validation.IsValid)
                 {
+                    if (!string.Equals(token.TenantId, TenantProvider.GetCurrentTenantId(), StringComparison.Ordinal) ||
+                        !string.Equals(token.TenantId, TenantAccessor.CurrentTenantId, StringComparison.Ordinal))
+                        throw new InvalidOperationException("Event validation changed the validated tenant.");
                     if (token.EventHolder.BoxedPayload is BehaviorOutput)
                     {
                         admittedOutput = true;
@@ -105,13 +147,26 @@ namespace Stateflows.Common
         async Task<EventStatus> IStateflowsEngine.ProcessEventAsync<TEvent>(BehaviorId id, EventHolder<TEvent> eventHolder, List<Exception> exceptions, Dictionary<object, EventHolder> responses)
         {
             var result = EventStatus.Undelivered;
+            var tenantId = TenantAccessor.CurrentTenantId;
 
             if (!Processors.TryGetValue(id.Type, out var processor) || !Interceptor.BeforeExecute(id, eventHolder))
             {
                 return result;
             }
-            
-            TenantAccessor.CurrentTenantId = TenantProvider.GetCurrentTenantId();
+
+            if (!string.Equals(tenantId, TenantProvider.GetCurrentTenantId(), StringComparison.Ordinal))
+            {
+                try
+                {
+                    throw new InvalidOperationException("An execution interceptor changed the validated tenant.");
+                }
+                finally
+                {
+                    Interceptor.AfterExecute(id, eventHolder);
+                }
+            }
+
+            TenantAccessor.CurrentTenantId = tenantId;
             
             if (eventHolder.Payload is Finalize { Mode: FinalizationMode.Immediate })
             {
@@ -125,6 +180,17 @@ namespace Stateflows.Common
                     ? Lock.AquireNoLockAsync(id)
                     : Lock.AquireLockAsync(id)
             );
+            using var executionScope = new LegacyExecutionScope(id, eventHolder,
+                () =>
+                {
+                    Interceptor.AfterExecute(id, eventHolder);
+                    if (!string.Equals(tenantId, TenantProvider.GetCurrentTenantId(), StringComparison.Ordinal) ||
+                        !string.Equals(tenantId, TenantAccessor.CurrentTenantId, StringComparison.Ordinal))
+                        throw new InvalidOperationException("An execution interceptor changed the validated tenant during cleanup.");
+                })
+            {
+                LockLost = lockHandle.LockLost
+            };
 
             try
             {
@@ -133,9 +199,14 @@ namespace Stateflows.Common
                     ResponseHolder.SetResponses(responses);
 
                     result = processor is Stateflows.Activities.Engine.Processor activities &&
-                        (eventHolder.Payload is BehaviorOutput || activities.HasBehaviorCalls(id))
+                        (eventHolder.Payload is BehaviorOutput ||
+                         (activities.HasBehaviorCalls(id) &&
+                          !EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.Stream) &&
+                          !EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.Checkpoint)))
                         ? await activities.ProcessLocalEventAsync(id, eventHolder, exceptions)
                         : await processor.ProcessEventAsync(id, eventHolder, exceptions);
+                    if (executionScope.LockLost.IsCancellationRequested)
+                        result = EventStatus.Failed;
                 }
                 finally
                 {
@@ -149,7 +220,7 @@ namespace Stateflows.Common
             }
             finally
             {
-                Interceptor.AfterExecute(id, eventHolder);
+                executionScope.AfterExecute();
             }
 
             return result;

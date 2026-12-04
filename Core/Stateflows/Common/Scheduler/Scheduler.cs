@@ -18,6 +18,7 @@ namespace Stateflows.Common.Scheduler
         private readonly ILogger<Scheduler> Logger;
         private IBehaviorLocator Locator;
         private readonly IHostApplicationLifetime Lifetime;
+        private Task? timingTask;
 
         private IServiceProvider ServiceProvider
             => Scope.ServiceProvider;
@@ -43,10 +44,7 @@ namespace Stateflows.Common.Scheduler
         {
             Lifetime.ApplicationStarted.Register(ApplicationStarted);
 
-            _ = Task.Run(async () =>
-            {
-                await TimingLoop(CancellationTokenSource.Token).ConfigureAwait(false);
-            }, cancellationToken);
+            timingTask = TimingLoop(CancellationTokenSource.Token);
 
             return Task.CompletedTask;
         }
@@ -75,7 +73,6 @@ namespace Stateflows.Common.Scheduler
                         Logger.LogError(LogTemplates.ExceptionLogTemplate, typeof(Scheduler).FullName, nameof(TimingLoop), e);
                     }
 
-                    await StopAsync(CancellationTokenSource.Token).ConfigureAwait(false);
                 }
 
                 await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
@@ -137,7 +134,16 @@ namespace Stateflows.Common.Scheduler
         public async Task StopAsync(CancellationToken cancellationToken)
         {
             await CancellationTokenSource.CancelAsync();
-            await Scope.DisposeAsync();
+            if (timingTask != null)
+            {
+                try
+                {
+                    await timingTask.WaitAsync(cancellationToken);
+                }
+                catch (OperationCanceledException) when (timingTask.IsCanceled)
+                {
+                }
+            }
         }
 
         public async ValueTask DisposeAsync()

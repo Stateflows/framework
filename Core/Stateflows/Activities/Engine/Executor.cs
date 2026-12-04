@@ -790,6 +790,8 @@ namespace Stateflows.Activities.Engine
                     {
                         GuardIdentifier = guardRequest.GuardIdentifier
                     };
+                    if (LegacyExecutionScope.Current != null)
+                        headers[EventHeaderNames.EventId] = Guid.NewGuid();
 
                     _ = Context.SendAsync(eventHolder.Payload, headers);
                 }
