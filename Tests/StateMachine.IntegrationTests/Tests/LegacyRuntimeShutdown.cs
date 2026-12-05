@@ -16,6 +16,7 @@ public sealed class LegacyRuntimeShutdown
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var host = Host.CreateDefaultBuilder()
+            .UseDefaultServiceProvider(options => { options.ValidateScopes = true; options.ValidateOnBuild = true; })
             .ConfigureServices(services => services.AddStateflows(builder => builder.AddLegacyRuntime()
                 .AddStateMachines(machines => machines.AddStateMachine("shutdown-drain", machine => machine
                     .AddInitialState("active", state => state.AddInternalTransition<Block>(transition =>
@@ -28,7 +29,8 @@ public sealed class LegacyRuntimeShutdown
         await host.StartAsync();
         try
         {
-            var locator = host.Services.GetRequiredService<IStateMachineLocator>();
+            using var scope = host.Services.CreateScope();
+            var locator = scope.ServiceProvider.GetRequiredService<IStateMachineLocator>();
             Assert.IsTrue(locator.TryLocateStateMachine(new StateMachineId("shutdown-drain", "one"), out var machine));
             using (machine)
             {
@@ -61,6 +63,7 @@ public sealed class LegacyRuntimeShutdown
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var host = Host.CreateDefaultBuilder()
+            .UseDefaultServiceProvider(options => { options.ValidateScopes = true; options.ValidateOnBuild = true; })
             .ConfigureServices(services => services.AddStateflows(builder => builder.AddLegacyRuntime()
                 .AddResource("shutdown-resource", resource => resource.SetMaxConcurrentBehaviorExecutions(1)
                     .SetMaxQueuedBehaviorExecutions(1))
@@ -76,7 +79,8 @@ public sealed class LegacyRuntimeShutdown
         await host.StartAsync();
         try
         {
-            var locator = host.Services.GetRequiredService<IStateMachineLocator>();
+            using var scope = host.Services.CreateScope();
+            var locator = scope.ServiceProvider.GetRequiredService<IStateMachineLocator>();
             Assert.IsTrue(locator.TryLocateStateMachine(new StateMachineId("shutdown-queue", "first"), out var first));
             Assert.IsTrue(locator.TryLocateStateMachine(new StateMachineId("shutdown-queue", "second"), out var second));
             using (first)

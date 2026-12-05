@@ -1,6 +1,7 @@
 using Stateflows.Activities.Context.Interfaces;
 using Stateflows.Common;
 using Stateflows.Common.Interfaces;
+using Stateflows.Entities;
 using Stateflows.MAF.AIAgents;
 
 namespace Stateflows.Extensions.MicrosoftAgentFramework.AIAgents.Classes;
@@ -82,6 +83,9 @@ internal class AIAgentContext(IBehaviorContext functionContext, IInput input, IO
 
     public Task<(bool Success, TProjection Projection)> TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, object>? headers = null)
         => functionContext.TryGetProjectionAsync<TProjection>(entityName, headers);
+
+    public Task<(bool Success, TResult Result)> TryQueryAsync<TQuery, TResult>(string entityName, TQuery query, IDictionary<string, object>? headers = null) where TQuery : IQuery<TResult>
+        => functionContext.TryQueryAsync<TQuery, TResult>(entityName, query, headers);
 
     public Task<bool> TrySetFieldAsync<T>(string entityName, string fieldName, T fieldValue, IDictionary<string, object>? headers = null)
         => functionContext.TrySetFieldAsync(entityName, fieldName, fieldValue, headers);

@@ -49,10 +49,13 @@ public static class TransitionBuilderExtensions
                 return true;
         }
 
+        var continuation = context.Event.ToEventHolder(context.Headers);
+        // The accepted continuation is a new delivery; repeated acceptance of this inquiry shares its ID.
+        continuation.Id = Guid.NewGuid();
         await context.Behavior.DispatchAsync(new AgenticChatInquiry
         {
             Message = new ChatMessage(ChatRole.System, [contentFactory(context.Event)]),
-            GuardTriggerHolder = context.Event.ToEventHolder(context.Headers),
+            GuardTriggerHolder = continuation,
             GuardIdentifier = guardId
         });
         return false;

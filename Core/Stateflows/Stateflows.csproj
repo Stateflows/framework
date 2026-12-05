@@ -55,8 +55,4 @@
     <InternalsVisibleTo Include="Stateflows.Extensions.MicrosoftAgentFramework" />
   </ItemGroup>
 
-  <ItemGroup>
-    <PackageReference Include="System.Threading.Channels" Version="[10.0.15,)" />
-  </ItemGroup>
-
 </Project>

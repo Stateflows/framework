@@ -268,7 +268,9 @@ public sealed class SqlServerNativeLock
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var host = Host.CreateDefaultBuilder().ConfigureServices(services =>
+        using var host = Host.CreateDefaultBuilder()
+            .UseDefaultServiceProvider(options => { options.ValidateScopes = true; options.ValidateOnBuild = true; })
+            .ConfigureServices(services =>
             services.AddStateflows(builder => builder.AddSqlServerLock(connectionString).AddLegacyRuntime()
                 .AddStateMachines(machines => machines.AddStateMachine("sql-loss", machine => machine
                     .AddInitialState("active", state => state.AddTransition<Advance>("done", transition =>
@@ -283,7 +285,8 @@ public sealed class SqlServerNativeLock
         await host.StartAsync();
         try
         {
-            Assert.IsTrue(host.Services.GetRequiredService<IStateMachineLocator>()
+            using var scope = host.Services.CreateScope();
+            Assert.IsTrue(scope.ServiceProvider.GetRequiredService<IStateMachineLocator>()
                 .TryLocateStateMachine(new StateMachineId("sql-loss", runId), out var machine));
             using (machine)
             {

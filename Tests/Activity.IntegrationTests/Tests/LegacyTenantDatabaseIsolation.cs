@@ -135,6 +135,7 @@ public sealed class LegacyTenantDatabaseIsolation
     }
 
     private static IHost CreateHost(InMemoryDatabaseRoot root, TenantLockFactory locks, ConcurrentBag<string> observed) => Host.CreateDefaultBuilder()
+        .UseDefaultServiceProvider(options => { options.ValidateScopes = true; options.ValidateOnBuild = true; })
         .ConfigureServices(services =>
         {
             services.AddSingleton<IStateflowsTenantProvider, TenantProvider>();
@@ -168,17 +169,19 @@ public sealed class LegacyTenantDatabaseIsolation
         await second.StartAsync();
         try
         {
+            using var firstScope = first.Services.CreateScope();
+            using var secondScope = second.Services.CreateScope();
             var id = new StateMachineId("tenant-database", "shared");
             TenantProvider.Current.Value = "tenant-a";
             TenantProvider.Principal.Value = PrincipalFor("tenant-a", "alice");
-            Assert.IsTrue(first.Services.GetRequiredService<IStateMachineLocator>().TryLocateStateMachine(id, out var a));
+            Assert.IsTrue(firstScope.ServiceProvider.GetRequiredService<IStateMachineLocator>().TryLocateStateMachine(id, out var a));
             using (a)
                 Assert.AreEqual(EventStatus.Consumed, (await a.SendAsync(new Advance())).Status);
             Assert.AreEqual("alice", TenantProvider.Principal.Value.FindFirst(ClaimTypes.NameIdentifier)?.Value);
 
             TenantProvider.Current.Value = "tenant-b";
             TenantProvider.Principal.Value = PrincipalFor("tenant-b", "bob");
-            Assert.IsTrue(second.Services.GetRequiredService<IStateMachineLocator>().TryLocateStateMachine(id, out var b));
+            Assert.IsTrue(secondScope.ServiceProvider.GetRequiredService<IStateMachineLocator>().TryLocateStateMachine(id, out var b));
             using (b)
             {
                 Assert.AreEqual("active", (await b.GetStatusAsync()).Response.CurrentStates.Value);
@@ -189,7 +192,7 @@ public sealed class LegacyTenantDatabaseIsolation
 
             TenantProvider.Current.Value = "tenant-disabled";
             TenantProvider.Principal.Value = PrincipalFor("tenant-disabled", "user");
-            Assert.IsTrue(first.Services.GetRequiredService<IStateMachineLocator>().TryLocateStateMachine(id, out var disabled));
+            Assert.IsTrue(firstScope.ServiceProvider.GetRequiredService<IStateMachineLocator>().TryLocateStateMachine(id, out var disabled));
             using (disabled)
                 await Assert.ThrowsAsync<InvalidOperationException>(() => disabled.SendAsync(new Advance()));
 
