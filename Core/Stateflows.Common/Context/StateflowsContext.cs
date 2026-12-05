@@ -170,24 +170,28 @@ namespace Stateflows.Common.Context
         /// <summary>Gets or sets subscriber behaviors grouped by notification name.</summary>
         public Dictionary<string, List<BehaviorId>> Subscribers { get; set; } = [];
 
+        /// <summary>Gets subscriber memberships grouped by notification name and exact topic pattern.</summary>
+        public Dictionary<string, Dictionary<string, List<BehaviorId>>> TopicSubscribers { get; set; } = [];
+
+        /// <summary>Determines whether topic-specific memberships need serialization.</summary>
+        public bool ShouldSerializeTopicSubscribers() => TopicSubscribers.Count != 0;
+
         /// <summary>Adds a subscriber for each supplied notification name.</summary>
         /// <param name="subscriberBehaviorId">The behavior that subscribes to notifications.</param>
         /// <param name="notificationNames">The notification names to subscribe to.</param>
         /// <returns><see langword="true"/> after processing the supplied names.</returns>
-        public bool AddSubscribers(BehaviorId subscriberBehaviorId, IEnumerable<string> notificationNames)
+        public bool AddSubscribers(BehaviorId subscriberBehaviorId, IEnumerable<string> notificationNames, string topicPattern = "*")
         {
+            NotificationTopics.ValidatePattern(topicPattern);
+            MigrateSubscribers();
             foreach (var notificationName in notificationNames)
             {
-                if (!Subscribers.TryGetValue(notificationName, out var behaviorIds))
-                {
-                    behaviorIds = new List<BehaviorId>();
-                    Subscribers[notificationName] = behaviorIds;
-                }
-
-                if (!behaviorIds.Contains(subscriberBehaviorId))
-                {
-                    behaviorIds.Add(subscriberBehaviorId);
-                }
+                if (!TopicSubscribers.TryGetValue(notificationName, out var patterns))
+                    TopicSubscribers[notificationName] = patterns = [];
+                if (!patterns.TryGetValue(topicPattern, out var members))
+                    patterns[topicPattern] = members = [];
+                if (!members.Contains(subscriberBehaviorId))
+                    members.Add(subscriberBehaviorId);
             }
 
             return true;
@@ -197,20 +201,72 @@ namespace Stateflows.Common.Context
         /// <param name="subscriberBehaviorId">The behavior whose subscriptions are removed.</param>
         /// <param name="notificationNames">The notification names to unsubscribe from.</param>
         /// <returns><see langword="true"/> after processing the supplied names.</returns>
-        public bool RemoveSubscribers(BehaviorId subscriberBehaviorId, IEnumerable<string> notificationNames)
+        public bool RemoveSubscribers(BehaviorId subscriberBehaviorId, IEnumerable<string> notificationNames, string topicPattern = "*")
         {
+            NotificationTopics.ValidatePattern(topicPattern);
+            MigrateSubscribers();
             foreach (var notificationName in notificationNames)
             {
-                if (
-                    Subscribers.TryGetValue(notificationName, out var behaviorIds) &&
-                    behaviorIds.Contains(subscriberBehaviorId)
-                )
+                if (TopicSubscribers.TryGetValue(notificationName, out var patterns) &&
+                    patterns.TryGetValue(topicPattern, out var members))
                 {
-                    behaviorIds.Remove(subscriberBehaviorId);
+                    members.Remove(subscriberBehaviorId);
+                    if (members.Count == 0) patterns.Remove(topicPattern);
+                    if (patterns.Count == 0) TopicSubscribers.Remove(notificationName);
                 }
             }
 
             return true;
+        }
+
+        /// <summary>Returns the distinct subscribers matching a notification's concrete topic.</summary>
+        public BehaviorId[] GetSubscribers(string notificationName, string topic)
+        {
+            MigrateSubscribers();
+            var parsedTopic = NotificationTopics.ParseTopic(topic);
+            var result = new HashSet<BehaviorId>();
+            if (TopicSubscribers.TryGetValue(notificationName, out var patterns))
+                foreach (var entry in patterns)
+                    if (GetPattern(entry.Key).MatchesParsedTopic(parsedTopic))
+                        result.UnionWith(entry.Value);
+            return result.ToArray();
+        }
+
+        /// <summary>Determines whether an exact topic-pattern membership exists.</summary>
+        public bool HasSubscriber(BehaviorId subscriberBehaviorId, string notificationName, string topicPattern = "*")
+        {
+            NotificationTopics.ValidatePattern(topicPattern);
+            MigrateSubscribers();
+            return TopicSubscribers.TryGetValue(notificationName, out var patterns) &&
+                patterns.TryGetValue(topicPattern, out var members) && members.Contains(subscriberBehaviorId);
+        }
+
+        private void MigrateSubscribers()
+        {
+            foreach (var entry in Subscribers)
+            {
+                if (!TopicSubscribers.TryGetValue(entry.Key, out var patterns))
+                    TopicSubscribers[entry.Key] = patterns = [];
+                if (!patterns.TryGetValue("*", out var members))
+                    patterns["*"] = members = [];
+                foreach (var id in entry.Value)
+                    if (!members.Contains(id)) members.Add(id);
+            }
+            Subscribers.Clear();
+        }
+
+        private static readonly Dictionary<string, NotificationTopics.Pattern> patternCache = [];
+        private static NotificationTopics.Pattern GetPattern(string pattern)
+        {
+            lock (patternCache)
+            {
+                if (!patternCache.TryGetValue(pattern, out var parsed))
+                {
+                    if (patternCache.Count == 1024) patternCache.Clear();
+                    patternCache[pattern] = parsed = NotificationTopics.ParsePattern(pattern);
+                }
+                return parsed;
+            }
         }
 
         /// <summary>Determines whether behavior-scoped values should be serialized.</summary>

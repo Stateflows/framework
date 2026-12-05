@@ -28,6 +28,8 @@ public static class EventHeaderNames
     public const string Stream = "x-stateflows-stream";
     public const string StreamedActivityExecution = "x-stateflows-streamed-activity-execution";
     public const string TimeToLive = "x-stateflows-time-to-live";
+    /// <summary>Specifies the topic of a published notification.</summary>
+    public const string Topic = "x-stateflows-topic";
     public const string TransitionGuardDelegation = "x-stateflows-transition-guard-delegation";
     public const string TransitionGuardRequest = "x-stateflows-transition-guard-request";
     public const string TransitionGuardResponse = "x-stateflows-transition-guard-response";

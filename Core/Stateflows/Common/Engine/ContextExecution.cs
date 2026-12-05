@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Stateflows.Common.Context;
 using Stateflows.Common.Interfaces;
@@ -10,12 +11,21 @@ namespace Stateflows.Common.Engine
 {
     internal sealed class ContextExecution
     {
+        private static readonly AsyncLocal<ContextExecution?> current = new();
+        private readonly List<Func<Task>> afterCommit = [];
         public StateflowsContext Context { get; set; }
         public bool Persist { get; set; } = true;
 
         private ContextExecution(StateflowsContext context)
         {
             Context = context;
+        }
+
+        internal static void AfterCommit(Func<Task> action)
+        {
+            var execution = current.Value ?? throw new InvalidOperationException("No behavior execution is available for a post-commit operation.");
+            lock (execution.afterCommit)
+                execution.afterCommit.Add(action);
         }
 
         public static async Task<EventStatus> RunAsync(
@@ -28,6 +38,7 @@ namespace Stateflows.Common.Engine
         {
             var exceptionCount = exceptions.Count;
             ContextExecution? execution = null;
+            var previousExecution = current.Value;
             using var pendingTasks = new PendingTasksScope();
             using var publications = PublicationScope.IsRuntimeOwned ? null : new PublicationScope();
             try
@@ -44,6 +55,7 @@ namespace Stateflows.Common.Engine
                 working.Stored = stored.Stored && !stored.ReceiptOnly;
                 working.Deleted = stored.Deleted;
                 execution = new ContextExecution(working);
+                current.Value = execution;
                 var result = await executeAsync(execution);
 
                 await pendingTasks.Tasks.DrainAsync();
@@ -103,6 +115,15 @@ namespace Stateflows.Common.Engine
                     await storage.DehydrateAsync(execution.Context);
                 }
 
+                if (result != EventStatus.Undelivered)
+                {
+                    Func<Task>[] callbacks;
+                    lock (execution.afterCommit)
+                        callbacks = execution.afterCommit.ToArray();
+                    foreach (var callback in callbacks)
+                        await callback();
+                }
+
                 return result;
             }
             catch (Exception exception)
@@ -124,6 +145,7 @@ namespace Stateflows.Common.Engine
             }
             finally
             {
+                current.Value = previousExecution;
                 await pendingTasks.Tasks.DrainAsync();
                 foreach (var exception in pendingTasks.Tasks.Exceptions)
                 {

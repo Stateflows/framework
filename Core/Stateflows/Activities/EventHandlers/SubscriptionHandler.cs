@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Threading.Tasks;
 using Stateflows.Common;
+using Stateflows.Common.Subscription;
 using Stateflows.Activities.Extensions;
 using Stateflows.Activities.Context.Interfaces;
 
@@ -10,20 +11,17 @@ namespace Stateflows.Activities.EventHandlers
     {
         public Type EventType => typeof(Subscribe);
 
-        public Task<EventStatus> TryHandleEventAsync<TEvent>(IEventContext<TEvent> context)
+        public async Task<EventStatus> TryHandleEventAsync<TEvent>(IEventContext<TEvent> context)
         {
             if (context.Event is Subscribe request)
             {
-                var result = context.Behavior.GetExecutor().Context.Context.AddSubscribers(request.BehaviorId, request.NotificationNames);
-
-                return Task.FromResult(
-                    result
-                        ? EventStatus.Consumed
-                        : EventStatus.Rejected
-                );
+                var executor = context.Behavior.GetExecutor();
+                var state = executor.Context.Context;
+                await StateflowsSubscriber.HandleSubscriptionAsync(state, request, executor.NodeScope.ServiceProvider);
+                return EventStatus.Consumed;
             }
 
-            return Task.FromResult(EventStatus.NotConsumed);
+            return EventStatus.NotConsumed;
         }
     }
 }

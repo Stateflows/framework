@@ -15,11 +15,11 @@ public class Notification_v1
     /// <summary>Gets or sets the database-generated row identifier.</summary>
     public int Id { get; set; }
     
-    /// <summary>Gets or sets the sender behavior type.</summary>
+    /// <summary>Gets or sets the notification storage owner's behavior type.</summary>
     public string SenderType { get; set; }
-    /// <summary>Gets or sets the sender behavior name.</summary>
+    /// <summary>Gets or sets the notification storage owner's behavior name.</summary>
     public string SenderName { get; set; }
-    /// <summary>Gets or sets the sender behavior instance key.</summary>
+    /// <summary>Gets or sets the notification storage owner's behavior instance key.</summary>
     public string SenderInstance { get; set; }
 
     /// <summary>Gets or sets the notification event name.</summary>

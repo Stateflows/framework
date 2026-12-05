@@ -61,6 +61,22 @@ public sealed class LegacyEntityFrameworkHardening
     }
 
     [TestMethod]
+    public async Task NotificationStorageUsesOwnerWithoutChangingOriginalSender()
+    {
+        await using var provider = CreateProvider();
+        var storage = provider.GetRequiredService<IStateflowsNotificationsStorage>();
+        var owner = new BehaviorId(BehaviorType.StateMachine, "relay", "notice");
+        var notification = Notification(1, DateTime.Now, 0, retained: true);
+
+        await storage.SaveNotificationsAsync(owner, [notification]);
+
+        var stored = (await storage.GetNotificationsAsync(owner, [notification.Name], DateTime.MaxValue)).Single();
+        Assert.AreEqual(Id, stored.SenderId);
+        Assert.AreEqual(notification.Id, stored.Id);
+        Assert.AreEqual(0, (await storage.GetNotificationsAsync(Id, [notification.Name], DateTime.MaxValue)).Count());
+    }
+
+    [TestMethod]
     public async Task LatestRetainedNotificationExpiresAfterPositiveTtl()
     {
         await using var provider = CreateProvider();

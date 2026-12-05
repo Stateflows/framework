@@ -603,6 +603,7 @@ namespace Stateflows.Activities.Engine
                     Context.Context.Version = 0;
                     Context.Context.Subscriptions = [];
                     Context.Context.Subscribers = [];
+                    Context.Context.TopicSubscribers = [];
 
                     if (resetMode != ResetMode.KeepSubscriptions) // Full
                     {

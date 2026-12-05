@@ -165,6 +165,7 @@ namespace Stateflows
             ActionsDependencyInjection.Build(builder);
             ActivitiesDependencyInjection.Build(builder);
             EntitiesDependencyInjection.Build(builder);
+            StateMachinesDependencyInjection.RegisterNotificationRelay(builder);
             StateMachinesDependencyInjection.Build(builder);
             builder.Payloads.Build();
 

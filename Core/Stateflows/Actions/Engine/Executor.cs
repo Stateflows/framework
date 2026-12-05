@@ -14,6 +14,7 @@ using Stateflows.Actions.Registration;
 using Stateflows.Activities;
 using Stateflows.Common.Utilities;
 using Stateflows.Common.Engine;
+using Stateflows.Common.Subscription;
 using Stateflows.Common.Extensions;
 using Stateflows.Common.Classes;
 using Stateflows.StateMachines.Models;
@@ -150,19 +151,15 @@ namespace Stateflows.Actions.Engine
             if (eventHolder is EventHolder<Subscribe> subscribeHolder)
             {
                 var subscribe = subscribeHolder.Payload;
-                if (StateflowsContext.AddSubscribers(subscribe.BehaviorId, subscribe.NotificationNames))
-                {
-                    result = EventStatus.Consumed;
-                }
+                await StateflowsSubscriber.HandleSubscriptionAsync(StateflowsContext, subscribe, ServiceProvider, ActionModel.IsStateless);
+                result = EventStatus.Consumed;
             }
             else
             if (eventHolder is EventHolder<Unsubscribe> unsubscribeHolder)
             {
                 var unsubscribe = unsubscribeHolder.Payload;
-                if (StateflowsContext.RemoveSubscribers(unsubscribe.BehaviorId, unsubscribe.NotificationNames))
-                {
-                    result = EventStatus.Consumed;
-                }
+                await StateflowsSubscriber.HandleUnsubscriptionAsync(StateflowsContext, unsubscribe, ServiceProvider, ActionModel.IsStateless);
+                result = EventStatus.Consumed;
             }
             else if (eventHolder is EventHolder<Initialize>)
             {
@@ -195,6 +192,8 @@ namespace Stateflows.Actions.Engine
             else if (eventHolder is EventHolder<Reset> resetHolder)
             {
                 ResetBehavior(resetHolder.Payload.Mode);
+                if (resetHolder.Payload.Mode == ResetMode.Full)
+                    await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(StateflowsContext, ServiceProvider);
 
                 result = EventStatus.Consumed;
             }

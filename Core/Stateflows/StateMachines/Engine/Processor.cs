@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Stateflows.Common;
+using Stateflows.Common.Subscription;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Context;
 using Stateflows.Common.Engine;
@@ -75,7 +76,10 @@ namespace Stateflows.StateMachines.Engine
                 }
 
                 if (forcedReset)
+                {
                     await valueStorage.ClearAsync(id);
+                    await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(stateflowsContext, serviceProvider);
+                }
 
                 var embedding = EventHeaderValues.Get<BehaviorEmbedding>(eventHolder.Headers, EventHeaderNames.BehaviorEmbedding);
                 if (embedding != null)

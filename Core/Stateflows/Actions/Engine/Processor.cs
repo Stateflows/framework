@@ -11,6 +11,7 @@ using Stateflows.Common.Interfaces;
 using Stateflows.Actions.Registration;
 using Stateflows.Common.Context;
 using Stateflows.Common.Engine;
+using Stateflows.Common.Subscription;
 
 namespace Stateflows.Actions.Engine
 {
@@ -78,6 +79,7 @@ namespace Stateflows.Actions.Engine
                     if (forcedReset)
                     {
                         await valueStorage.ClearAsync(id);
+                        await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(stateflowsContext, serviceProvider);
                     }
 
                     stateflowsContext = action.IsStateless || forcedReset
@@ -124,7 +126,9 @@ namespace Stateflows.Actions.Engine
                             stateflowsContext.Status == BehaviorStatus.Initialized ||
                             eventHolder is EventHolder<BehaviorInfoRequest> ||
                             eventHolder is EventHolder<Finalize> ||
-                            eventHolder is EventHolder<Reset>
+                            eventHolder is EventHolder<Reset> ||
+                            (action.IsStateless &&
+                                (eventHolder is EventHolder<Subscribe> || eventHolder is EventHolder<Unsubscribe>))
                         )
                         {
                             result = await ExecuteBehaviorAsync(eventHolder, result, executor);

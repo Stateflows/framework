@@ -22,6 +22,13 @@ internal interface ISubscriptionsGrain : IGrainWithStringKey, IRemindable
     Task AddSubscriptionAsync(OrleansBehaviorId behaviorId, string[] notificationNames, DateTime? replayNotificationsSince = null);
     [Alias("RemoveSubscriptionAsync")]
     Task RemoveSubscriptionAsync(OrleansBehaviorId behaviorId, string[]? notificationNames = null);
+
+    [Alias("AddTopicSubscriptionAsync")]
+    Task AddTopicSubscriptionAsync(OrleansBehaviorId behaviorId, string[] notificationNames, string topicPattern);
+    [Alias("AddTopicSubscriptionWithReplayAsync")]
+    Task AddTopicSubscriptionWithReplayAsync(OrleansBehaviorId behaviorId, string[] notificationNames, string topicPattern, DateTime? replayNotificationsSince);
+    [Alias("RemoveTopicSubscriptionAsync")]
+    Task RemoveTopicSubscriptionAsync(OrleansBehaviorId behaviorId, string[] notificationNames, string topicPattern);
     
     /// <summary>
     /// Registers observer for given notification names and returns replay (latest retained plus notifications since given moment),

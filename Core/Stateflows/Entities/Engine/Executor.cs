@@ -11,6 +11,7 @@ using Stateflows.Common.Context;
 using Stateflows.Common.Context.Classes;
 using Stateflows.Common.Extensions;
 using Stateflows.Common.Utilities;
+using Stateflows.Common.Subscription;
 using Stateflows.Entities.Attributes;
 using Stateflows.Entities.Registration;
 
@@ -339,6 +340,8 @@ namespace Stateflows.Entities.Engine
             {
                 Trace.WriteLine($"⦗→s⦘ Entity '{context.Id.Name}:{context.Id.Instance}': reset ({resetHolder.Payload.Mode}) received");
                 Reset(resetHolder.Payload.Mode);
+                if (resetHolder.Payload.Mode == ResetMode.Full)
+                    await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(context, serviceProvider);
                 return EventStatus.Consumed;
             }
             else
@@ -346,20 +349,16 @@ namespace Stateflows.Entities.Engine
             {
                 Trace.WriteLine($"⦗→s⦘ Entity '{context.Id.Name}:{context.Id.Instance}': subscription for {string.Join(", ", subscribeHolder.Payload.NotificationNames.Select(n => $"'{n}'"))} sent from '{subscribeHolder.Payload.BehaviorId.Name}:{subscribeHolder.Payload.BehaviorId.Instance}'");
                 var subscribe = subscribeHolder.Payload;
-                if (context.AddSubscribers(subscribe.BehaviorId, subscribe.NotificationNames))
-                {
-                    return EventStatus.Consumed;
-                }
+                await StateflowsSubscriber.HandleSubscriptionAsync(context, subscribe, serviceProvider);
+                return EventStatus.Consumed;
             }
             else
             if (eventHolder is EventHolder<Unsubscribe> unsubscribeHolder)
             {
                 Trace.WriteLine($"⦗→s⦘ Entity '{context.Id.Name}:{context.Id.Instance}': unsubscription for {string.Join(", ", unsubscribeHolder.Payload.NotificationNames.Select(n => $"'{n}'"))} sent from '{unsubscribeHolder.Payload.BehaviorId.Name}:{unsubscribeHolder.Payload.BehaviorId.Instance}'");
                 var unsubscribe = unsubscribeHolder.Payload;
-                if (context.RemoveSubscribers(unsubscribe.BehaviorId, unsubscribe.NotificationNames))
-                {
-                    return EventStatus.Consumed;
-                }
+                await StateflowsSubscriber.HandleUnsubscriptionAsync(context, unsubscribe, serviceProvider);
+                return EventStatus.Consumed;
             }
             else
             if (QueryContract.ResultTypes(eventType).Length != 0)

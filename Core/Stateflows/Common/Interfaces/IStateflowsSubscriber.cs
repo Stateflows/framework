@@ -19,12 +19,27 @@ public interface IStateflowsSubscriber
     /// <typeparam name="TNotification">The notification type to receive.</typeparam>
     /// <param name="subscriberBehaviorId">The behavior that will receive notifications.</param>
     /// <param name="subscribedBehaviorId">The behavior whose notifications are observed.</param>
+    /// <param name="topicPattern">The topic pattern to match.</param>
     /// <returns>A task that completes when the subscription is established.</returns>
-    Task SubscribeAsync<TNotification>(BehaviorId subscriberBehaviorId, BehaviorId subscribedBehaviorId);
+    Task SubscribeAsync<TNotification>(BehaviorId subscriberBehaviorId, BehaviorId subscribedBehaviorId, string topicPattern = "*");
     /// <summary>Removes a behavior's subscription to notifications from another behavior.</summary>
     /// <typeparam name="TNotification">The notification type subscription to remove.</typeparam>
     /// <param name="subscriberBehaviorId">The behavior that receives notifications.</param>
     /// <param name="subscribedBehaviorId">The behavior whose notifications are observed.</param>
+    /// <param name="topicPattern">The topic pattern to remove.</param>
     /// <returns>A task that completes when the subscription is removed.</returns>
-    Task UnsubscribeAsync<TNotification>(BehaviorId subscriberBehaviorId, BehaviorId subscribedBehaviorId);
+    Task UnsubscribeAsync<TNotification>(BehaviorId subscriberBehaviorId, BehaviorId subscribedBehaviorId, string topicPattern = "*");
+
+    /// <summary>Subscribes a behavior to a notification type from any publisher in its tenant.</summary>
+    Task SubscribeAsync<TNotification>(BehaviorId subscriberBehaviorId, string topicPattern = "*");
+    /// <summary>Removes a behavior's open subscription to a notification type.</summary>
+    Task UnsubscribeAsync<TNotification>(BehaviorId subscriberBehaviorId, string topicPattern = "*");
+    /// <summary>Subscribes a behavior to a named payload notification from a specific publisher.</summary>
+    Task SubscribeAsync(BehaviorId subscriberBehaviorId, BehaviorId subscribedBehaviorId, string notificationName, string topicPattern = "*");
+    /// <summary>Removes a behavior's named payload subscription from a specific publisher.</summary>
+    Task UnsubscribeAsync(BehaviorId subscriberBehaviorId, BehaviorId subscribedBehaviorId, string notificationName, string topicPattern = "*");
+    /// <summary>Subscribes a behavior to a named payload notification from any publisher in its tenant.</summary>
+    Task SubscribeAsync(BehaviorId subscriberBehaviorId, string notificationName, string topicPattern = "*");
+    /// <summary>Removes a behavior's open named payload subscription.</summary>
+    Task UnsubscribeAsync(BehaviorId subscriberBehaviorId, string notificationName, string topicPattern = "*");
 }

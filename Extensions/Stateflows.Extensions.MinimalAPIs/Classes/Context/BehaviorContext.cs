@@ -66,12 +66,36 @@ public class BehaviorContext : IBehaviorContext
     }
 
     /// <inheritdoc/>
-    public Task SubscribeAsync<TNotification>(BehaviorId behaviorId)
-        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().SubscribeAsync<TNotification>(Id, behaviorId);
+    public Task SubscribeAsync<TNotification>(BehaviorId behaviorId, string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().SubscribeAsync<TNotification>(Id, behaviorId, topicPattern);
 
     /// <inheritdoc/>
-    public Task UnsubscribeAsync<TNotification>(BehaviorId behaviorId)
-        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().UnsubscribeAsync<TNotification>(Id, behaviorId);
+    public Task UnsubscribeAsync<TNotification>(BehaviorId behaviorId, string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().UnsubscribeAsync<TNotification>(Id, behaviorId, topicPattern);
+
+    /// <inheritdoc/>
+    public Task SubscribeAsync<TNotification>(string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().SubscribeAsync<TNotification>(Id, topicPattern);
+
+    /// <inheritdoc/>
+    public Task UnsubscribeAsync<TNotification>(string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().UnsubscribeAsync<TNotification>(Id, topicPattern);
+
+    /// <inheritdoc/>
+    public Task SubscribeAsync(BehaviorId behaviorId, string notificationName, string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().SubscribeAsync(Id, behaviorId, notificationName, topicPattern);
+
+    /// <inheritdoc/>
+    public Task UnsubscribeAsync(BehaviorId behaviorId, string notificationName, string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().UnsubscribeAsync(Id, behaviorId, notificationName, topicPattern);
+
+    /// <inheritdoc/>
+    public Task SubscribeAsync(string notificationName, string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().SubscribeAsync(Id, notificationName, topicPattern);
+
+    /// <inheritdoc/>
+    public Task UnsubscribeAsync(string notificationName, string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().UnsubscribeAsync(Id, notificationName, topicPattern);
 
     private bool TryLocateEntity(string entityName, ref IDictionary<string, object>? headers, out IBehavior entity)
     {

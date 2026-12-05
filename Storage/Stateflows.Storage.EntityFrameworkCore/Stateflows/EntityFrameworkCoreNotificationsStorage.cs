@@ -38,7 +38,12 @@ namespace Stateflows.Storage.EntityFrameworkCore.Stateflows
             dbContext.Notifications_v1.AddRange(notifications.Where(n =>
                 (n.Retained ? latestRetained.Contains(n) : n.TimeToLive > 0) &&
                 (n.TimeToLive <= 0 || n.SentAt.AddSeconds(n.TimeToLive) > now))
-                .Select(n => new Notification_v1(n)));
+                .Select(n => new Notification_v1(n)
+                {
+                    SenderType = behaviorId.Type,
+                    SenderName = behaviorId.Name,
+                    SenderInstance = behaviorId.Instance
+                }));
             await dbContext.SaveChangesAsync();
                 
             dbContext.ChangeTracker.Clear();

@@ -12,6 +12,7 @@ public sealed class LegacyRuntimeAmbientTenantSemantics : StateflowsTestClass
     public sealed record Publish;
     public sealed record Notice;
     private string? observedTenant;
+    private readonly TaskCompletionSource<string> notificationTenant = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private sealed class AmbientTenantProvider : IStateflowsTenantProvider
     {
@@ -89,6 +90,11 @@ public sealed class LegacyRuntimeAmbientTenantSemantics : StateflowsTestClass
                 .AddInternalTransition<Publish>(transition => transition.AddEffect(context =>
                     {
                         context.Behavior.Publish(new Notice());
+                        return Task.CompletedTask;
+                    }))
+                .AddInternalTransition<Notice>(transition => transition.AddEffect(_ =>
+                    {
+                        notificationTenant.TrySetResult(AmbientTenantProvider.Current.Value!);
                         return Task.CompletedTask;
                     })))
             .AddState("done")));
@@ -222,6 +228,30 @@ public sealed class LegacyRuntimeAmbientTenantSemantics : StateflowsTestClass
             await local.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await Task.Delay(250);
             Assert.IsFalse(foreign.Task.IsCompleted);
+        }
+    }
+
+    [TestMethod]
+    public async Task OpenSubscriptionsDoNotCrossTenantBoundaries()
+    {
+        var publisherId = new StateMachineId("legacy-tenant", "open-publisher");
+        var receiverId = new StateMachineId("legacy-tenant", "open-receiver");
+        Assert.IsTrue(StateMachineLocator.TryLocateStateMachine(publisherId, out var publisher));
+        Assert.IsTrue(StateMachineLocator.TryLocateStateMachine(receiverId, out var receiver));
+        using (publisher)
+        using (receiver)
+        {
+            AmbientTenantProvider.Current.Value = "tenant-a";
+            await receiver.SendAsync(new Stateflows.Common.Initialize());
+            ServiceProvider.GetRequiredService<ITenantAccessor>().CurrentTenantId = "tenant-a";
+            await ServiceProvider.GetRequiredService<IStateflowsSubscriber>().SubscribeAsync<Notice>(receiverId);
+            AmbientTenantProvider.Current.Value = "tenant-b";
+            Assert.AreEqual(EventStatus.Consumed, (await publisher.SendAsync(new Publish())).Status);
+            await Task.Delay(250);
+            Assert.IsFalse(notificationTenant.Task.IsCompleted);
+            AmbientTenantProvider.Current.Value = "tenant-a";
+            Assert.AreEqual(EventStatus.Consumed, (await publisher.SendAsync(new Publish())).Status);
+            Assert.AreEqual("tenant-a", await notificationTenant.Task.WaitAsync(TimeSpan.FromSeconds(10)));
         }
     }
 

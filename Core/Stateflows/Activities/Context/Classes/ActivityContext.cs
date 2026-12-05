@@ -157,29 +157,54 @@ namespace Stateflows.Activities.Context.Classes
         Task<(bool Success, TResult Result)> IEntityOperations<IOwnerBehaviorContext>.TryQueryAsync<TQuery, TResult>(string entityName, TQuery query, IDictionary<string, object>? headers)
             => EntityOperations.QueryAsync<TQuery, TResult>(this, Context.Context.ContextOwnerId, entityName, query, headers);
 
-        private Task SubscribeAsync<TNotification>(BehaviorId subscribeeBehaviorId, BehaviorId behaviorId)
-            => Subscriber.SubscribeAsync<TNotification>(subscribeeBehaviorId, behaviorId);
-
-        Task ISubscriptions<IBehaviorContext>.SubscribeAsync<TNotification>(BehaviorId behaviorId)
-            => SubscribeAsync<TNotification>(Id, behaviorId);
-
-        Task ISubscriptions<IParentBehaviorContext>.SubscribeAsync<TNotification>(BehaviorId behaviorId)
-            => SubscribeAsync<TNotification>(Context.Context.ContextParentId!.Value, behaviorId);
-
-        Task ISubscriptions<IOwnerBehaviorContext>.SubscribeAsync<TNotification>(BehaviorId behaviorId)
-            => SubscribeAsync<TNotification>(Context.Context.ContextOwnerId!.Value, behaviorId);
-
-        private Task UnsubscribeAsync<TNotification>(BehaviorId subscribeeBehaviorId, BehaviorId behaviorId)
-            => Subscriber.UnsubscribeAsync<TNotification>(subscribeeBehaviorId, behaviorId);
-
-        Task ISubscriptions<IBehaviorContext>.UnsubscribeAsync<TNotification>(BehaviorId behaviorId)
-            => UnsubscribeAsync<TNotification>(Id, behaviorId);
-
-        Task ISubscriptions<IParentBehaviorContext>.UnsubscribeAsync<TNotification>(BehaviorId behaviorId)
-            => UnsubscribeAsync<TNotification>(Context.Context.ContextParentId!.Value, behaviorId);
-
-        Task ISubscriptions<IOwnerBehaviorContext>.UnsubscribeAsync<TNotification>(BehaviorId behaviorId)
-            => UnsubscribeAsync<TNotification>(Context.Context.ContextOwnerId!.Value, behaviorId);
+        Task ISubscriptions<IBehaviorContext>.SubscribeAsync<TNotification>(BehaviorId behaviorId, string topicPattern)
+            => Subscriber.SubscribeAsync<TNotification>(Id, behaviorId, topicPattern);
+        Task ISubscriptions<IParentBehaviorContext>.SubscribeAsync<TNotification>(BehaviorId behaviorId, string topicPattern)
+            => Subscriber.SubscribeAsync<TNotification>(Context.Context.ContextParentId!.Value, behaviorId, topicPattern);
+        Task ISubscriptions<IOwnerBehaviorContext>.SubscribeAsync<TNotification>(BehaviorId behaviorId, string topicPattern)
+            => Subscriber.SubscribeAsync<TNotification>(Context.Context.ContextOwnerId!.Value, behaviorId, topicPattern);
+        Task ISubscriptions<IBehaviorContext>.SubscribeAsync<TNotification>(string topicPattern)
+            => Subscriber.SubscribeAsync<TNotification>(Id, topicPattern);
+        Task ISubscriptions<IParentBehaviorContext>.SubscribeAsync<TNotification>(string topicPattern)
+            => Subscriber.SubscribeAsync<TNotification>(Context.Context.ContextParentId!.Value, topicPattern);
+        Task ISubscriptions<IOwnerBehaviorContext>.SubscribeAsync<TNotification>(string topicPattern)
+            => Subscriber.SubscribeAsync<TNotification>(Context.Context.ContextOwnerId!.Value, topicPattern);
+        Task ISubscriptions<IBehaviorContext>.SubscribeAsync(BehaviorId behaviorId, string notificationName, string topicPattern)
+            => Subscriber.SubscribeAsync(Id, behaviorId, notificationName, topicPattern);
+        Task ISubscriptions<IParentBehaviorContext>.SubscribeAsync(BehaviorId behaviorId, string notificationName, string topicPattern)
+            => Subscriber.SubscribeAsync(Context.Context.ContextParentId!.Value, behaviorId, notificationName, topicPattern);
+        Task ISubscriptions<IOwnerBehaviorContext>.SubscribeAsync(BehaviorId behaviorId, string notificationName, string topicPattern)
+            => Subscriber.SubscribeAsync(Context.Context.ContextOwnerId!.Value, behaviorId, notificationName, topicPattern);
+        Task ISubscriptions<IBehaviorContext>.SubscribeAsync(string notificationName, string topicPattern)
+            => Subscriber.SubscribeAsync(Id, notificationName, topicPattern);
+        Task ISubscriptions<IParentBehaviorContext>.SubscribeAsync(string notificationName, string topicPattern)
+            => Subscriber.SubscribeAsync(Context.Context.ContextParentId!.Value, notificationName, topicPattern);
+        Task ISubscriptions<IOwnerBehaviorContext>.SubscribeAsync(string notificationName, string topicPattern)
+            => Subscriber.SubscribeAsync(Context.Context.ContextOwnerId!.Value, notificationName, topicPattern);
+        Task ISubscriptions<IBehaviorContext>.UnsubscribeAsync<TNotification>(BehaviorId behaviorId, string topicPattern)
+            => Subscriber.UnsubscribeAsync<TNotification>(Id, behaviorId, topicPattern);
+        Task ISubscriptions<IParentBehaviorContext>.UnsubscribeAsync<TNotification>(BehaviorId behaviorId, string topicPattern)
+            => Subscriber.UnsubscribeAsync<TNotification>(Context.Context.ContextParentId!.Value, behaviorId, topicPattern);
+        Task ISubscriptions<IOwnerBehaviorContext>.UnsubscribeAsync<TNotification>(BehaviorId behaviorId, string topicPattern)
+            => Subscriber.UnsubscribeAsync<TNotification>(Context.Context.ContextOwnerId!.Value, behaviorId, topicPattern);
+        Task ISubscriptions<IBehaviorContext>.UnsubscribeAsync<TNotification>(string topicPattern)
+            => Subscriber.UnsubscribeAsync<TNotification>(Id, topicPattern);
+        Task ISubscriptions<IParentBehaviorContext>.UnsubscribeAsync<TNotification>(string topicPattern)
+            => Subscriber.UnsubscribeAsync<TNotification>(Context.Context.ContextParentId!.Value, topicPattern);
+        Task ISubscriptions<IOwnerBehaviorContext>.UnsubscribeAsync<TNotification>(string topicPattern)
+            => Subscriber.UnsubscribeAsync<TNotification>(Context.Context.ContextOwnerId!.Value, topicPattern);
+        Task ISubscriptions<IBehaviorContext>.UnsubscribeAsync(BehaviorId behaviorId, string notificationName, string topicPattern)
+            => Subscriber.UnsubscribeAsync(Id, behaviorId, notificationName, topicPattern);
+        Task ISubscriptions<IParentBehaviorContext>.UnsubscribeAsync(BehaviorId behaviorId, string notificationName, string topicPattern)
+            => Subscriber.UnsubscribeAsync(Context.Context.ContextParentId!.Value, behaviorId, notificationName, topicPattern);
+        Task ISubscriptions<IOwnerBehaviorContext>.UnsubscribeAsync(BehaviorId behaviorId, string notificationName, string topicPattern)
+            => Subscriber.UnsubscribeAsync(Context.Context.ContextOwnerId!.Value, behaviorId, notificationName, topicPattern);
+        Task ISubscriptions<IBehaviorContext>.UnsubscribeAsync(string notificationName, string topicPattern)
+            => Subscriber.UnsubscribeAsync(Id, notificationName, topicPattern);
+        Task ISubscriptions<IParentBehaviorContext>.UnsubscribeAsync(string notificationName, string topicPattern)
+            => Subscriber.UnsubscribeAsync(Context.Context.ContextParentId!.Value, notificationName, topicPattern);
+        Task ISubscriptions<IOwnerBehaviorContext>.UnsubscribeAsync(string notificationName, string topicPattern)
+            => Subscriber.UnsubscribeAsync(Context.Context.ContextOwnerId!.Value, notificationName, topicPattern);
 
         private Task<SendResult> DispatchAsync<TEvent>(BehaviorId behaviorId, TEvent @event, IDictionary<string, object>? headers = null)
         {
