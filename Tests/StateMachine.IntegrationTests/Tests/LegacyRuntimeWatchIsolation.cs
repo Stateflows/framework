@@ -19,6 +19,7 @@ public sealed class LegacyRuntimeWatchIsolation
 
     private static IHost CreateHost(string tenant) =>
         Host.CreateDefaultBuilder()
+            .UseDefaultServiceProvider(options => { options.ValidateScopes = true; options.ValidateOnBuild = true; })
             .ConfigureServices(services =>
             {
                 services.AddSingleton<IStateflowsTenantProvider>(new FixedTenantProvider(tenant));
@@ -42,9 +43,11 @@ public sealed class LegacyRuntimeWatchIsolation
         await second.StartAsync();
         try
         {
+            using var firstScope = first.Services.CreateScope();
+            using var secondScope = second.Services.CreateScope();
             var id = new StateMachineId("watch-isolation", "shared");
-            var firstLocator = first.Services.GetRequiredService<IStateMachineLocator>();
-            var secondLocator = second.Services.GetRequiredService<IStateMachineLocator>();
+            var firstLocator = firstScope.ServiceProvider.GetRequiredService<IStateMachineLocator>();
+            var secondLocator = secondScope.ServiceProvider.GetRequiredService<IStateMachineLocator>();
             Assert.IsTrue(firstLocator.TryLocateStateMachine(id, out var publisher));
             Assert.IsTrue(secondLocator.TryLocateStateMachine(id, out var watcherBehavior));
             using (publisher)

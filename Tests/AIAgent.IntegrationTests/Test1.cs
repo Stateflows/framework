@@ -352,8 +352,13 @@ public sealed class AIAgentActionTests : StateflowsTestClass
         var locator = ServiceProvider.GetRequiredService<IStateMachineLocator>();
         Assert.IsTrue(locator.TryLocateStateMachine(new StateMachineId("guard-machine", "instance"), out var machine));
         await machine.SendAsync(new Initialize());
-        await machine.SendAsync(new GuardEvent());
+        var eventId = Guid.NewGuid();
+        var headers = new Dictionary<string, object> { [EventHeaderNames.EventId] = eventId };
+        Assert.AreEqual(EventStatus.NotConsumed, (await machine.SendAsync(new GuardEvent(), headers)).Status);
         await WaitForAsync(() => SharedTestAIAgent.Instance.GuardReached);
+        Assert.AreEqual(eventId, headers[EventHeaderNames.EventId]);
+        Assert.AreEqual(EventStatus.Duplicated, (await machine.SendAsync(new GuardEvent(), headers)).Status);
+        Assert.AreEqual(1, SharedTestAIAgent.Instance.RunCalls);
     }
 
     [TestMethod]
