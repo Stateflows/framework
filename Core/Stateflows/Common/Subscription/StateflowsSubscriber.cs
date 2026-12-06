@@ -12,15 +12,14 @@ using Stateflows.Common.Context.Classes;
 using Stateflows.Common.Engine;
 using Stateflows.Common.Interfaces;
 using Stateflows.Common.Utilities;
+using Stateflows.Systems.Events;
 
 namespace Stateflows.Common.Subscription;
 
 internal class StateflowsSubscriber(
     IBehaviorLocator behaviorLocator,
     INotificationsHub notificationsHub,
-    IStateflowsNotificationsStorage notificationStorage,
     IStateflowsStorage storage,
-    IStateflowsLock behaviorLock,
     CommonInterceptor commonInterceptor,
     IServiceProvider serviceProvider,
     IServiceScopeFactory scopeFactory,
@@ -33,37 +32,33 @@ internal class StateflowsSubscriber(
     {
         foreach (var notificationEvent in notificationEvents)
         {
-            var holder = notificationEvent.ToTypedEventHolder(headers, publisherBehaviorId);
+            var holder = notificationEvent.ToEventHolder(headers, publisherBehaviorId);
             holder.SentAt = DateTime.Now;
             holder.TimeToLive = EventHeaderValues.GetInt32(holder.Headers, EventHeaderNames.TimeToLive);
             holder.Retained = EventHeaderValues.IsEnabled(holder.Headers, EventHeaderNames.Retain);
 
             using var context = new BehaviorActionContext(senderContext, serviceProvider);
             await commonInterceptor.NotificationPublishedAsync(senderContext, context, notificationEvent, holder.Headers);
+            var globalPublish = EventHeaderValues.IsEnabled(holder.Headers, EventHeaderNames.GlobalPublish);
             OpenNotificationRelay.ValidateName(holder.Name);
             var topic = NotificationRetention.Topic(holder);
             var snapshot = StateflowsJsonConverter.Clone(holder);
 
-            var relayOrigin = publisherBehaviorId.Type == StateMachineClass.Type &&
-                publisherBehaviorId.Name == OpenNotificationRelay.DefinitionName;
             var localPublisher = publisherBehaviorId == senderContext.Id;
             var publisherContext = localPublisher ? senderContext
                 : StateflowsJsonConverter.Clone(await storage.HydrateAsync(publisherBehaviorId));
             var stateless = IsStatelessAction(serviceProvider, publisherBehaviorId, publisherContext);
             BehaviorId[] subscribers;
-            if (relayOrigin)
-                subscribers = [];
-            else if (stateless)
-                subscribers = await PublisherNotificationState.ExecuteAsync(storage, behaviorLock, publisherBehaviorId, publisherContext, true,
-                    async routing =>
+            if (stateless)
+                subscribers = (await PublisherNotificationState.RequestAsync(behaviorLocator,
+                    new PublisherNotifications
                     {
-                        if (snapshot.Retained)
-                        {
-                            await SeedRetentionAsync(notificationStorage, routing, publisherBehaviorId, snapshot.Name);
-                            NotificationRetention.GetOrCreate(routing).Add(snapshot);
-                        }
-                        return routing.GetSubscribers(snapshot.Name, topic);
-                    });
+                        Publisher = publisherBehaviorId,
+                        Seed = PublisherNotificationState.Seed(publisherContext),
+                        IncludeMembership = true,
+                        Operation = PublisherNotificationOperation.Publish,
+                        Notification = snapshot
+                    })).Subscribers;
             else
             {
                 var gate = contextGates.GetValue(publisherContext, _ => new SemaphoreSlim(1, 1));
@@ -72,12 +67,13 @@ internal class StateflowsSubscriber(
                 {
                     if (snapshot.Retained)
                     {
-                        await PublisherNotificationState.ExecuteAsync(storage, behaviorLock, publisherBehaviorId, publisherContext, false,
-                            async routing =>
+                        await PublisherNotificationState.RequestAsync(behaviorLocator,
+                            new PublisherNotifications
                             {
-                                await SeedRetentionAsync(notificationStorage, routing, publisherBehaviorId, snapshot.Name);
-                                NotificationRetention.GetOrCreate(routing).Add(snapshot);
-                                return true;
+                                Publisher = publisherBehaviorId,
+                                Seed = PublisherNotificationState.Seed(publisherContext),
+                                Operation = PublisherNotificationOperation.Publish,
+                                Notification = snapshot
                             });
                     }
                     subscribers = publisherContext.GetSubscribers(snapshot.Name, topic);
@@ -90,11 +86,9 @@ internal class StateflowsSubscriber(
             async Task DispatchAsync()
             {
                 foreach (var id in subscribers)
-                    _ = DeliverAsync(id, snapshot);
-                if (relayOrigin)
-                    await notificationsHub.PublishAsync(snapshot);
-                else
-                    await Task.WhenAll(notificationsHub.PublishAsync(snapshot), RouteOpenAsync(snapshot));
+                    _ = NotificationDelivery.SendAsync(scopeFactory, logger, id, snapshot);
+                await Task.WhenAll(notificationsHub.PublishAsync(snapshot),
+                    globalPublish ? RouteOpenAsync(snapshot) : Task.CompletedTask);
             }
             if (!PublicationScope.TryDispatch(DispatchAsync))
                 await DispatchAsync();
@@ -107,74 +101,12 @@ internal class StateflowsSubscriber(
         await using var scope = scopeFactory.CreateAsyncScope();
         var locator = scope.ServiceProvider.GetRequiredService<IBehaviorLocator>();
         if (!locator.TryLocateBehavior(id, out var behavior))
-            throw new InvalidOperationException($"Cannot locate notification relay {id}.");
+            throw new InvalidOperationException($"Cannot locate open notification dispatcher {id}.");
         using (behavior)
         {
-            var result = await behavior.SendAsync(new OpenNotificationForward { Notification = snapshot });
+            var result = await behavior.SendAsync(new DispatchNotifications { Notifications = [snapshot] });
             if (result.Status != EventStatus.Consumed)
-                throw new InvalidOperationException($"Notification relay {id} returned {result.Status}.");
-        }
-    }
-
-    internal static async Task HandleRelayForwardAsync(StateflowsContext context, EventHolder notification, IServiceProvider services)
-    {
-        var storage = services.GetRequiredService<IStateflowsNotificationsStorage>();
-        var topic = NotificationRetention.Topic(notification);
-        if (notification.Retained)
-        {
-            await SeedRetentionAsync(storage, context, context.Id, notification.Name);
-            NotificationRetention.GetOrCreate(context).Add(notification);
-            await storage.SaveNotificationsAsync(context.Id, [notification]);
-        }
-        var subscribers = context.GetSubscribers(notification.Name, topic);
-        var scopeFactory = services.GetRequiredService<IServiceScopeFactory>();
-        var logger = services.GetRequiredService<ILogger<StateflowsSubscriber>>();
-        Task DispatchAsync()
-        {
-            foreach (var subscriber in subscribers)
-                _ = DeliverAsync(scopeFactory, logger, subscriber, notification);
-            return Task.CompletedTask;
-        }
-        if (!PublicationScope.TryDispatch(DispatchAsync))
-            await DispatchAsync();
-    }
-
-    private static async Task SeedRetentionAsync(IStateflowsNotificationsStorage notificationStorage, StateflowsContext context, BehaviorId owner, string name)
-    {
-        var retention = NotificationRetention.GetOrCreate(context);
-        if (retention.SeededNames.Contains(name))
-            return;
-        var previous = await notificationStorage.GetNotificationsAsync(owner, [name], DateTime.MaxValue);
-        foreach (var holder in previous.Where(h => h.Retained && !NotificationRetention.Expired(h)))
-            retention.Add(holder);
-        retention.SeededNames.Add(name);
-    }
-
-    private Task DeliverAsync(BehaviorId id, EventHolder notification)
-        => DeliverAsync(scopeFactory, logger, id, notification);
-
-    private static async Task DeliverAsync(IServiceScopeFactory scopeFactory, ILogger logger, BehaviorId id, EventHolder notification)
-    {
-        try
-        {
-            await using var scope = scopeFactory.CreateAsyncScope();
-            var locator = scope.ServiceProvider.GetRequiredService<IBehaviorLocator>();
-            if (!locator.TryLocateBehavior(id, out var behavior))
-            {
-                logger.LogWarning("Cannot deliver notification {NotificationName} to behavior {BehaviorId}.", notification.Name, id);
-                return;
-            }
-            using (behavior)
-            {
-                var result = await StateflowsJsonConverter.Clone(notification).SendAsync(behavior);
-                if (result.Status is not EventStatus.Consumed and not EventStatus.Initialized and not EventStatus.Duplicated)
-                    logger.LogWarning("Delivery of notification {NotificationName} to behavior {BehaviorId} returned {Status}.",
-                        notification.Name, id, result.Status);
-            }
-        }
-        catch (Exception exception)
-        {
-            logger.LogError(exception, "Failed to deliver notification {NotificationName} to behavior {BehaviorId}.", notification.Name, id);
+                throw new InvalidOperationException($"Publication to open notification dispatcher {id} returned {result.Status}.");
         }
     }
 
@@ -208,18 +140,15 @@ internal class StateflowsSubscriber(
         NotificationTopics.ValidatePattern(pattern);
         var id = OpenNotificationRelay.GetId(name);
         if (!behaviorLocator.TryLocateBehavior(id, out var behavior))
-            throw new InvalidOperationException($"Cannot locate notification relay {id}.");
+            throw new InvalidOperationException($"Cannot locate open notification dispatcher {id}.");
         using (behavior)
         {
-            var initialization = await behavior.SendAsync(new Initialize());
-            if (initialization.Status is not EventStatus.Initialized and not EventStatus.NotInitialized)
-                throw new InvalidOperationException($"Notification relay {id} initialization returned {initialization.Status}.");
             object request = subscribe
                 ? new Subscribe { BehaviorId = subscriber, NotificationNames = [name], TopicPattern = pattern }
                 : new Unsubscribe { BehaviorId = subscriber, NotificationNames = [name], TopicPattern = pattern };
             var result = await behavior.SendAsync(request);
             if (result.Status != EventStatus.Consumed)
-                throw new InvalidOperationException($"Notification relay {id} subscription returned {result.Status}.");
+                throw new InvalidOperationException($"Subscription request to open notification dispatcher {id} returned {result.Status}.");
         }
     }
 
@@ -270,7 +199,7 @@ internal class StateflowsSubscriber(
             {
                 if (membership.HasSubscriber(request.BehaviorId, name, request.TopicPattern))
                     continue;
-                await SeedRetentionAsync(activeStorage, routing, context.Id, name);
+                await NotificationRetention.SeedAsync(activeStorage, routing, context.Id, name);
                 membership.AddSubscribers(request.BehaviorId, [name], request.TopicPattern);
                 var holder = NotificationRetention.GetOrCreate(routing).Find(name, request.TopicPattern);
                 if (holder != null)
@@ -278,8 +207,7 @@ internal class StateflowsSubscriber(
             }
             return true;
         }
-        if ((context.Id.Type == StateMachineClass.Type && context.Id.Name == OpenNotificationRelay.DefinitionName) ||
-            services.GetRequiredService<IStateflowsSubscriber>() is not StateflowsSubscriber)
+        if (services.GetRequiredService<IStateflowsSubscriber>() is not StateflowsSubscriber)
         {
             var gate = contextGates.GetValue(context, _ => new SemaphoreSlim(1, 1));
             await gate.WaitAsync();
@@ -292,9 +220,27 @@ internal class StateflowsSubscriber(
             await gate.WaitAsync();
             try
             {
-                await PublisherNotificationState.ExecuteAsync(services.GetRequiredService<IStateflowsStorage>(),
-                    services.GetRequiredService<IStateflowsLock>(), context.Id, context, false,
-                    routing => UpdateAsync(routing, notificationStorage));
+                var names = request.NotificationNames.Distinct()
+                    .Where(name => !context.HasSubscriber(request.BehaviorId, name, request.TopicPattern)).ToArray();
+                if (names.Length != 0)
+                {
+                    var response = await PublisherNotificationState.RequestAsync(services.GetRequiredService<IBehaviorLocator>(),
+                        new PublisherNotifications
+                        {
+                            Publisher = context.Id,
+                            Seed = PublisherNotificationState.Seed(context),
+                            Operation = PublisherNotificationOperation.Subscribe,
+                            Subscription = new Subscribe
+                            {
+                                BehaviorId = request.BehaviorId,
+                                NotificationNames = names.ToList(),
+                                TopicPattern = request.TopicPattern
+                            }
+                        });
+                    context.AddSubscribers(request.BehaviorId, names, request.TopicPattern);
+                    foreach (var holder in response.Replay)
+                        replay[holder.Id] = holder;
+                }
             }
             finally { gate.Release(); }
         }
@@ -304,18 +250,26 @@ internal class StateflowsSubscriber(
             ContextExecution.AfterCommit(async () =>
             {
                 await using var scope = factory.CreateAsyncScope();
-                await PublisherNotificationState.ExecuteAsync(scope.ServiceProvider.GetRequiredService<IStateflowsStorage>(),
-                    scope.ServiceProvider.GetRequiredService<IStateflowsLock>(), context.Id, context, true,
-                    routing => UpdateAsync(routing, scope.ServiceProvider.GetRequiredService<IStateflowsNotificationsStorage>()));
+                var response = await PublisherNotificationState.RequestAsync(scope.ServiceProvider.GetRequiredService<IBehaviorLocator>(),
+                    new PublisherNotifications
+                    {
+                        Publisher = context.Id,
+                        Seed = PublisherNotificationState.Seed(context),
+                        IncludeMembership = true,
+                        Operation = PublisherNotificationOperation.Subscribe,
+                        Subscription = request
+                    });
+                foreach (var holder in response.Replay)
+                    replay[holder.Id] = holder;
                 foreach (var holder in replay.Values)
-                    _ = DeliverAsync(scopeFactory, logger, request.BehaviorId, holder);
+                    _ = NotificationDelivery.SendAsync(scopeFactory, logger, request.BehaviorId, holder);
             });
             return;
         }
         Task DispatchAsync()
         {
             foreach (var holder in replay.Values)
-                _ = DeliverAsync(scopeFactory, logger, request.BehaviorId, holder);
+                _ = NotificationDelivery.SendAsync(scopeFactory, logger, request.BehaviorId, holder);
             return Task.CompletedTask;
         }
         if (!PublicationScope.TryDispatch(DispatchAsync))
@@ -335,30 +289,30 @@ internal class StateflowsSubscriber(
             ContextExecution.AfterCommit(async () =>
             {
                 await using var scope = factory.CreateAsyncScope();
-                await PublisherNotificationState.ExecuteAsync(scope.ServiceProvider.GetRequiredService<IStateflowsStorage>(),
-                    scope.ServiceProvider.GetRequiredService<IStateflowsLock>(), context.Id, context, true, routing =>
-                {
-                    routing.RemoveSubscribers(request.BehaviorId, request.NotificationNames, request.TopicPattern);
-                    return Task.FromResult(true);
-                });
+                await PublisherNotificationState.RequestAsync(scope.ServiceProvider.GetRequiredService<IBehaviorLocator>(),
+                    new PublisherNotifications
+                    {
+                        Publisher = context.Id,
+                        Seed = PublisherNotificationState.Seed(context),
+                        IncludeMembership = true,
+                        Operation = PublisherNotificationOperation.Unsubscribe,
+                        Unsubscription = request
+                    });
             });
         }
     }
 
     internal static async Task ResetPublisherStateAfterCommitAsync(StateflowsContext context, IServiceProvider services)
     {
-        if (services.GetRequiredService<IStateflowsSubscriber>() is not StateflowsSubscriber ||
-            (context.Id.Type == StateMachineClass.Type && context.Id.Name == OpenNotificationRelay.DefinitionName))
+        if (services.GetRequiredService<IStateflowsSubscriber>() is not StateflowsSubscriber)
             return;
         var factory = services.GetRequiredService<IServiceScopeFactory>();
         var id = context.Id;
-        var sequence = await PublisherNotificationState.ReadSequenceAsync(services.GetRequiredService<IStateflowsStorage>(),
-            services.GetRequiredService<IStateflowsLock>(), id);
+        var sequence = await PublisherNotificationState.ReadSequenceAsync(services.GetRequiredService<IBehaviorLocator>(), id);
         ContextExecution.AfterCommit(async () =>
         {
             await using var scope = factory.CreateAsyncScope();
-            await PublisherNotificationState.ResetAsync(scope.ServiceProvider.GetRequiredService<IStateflowsStorage>(),
-                scope.ServiceProvider.GetRequiredService<IStateflowsLock>(), id, sequence);
+            await PublisherNotificationState.ResetAsync(scope.ServiceProvider.GetRequiredService<IBehaviorLocator>(), id, sequence);
         });
     }
 }

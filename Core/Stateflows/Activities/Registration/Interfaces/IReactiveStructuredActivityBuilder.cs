@@ -10,6 +10,7 @@ public interface IReactiveStructuredActivityExternalsBuilder :
     INodeOptions<IReactiveStructuredActivityBuilder>
 {
     /// <summary>Admits new arrivals into the active invocation. Mutually exclusive with Reentrant.</summary>
+    /// <returns>The current builder for continued configuration.</returns>
     IReactiveStructuredActivityBuilder Interleave()
         => UpdateOptions(options => options | NodeOptions.Interleave);
 }
@@ -42,6 +43,7 @@ public interface IOverridenReactiveStructuredActivityExternalsBuilder :
     INodeOptions<IOverridenReactiveStructuredActivityBuilder>
 {
     /// <summary>Admits new arrivals into the active invocation. Mutually exclusive with Reentrant.</summary>
+    /// <returns>The current builder for continued configuration.</returns>
     IOverridenReactiveStructuredActivityBuilder Interleave()
         => UpdateOptions(options => options | NodeOptions.Interleave);
 }

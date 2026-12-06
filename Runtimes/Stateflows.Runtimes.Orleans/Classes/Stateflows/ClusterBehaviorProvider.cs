@@ -41,6 +41,7 @@ internal sealed class ClusterBehaviorProvider(
     public IReadOnlyDictionary<BehaviorClass, int[]> BehaviorVersions
         => System.Threading.Volatile.Read(ref snapshot).Silos.Values
             .SelectMany(capabilities => capabilities)
+            .Where(entry => entry.Key.Type != BehaviorType.System)
             .GroupBy(entry => entry.Key)
             .ToDictionary(group => group.Key, group => group.SelectMany(entry => entry.Value).Distinct().Order().ToArray());
 
@@ -137,7 +138,8 @@ internal sealed class ClusterBehaviorProvider(
         }
 
         var silos = builder.ToImmutable();
-        var classes = silos.Values.SelectMany(capabilities => capabilities.Keys).Distinct().ToArray();
+        var classes = silos.Values.SelectMany(capabilities => capabilities.Keys)
+            .Where(c => c.Type != BehaviorType.System).Distinct().ToArray();
         System.Threading.Volatile.Write(ref snapshot, new Snapshot(silos, classes));
 
         if (!silos.Keys.ToHashSet().SetEquals(current.Silos.Keys) || !classes.ToHashSet().SetEquals(current.Classes))

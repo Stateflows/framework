@@ -14,7 +14,10 @@ namespace StateMachine.IntegrationTests.Tests;
 public sealed class OpenSubscriptionLegacy : StateflowsTestClass
 {
     public sealed record Emit(string Topic, string Value, bool Retained, int Ttl = 0, Guid? Id = null);
+    [GlobalPublish]
     public sealed record Notice(string Value);
+    public sealed record LocalNotice(string Value);
+    public sealed record EmitOptionalGlobal(bool Attributed, bool? Flag);
     public sealed record EmitPayloads;
     public sealed record EmitFromEmbeddedAction;
 
@@ -27,7 +30,7 @@ public sealed class OpenSubscriptionLegacy : StateflowsTestClass
     {
         public bool BeforeExecute(BehaviorId behaviorId, EventHolder holder)
         {
-            if (behaviorId.Name == "open-test-receiver" && holder.BoxedPayload is Notice)
+            if (behaviorId.Name == "open-test-receiver" && holder.BoxedPayload is Notice or LocalNotice)
                 deliveries.Enqueue(StateflowsJsonConverter.Clone(holder));
             return true;
         }
@@ -58,6 +61,21 @@ public sealed class OpenSubscriptionLegacy : StateflowsTestClass
           .AddStateMachines(machines => machines
             .AddStateMachine("open-test-publisher", machine => machine
                 .AddInitialState("active", state => state
+                    .AddInternalTransition<EmitOptionalGlobal>(transition => transition.AddEffect(context =>
+                    {
+                        var headers = new Dictionary<string, object>
+                        {
+                            [EventHeaderNames.Topic] = "orders:created",
+                            [EventHeaderNames.Retain] = true
+                        };
+                        if (context.Event.Flag is { } flag)
+                            headers[EventHeaderNames.GlobalPublish] = flag;
+                        if (context.Event.Attributed)
+                            context.Behavior.Publish(new Notice("opt-in"), headers);
+                        else
+                            context.Behavior.Publish(new LocalNotice("opt-in"), headers);
+                        return Task.CompletedTask;
+                    }))
                     .AddInternalTransition<Emit>(transition => transition.AddEffect(context =>
                     {
                         var headers = new Dictionary<string, object>
@@ -78,7 +96,7 @@ public sealed class OpenSubscriptionLegacy : StateflowsTestClass
                         {
                             factory.Create("open-first", _ => { }),
                             factory.Create("open-second", _ => { })
-                        });
+                        }, new Dictionary<string, object> { [EventHeaderNames.GlobalPublish] = true });
                         return Task.CompletedTask;
                     }))
                     .AddInternalTransition<EmitFromEmbeddedAction>(transition => transition.AddEffectAction(context =>
@@ -93,6 +111,11 @@ public sealed class OpenSubscriptionLegacy : StateflowsTestClass
                     }))))
             .AddStateMachine("open-test-receiver", machine => machine
                 .AddInitialState("active", state => state
+                    .AddInternalTransition<LocalNotice>(transition => transition.AddEffect(context =>
+                    {
+                        received.Enqueue(context.Event.Value);
+                        return Task.CompletedTask;
+                    }))
                     .AddInternalTransition<Notice>(transition => transition.AddEffect(context =>
                     {
                         received.Enqueue(context.Event.Value);
@@ -124,6 +147,58 @@ public sealed class OpenSubscriptionLegacy : StateflowsTestClass
         while (received.Count < count && DateTime.UtcNow < deadline)
             await Task.Delay(20);
         Assert.AreEqual(count, received.Count);
+    }
+
+    [TestMethod]
+    public async Task InvalidGlobalPublishHeaderFailsBeforeDelivery()
+    {
+        var publisherId = new StateMachineId("open-test-publisher", "invalid-global");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Subscriber().PublishRangeAsync(
+            publisherId, [new LocalNotice("invalid")], new StateflowsContext(publisherId),
+            new Dictionary<string, object> { [EventHeaderNames.GlobalPublish] = "true" }));
+        Assert.AreEqual(0, received.Count);
+    }
+
+    [TestMethod]
+    [DataRow(false, null, false)]
+    [DataRow(false, true, true)]
+    [DataRow(true, null, true)]
+    [DataRow(true, false, false)]
+    public async Task GlobalPublicationIsOptInForDeliveryAndRetention(bool attributed, bool? flag, bool enabled)
+    {
+        var publisherId = new StateMachineId("open-test-publisher", "opt-in");
+        var specificId = new StateMachineId("open-test-receiver", "specific");
+        var openId = new StateMachineId("open-test-receiver", "open");
+        var lateId = new StateMachineId("open-test-receiver", "late");
+        var specificLateId = new StateMachineId("open-test-receiver", "specific-late");
+        foreach (var id in new[] { publisherId, specificId, openId, lateId, specificLateId })
+        {
+            Assert.IsTrue(StateMachineLocator.TryLocateStateMachine(id, out var behavior));
+            using (behavior)
+                await behavior.SendAsync(new Initialize());
+        }
+        var name = attributed ? Event<Notice>.Name : Event<LocalNotice>.Name;
+        var subscriber = Subscriber();
+        await subscriber.SubscribeAsync(specificId, publisherId, name, "orders:*");
+        await subscriber.SubscribeAsync(openId, name, "orders:*");
+        Assert.IsTrue(StateMachineLocator.TryLocateStateMachine(publisherId, out var publisher));
+        using (publisher)
+            Assert.AreEqual(EventStatus.Consumed,
+                (await publisher.SendAsync(new EmitOptionalGlobal(attributed, flag))).Status);
+        var count = enabled ? 2 : 1;
+        await WaitForCount(count);
+        await Task.Delay(150);
+        Assert.AreEqual(count, deliveries.Count);
+        Assert.AreEqual(enabled, deliveries.Any(d =>
+            EventHeaderValues.IsEnabled(d.Headers, EventHeaderNames.GlobalPublish)));
+        await subscriber.SubscribeAsync(lateId, name, "orders:*");
+        if (enabled)
+            await WaitForCount(count + 1);
+        else
+            await Task.Delay(150);
+        Assert.AreEqual(enabled ? count + 1 : count, received.Count);
+        await subscriber.SubscribeAsync(specificLateId, publisherId, name, "orders:*");
+        await WaitForCount(count + (enabled ? 2 : 1));
     }
 
     [TestMethod]

@@ -21,6 +21,8 @@ namespace Stateflows.Entities.Engine
     {
         public string[] BehaviorTypes => [BehaviorType.Entity];
 
+        public bool RequiresLock => true;
+
         [DebuggerHidden]
         public Task<EventStatus> ProcessEventAsync<TEvent>(BehaviorId id, EventHolder<TEvent> eventHolder, List<Exception> exceptions)
             => ContextExecution.RunAsync(storage, id, exceptions, async execution =>

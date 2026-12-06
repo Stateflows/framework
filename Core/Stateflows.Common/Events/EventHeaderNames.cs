@@ -16,6 +16,8 @@ public static class EventHeaderNames
     public const string DeferralGuardResponse = "x-stateflows-deferral-guard-response";
     public const string EventId = "x-stateflows-event-id";
     public const string ForcedReset = "x-stateflows-forced-reset";
+    /// <summary>Opts a published notification into delivery and retention for open subscriptions.</summary>
+    public const string GlobalPublish = "x-global-publish";
     public const string HttpContext = "x-stateflows-http-context";
     public const string NoBubbling = "x-stateflows-no-bubbling";
     public const string NoDeduplication = "x-stateflows-no-deduplication";

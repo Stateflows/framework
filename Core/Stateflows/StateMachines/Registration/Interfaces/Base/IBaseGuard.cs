@@ -77,7 +77,15 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             where TActivity : class, IActivity
             => AddGuardActivity<TActivity>(buildAction, null);
 
-        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        /// <summary>Runs a new embedded Activity whenever this guard is evaluated.</summary>
+        /// <typeparam name="TActivity">Embedded behavior implementation of <see cref="IActivity" />. Its definition is
+        /// registered for this embedding site.</typeparam>
+        /// <param name="buildAction">Optional callback configuring the typed embedded Activity's utilities and
+        /// middleware without redefining its graph.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current fluent builder with the activity guard registered.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddGuardActivity<TActivity>(ActivityUtilsBuildAction buildAction, BehaviorInstanceIdSelectorAsync<ITransitionContext<TEvent>> instanceIdSelector)
             where TActivity : class, IActivity
         {
@@ -101,7 +109,13 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         public TReturn AddGuardActivity(ReactiveActivityBuildAction activityBuildAction)
             => AddGuardActivity(activityBuildAction, null);
 
-        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        /// <summary>Runs a new embedded Activity whenever this guard is evaluated.</summary>
+        /// <param name="activityBuildAction">Callback configuring the embedded Activity's nodes, flows, and
+        /// lifecycle.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current fluent builder with the activity guard registered.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddGuardActivity(ReactiveActivityBuildAction activityBuildAction, BehaviorInstanceIdSelectorAsync<ITransitionContext<TEvent>> instanceIdSelector)
         {
             var edge = ((IEdgeBuilder)this).Edge;
@@ -128,7 +142,15 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             where TAction : class, IAction
             => AddGuardAction<TAction>(buildAction, null);
 
-        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        /// <summary>Runs a new embedded Action whenever this guard is evaluated.</summary>
+        /// <typeparam name="TAction">Embedded behavior implementation of <see cref="IAction" />. Its definition is
+        /// registered for this embedding site.</typeparam>
+        /// <param name="buildAction">Optional callback configuring the embedded Action's execution and middleware
+        /// options.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current fluent builder with the action guard registered.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddGuardAction<TAction>(ActionBuildAction<TAction> buildAction, BehaviorInstanceIdSelectorAsync<ITransitionContext<TEvent>> instanceIdSelector)
             where TAction : class, IAction
         {
@@ -154,7 +176,15 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         public TReturn AddGuardAction(ActionDelegateAsync actionDelegate, ActionBuildAction buildAction = null)
             => AddGuardAction(actionDelegate, buildAction, null);
 
-        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        /// <summary>Runs a new embedded Action whenever this guard is evaluated.</summary>
+        /// <param name="actionDelegate">Asynchronous implementation receiving the embedded Action's execution
+        /// context.</param>
+        /// <param name="buildAction">Optional callback configuring the embedded Action's execution and middleware
+        /// options.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current fluent builder with the action guard registered.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddGuardAction(ActionDelegateAsync actionDelegate, ActionBuildAction buildAction, BehaviorInstanceIdSelectorAsync<ITransitionContext<TEvent>> instanceIdSelector)
         {
             var edge = ((IEdgeBuilder)this).Edge;

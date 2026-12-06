@@ -49,14 +49,17 @@ public sealed partial class BehaviorNotificationTests
 
     public sealed class MoveNextEvent { }
 
-    private static IHost CreateHost(int[] ports, IIncomingGrainCallFilter? filter = null)
+    private static IHost CreateHost(int[] ports, IIncomingGrainCallFilter? filter = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         var clusterId = $"orleans-notify-{Guid.NewGuid():N}";
         var serviceId = $"stateflows-notify-{Guid.NewGuid():N}";
 
         return Host.CreateDefaultBuilder()
+            .UseDefaultServiceProvider(options => options.ValidateScopes = true)
             .ConfigureServices((_, services) =>
             {
+                configureServices?.Invoke(services);
                 services.AddStateflows(stateflows => stateflows
                     .AddStateMachines(machines => machines.AddStateMachine(
                         "notifying-machine",

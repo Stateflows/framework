@@ -41,7 +41,14 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             where TActivity : class, IActivity
             => AddOnFinalizeActivity<TActivity>(null);
 
-        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        /// <summary>Runs a new embedded Activity for each execution of the state's nested-state finalization
+        /// operation.</summary>
+        /// <typeparam name="TActivity">Embedded behavior implementation of <see cref="IActivity" />. Its definition is
+        /// registered for this embedding site.</typeparam>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current state builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddOnFinalizeActivity<TActivity>(BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector)
             where TActivity : class, IActivity
         {
@@ -62,7 +69,14 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         public TReturn AddOnFinalizeActivity(ReactiveActivityBuildAction activityBuildAction)
             => AddOnFinalizeActivity(activityBuildAction, null);
 
-        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        /// <summary>Runs a new embedded Activity for each execution of the state's nested-state finalization
+        /// operation.</summary>
+        /// <param name="activityBuildAction">Callback configuring the embedded Activity's nodes, flows, and
+        /// lifecycle.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current state builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddOnFinalizeActivity(ReactiveActivityBuildAction activityBuildAction, BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector)
         {
             var vertex = ((IVertexBuilder)this).Vertex;
@@ -87,7 +101,16 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             where TAction : class, IAction
             => AddOnFinalizeAction<TAction>(buildAction, null);
 
-        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        /// <summary>Runs a new embedded Action for each execution of the state's nested-state finalization
+        /// operation.</summary>
+        /// <typeparam name="TAction">Embedded behavior implementation of <see cref="IAction" />. Its definition is
+        /// registered for this embedding site.</typeparam>
+        /// <param name="buildAction">Optional callback configuring the embedded Action's execution and middleware
+        /// options.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current state builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddOnFinalizeAction<TAction>(ActionBuildAction<TAction> buildAction, BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector)
             where TAction : class, IAction
         {
@@ -110,7 +133,16 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         public TReturn AddOnFinalizeAction(ActionDelegateAsync actionDelegateAsync, ActionBuildAction buildAction = null)
             => AddOnFinalizeAction(actionDelegateAsync, buildAction, null);
 
-        /// <summary>Registers the embedded behavior with an instance ID suffix selector.</summary>
+        /// <summary>Runs a new embedded Action for each execution of the state's nested-state finalization
+        /// operation.</summary>
+        /// <param name="actionDelegateAsync">Asynchronous implementation receiving the embedded Action's execution
+        /// context.</param>
+        /// <param name="buildAction">Optional callback configuring the embedded Action's execution and middleware
+        /// options.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current state builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddOnFinalizeAction(ActionDelegateAsync actionDelegateAsync, ActionBuildAction buildAction, BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector)
         {
             var vertex = ((IVertexBuilder)this).Vertex;

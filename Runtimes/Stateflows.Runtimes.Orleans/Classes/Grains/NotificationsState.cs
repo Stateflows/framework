@@ -67,6 +67,9 @@ internal sealed class NotificationsState
     [Id(9)]
     public Dictionary<string, Dictionary<string, HashSet<string>>> PatternSubscriptions { get; set; } = [];
 
+    [Id(10)]
+    public Dictionary<Guid, DateTime> SystemEventReceipts { get; set; } = [];
+
     [Flags]
     internal enum Collections
     {
@@ -106,6 +109,7 @@ internal sealed class NotificationsState
             LatestRetainedByTopic = collections.HasFlag(Collections.LatestRetainedByTopic)
                 ? LatestRetainedByTopic.ToDictionary(p => p.Key, p => new Dictionary<string, long>(p.Value))
                 : LatestRetainedByTopic,
+            SystemEventReceipts = SystemEventReceipts,
         };
 
     /// <summary>

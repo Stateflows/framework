@@ -98,6 +98,37 @@ public sealed class LegacyRuntimeDeliverySemantics : StateflowsTestClass
     }
 
     [TestMethod]
+    public async Task InProcessLockWaitersDoNotBlockTheCallingThread()
+    {
+        var locks = ServiceProvider.GetRequiredService<IStateflowsLock>();
+        ServiceProvider.GetRequiredService<ITenantAccessor>().CurrentTenantId = "host";
+        var id = new BehaviorId(BehaviorType.StateMachine, "legacy-delivery", "async-lock");
+        var first = await locks.AquireLockAsync(id);
+        var returned = new TaskCompletionSource<Task<IStateflowsLockHandle>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var caller = Task.Run(() => returned.TrySetResult(locks.AquireLockAsync(id)));
+        var released = false;
+        try
+        {
+            var waiting = await returned.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.IsFalse(waiting.IsCompleted);
+            await first.DisposeAsync();
+            released = true;
+            await using var second = await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            if (!released)
+            {
+                await first.DisposeAsync();
+                await caller;
+                await using var pending = await (await returned.Task).WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            else
+                await caller;
+        }
+    }
+
+    [TestMethod]
     public async Task RepeatedEventIdExecutesOnce()
     {
         Assert.IsTrue(StateMachineLocator.TryLocateStateMachine(new StateMachineId("legacy-delivery", "duplicate"), out var machine));

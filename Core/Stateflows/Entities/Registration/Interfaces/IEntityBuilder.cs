@@ -44,6 +44,11 @@ namespace Stateflows.Entities
         IEntityBuilder<TTemplate> AddField<TField>(Expression<Func<TTemplate, TField>> fieldSelector, FieldBuildAction<TTemplate, TField> buildAction = null);
 
         /// <summary>Registers a getter-only list or dictionary field.</summary>
+        /// <typeparam name="TField">Value type of the selected field.</typeparam>
+        /// <param name="fieldSelector">Direct member selector identifying the field on the containing entity or
+        /// structured value.</param>
+        /// <param name="buildAction">Optional callback configuring caller access to the selected field.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         IEntityBuilder<TTemplate> AddCollectionField<TField>(Expression<Func<TTemplate, TField>> fieldSelector,
             Action<ICollectionFieldBuilder>? buildAction = null);
 
@@ -191,19 +196,34 @@ namespace Stateflows.Entities
     public interface IStructuredFieldBuilder<TStructured>
     {
         /// <summary>Sets caller access to the structured field.</summary>
+        /// <param name="fieldAccess">Read and write operations callers are allowed to perform on this field.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         IStructuredFieldBuilder<TStructured> SetAccess(FieldAccess fieldAccess);
 
         /// <summary>Registers a scalar or collection child field.</summary>
+        /// <typeparam name="TField">Value type of the selected field.</typeparam>
         /// <param name="fieldSelector">The child field to register.</param>
         /// <param name="buildAction">Optionally configures caller access to the child.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         IStructuredFieldBuilder<TStructured> AddField<TField>(Expression<Func<TStructured, TField>> fieldSelector,
             Action<IStructuredValueFieldBuilder>? buildAction = null);
 
         /// <summary>Registers a getter-only list or dictionary child field.</summary>
+        /// <typeparam name="TField">Value type of the selected field.</typeparam>
+        /// <param name="fieldSelector">Direct member selector identifying the field on the containing entity or
+        /// structured value.</param>
+        /// <param name="buildAction">Optional callback configuring caller access to the selected field.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         IStructuredFieldBuilder<TStructured> AddCollectionField<TField>(Expression<Func<TStructured, TField>> fieldSelector,
             Action<ICollectionFieldBuilder>? buildAction = null);
 
         /// <summary>Registers a structured child field.</summary>
+        /// <typeparam name="TField">Interface describing the structured child field.</typeparam>
+        /// <param name="fieldSelector">Direct member selector identifying the field on the containing entity or
+        /// structured value.</param>
+        /// <param name="buildAction">Callback defining the child fields and access policy of the structured
+        /// value.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         IStructuredFieldBuilder<TStructured> AddStructuredField<TField>(
             Expression<Func<TStructured, TField>> fieldSelector, Action<IStructuredFieldBuilder<TField>> buildAction)
             where TField : class;
@@ -213,6 +233,9 @@ namespace Stateflows.Entities
     public interface ICollectionFieldBuilder
     {
         /// <summary>Sets the collection access flags.</summary>
+        /// <param name="access">Allowed operations: reading the collection or its elements, inserting, replacing,
+        /// and deleting elements.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         ICollectionFieldBuilder SetAccess(CollectionFieldAccess access);
     }
 
@@ -220,6 +243,8 @@ namespace Stateflows.Entities
     public interface IStructuredValueFieldBuilder
     {
         /// <summary>Sets caller access to this child field.</summary>
+        /// <param name="fieldAccess">Read and write operations callers are allowed to perform on this field.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         IStructuredValueFieldBuilder SetAccess(FieldAccess fieldAccess);
     }
 

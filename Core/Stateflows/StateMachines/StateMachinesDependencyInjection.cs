@@ -50,20 +50,8 @@ namespace Stateflows.StateMachines
                     {
                         graph.Build();
                     }
-
                 }
             }
-        }
-
-        internal static void RegisterNotificationRelay(IStateflowsBuilder builder)
-        {
-            var register = (StateMachinesRegister)builder.EnsureStateMachinesServices();
-            var collision = register.StateMachines.Values.FirstOrDefault(graph =>
-                graph.Name == OpenNotificationRelay.DefinitionName || graph.Name == PublisherNotificationState.DefinitionName);
-            if (collision != null)
-                throw new InvalidOperationException($"State machine name '{collision.Name}' is reserved for framework notification routing.");
-            builder.AddStateMachines(machines => machines.AddStateMachine(OpenNotificationRelay.DefinitionName,
-                machine => machine.AddInitialState("routing")));
         }
 
         /// <summary>Enables the state-machine runtime and optionally registers its definitions and global middleware.</summary>
@@ -124,7 +112,6 @@ namespace Stateflows.StateMachines
                         .AddSingleton<IStateMachineEventHandler, ResetHandler>()
                         .AddSingleton<IStateMachineEventHandler, SubscriptionHandler>()
                         .AddSingleton<IStateMachineEventHandler, UnsubscriptionHandler>()
-                        .AddSingleton<IStateMachineEventHandler, OpenNotificationForwardHandler>()
                         .AddTransient(_ =>
                             StateMachinesContextHolder.StateMachineContext.Value ??
                             throw new InvalidOperationException(

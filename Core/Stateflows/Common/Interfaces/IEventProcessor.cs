@@ -9,6 +9,9 @@ namespace Stateflows.Common.Interfaces
     {
         /// <summary>Gets the behavior type names supported by this processor.</summary>
         string[] BehaviorTypes { get; }
+
+        /// <summary>Gets whether the runtime acquires the behavior lock before calling this processor.</summary>
+        bool RequiresLock => false;
         
         /// <summary>Processes an event envelope for a behavior instance.</summary>
         /// <typeparam name="TEvent">The payload type carried by the envelope.</typeparam>

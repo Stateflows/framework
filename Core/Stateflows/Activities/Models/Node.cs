@@ -23,7 +23,7 @@ namespace Stateflows.Activities.Models
             => string.Concat(value.Select(character => ((int)character).ToString("X4")));
         public int Level { get; set; }
         public Graph Graph { get; set; }
-        public Node Parent { get; set; }
+        public Node? Parent { get; set; }
         public string OwnName { get; set; }
         public string Name { get; set; }
         public NodeType Type { get; set; }
@@ -34,7 +34,7 @@ namespace Stateflows.Activities.Models
         public bool IsOutputPin => PinTokenType != null && Type == NodeType.OutputPin;
         public bool StreamingOutput { get; set; }
         internal BehaviorClass? EmbeddedBehaviorClass { get; set; }
-        internal Type EmbeddedBehaviorImplementationType { get; set; }
+        internal Type? EmbeddedBehaviorImplementationType { get; set; }
         internal bool RegisteredForEmbedding { get; set; }
         internal string EmbeddingIdentifier => $"{DefinitionIdentifier}/embedded-behavior";
         public PublishScope PublishScope { get; set; } = PublishScope.Self;

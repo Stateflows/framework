@@ -4,61 +4,49 @@ using Stateflows.Activities.Models;
 using Stateflows.Activities.Context.Interfaces;
 using Stateflows.Activities.Engine;
 
-namespace Stateflows.Activities.Context.Classes
+namespace Stateflows.Activities.Context.Classes;
+
+internal class NodeContext(Node node, Edge? edge, RootContext context, NodeScope nodeScope)
+    : ICurrentNodeContext
 {
-    internal class NodeContext : ICurrentNodeContext
+    public readonly Node Node = node;
+
+    public string Name => Node.Name;
+    public string Identifier => Node.DefinitionIdentifier;
+
+    public NodeType NodeType => Node.Type;
+    public IEnumerable<IPinContext> InputPins
+        => Node.InputPins.Select(pin => new PinContext(pin, Context, NodeScope)).ToArray();
+    public IEnumerable<IPinContext> OutputPins
+        => Node.OutputPins.Select(pin => new PinContext(pin, Context, NodeScope)).ToArray();
+
+    internal RootContext Context { get; } = context;
+
+    private NodeScope NodeScope { get; } = nodeScope;
+
+    public IEnumerable<IIncomingFlowContext> IncomingFlows
+        => field ??= Node.IncomingEdges.Select(e => new FlowContext(Context, NodeScope, e));
+
+    public IEnumerable<IFlowContext> OutgoingFlows
+        => field ??= Node.Edges.Select(e => new FlowContext(Context, NodeScope, e));
+
+    public bool TryGetParentNode(out INodeContext parentNodeContext)
     {
-        public readonly Node Node;
-        
-        private readonly Edge Edge;
+        var parent = Node.Parent;
 
-        public string Name => Node.Name;
-        public string Identifier => Node.DefinitionIdentifier;
+        parentNodeContext = parent != null
+            ? new NodeContext(parent, null, Context, null)
+            : null;
 
-        public NodeType NodeType => Node.Type;
-        public IEnumerable<IPinContext> InputPins
-            => Node.InputPins.Select(pin => new PinContext(pin, Context, NodeScope)).ToArray();
-        public IEnumerable<IPinContext> OutputPins
-            => Node.OutputPins.Select(pin => new PinContext(pin, Context, NodeScope)).ToArray();
+        return parentNodeContext != null;
+    }
 
-        internal RootContext Context { get; }
+    public bool TryGetCurrentFlow(out IIncomingFlowContext flowContext)
+    {
+        flowContext = edge != null
+            ? new FlowContext(Context, NodeScope, edge)
+            : null;
 
-        internal NodeScope NodeScope { get; }
-
-        private IEnumerable<IIncomingFlowContext> incomingFlows;
-        public IEnumerable<IIncomingFlowContext> IncomingFlows
-            => incomingFlows ??= Node.IncomingEdges.Select(edge => new FlowContext(Context, NodeScope, edge));
-
-        private IEnumerable<IFlowContext> outgoingFlows;
-        public IEnumerable<IFlowContext> OutgoingFlows
-            => outgoingFlows ??= Node.Edges.Select(edge => new FlowContext(Context, NodeScope, edge));
-
-        public NodeContext(Node node, Edge edge, RootContext context, NodeScope nodeScope)
-        {
-            Node = node;
-            Edge = edge;
-            Context = context;
-            NodeScope = nodeScope;
-        }
-
-        public bool TryGetParentNode(out INodeContext parentNodeContext)
-        {
-            var parent = Node.Parent;
-
-            parentNodeContext = parent != null
-                ? new NodeContext(parent, null, Context, null)
-                : null;
-
-            return parentNodeContext != null;
-        }
-
-        public bool TryGetCurrentFlow(out IIncomingFlowContext flowContext)
-        {
-            flowContext = Edge != null
-                ? new FlowContext(Context, NodeScope, Edge)
-                : null;
-
-            return flowContext != null;
-        }
+        return flowContext != null;
     }
 }

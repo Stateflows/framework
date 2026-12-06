@@ -10,6 +10,7 @@ public sealed class LegacyRuntimeAmbientTenantSemantics : StateflowsTestClass
 {
     public sealed record Advance;
     public sealed record Publish;
+    [GlobalPublish]
     public sealed record Notice;
     private string? observedTenant;
     private readonly TaskCompletionSource<string> notificationTenant = new(TaskCreationOptions.RunContinuationsAsynchronously);

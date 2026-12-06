@@ -28,6 +28,8 @@ namespace Stateflows.StateMachines.Engine
     {
         public string[] BehaviorTypes => [Constants.StateMachine];
 
+        public bool RequiresLock => true;
+
         [DebuggerHidden]
         private Task<EventStatus> TryHandleEventAsync<TEvent>(EventContext<TEvent> context)
         {

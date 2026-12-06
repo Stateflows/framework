@@ -138,6 +138,8 @@ namespace Stateflows.Common.Utilities
 
             if (!headers.ContainsKey(EventHeaderNames.Retain) && eventType.GetCustomAttribute<RetainAttribute>(true) != null)
                 headers[EventHeaderNames.Retain] = true;
+            if (!headers.ContainsKey(EventHeaderNames.GlobalPublish) && eventType.GetCustomAttribute<GlobalPublishAttribute>(true) != null)
+                headers[EventHeaderNames.GlobalPublish] = true;
             if (!headers.ContainsKey(EventHeaderNames.TimeToLive) &&
                 eventType.GetCustomAttribute<TimeToLiveAttribute>(true) is { } timeToLive)
                 headers[EventHeaderNames.TimeToLive] = timeToLive.SecondsToLive;

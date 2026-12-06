@@ -5,6 +5,9 @@ namespace Stateflows.Interfaces;
 [Alias("Stateflows.Interfaces.ISubscriptionsGrain")]
 internal interface ISubscriptionsGrain : IGrainWithStringKey, IRemindable
 {
+    [Alias("ProcessSystemEventAsync")]
+    Task<OrleansRequestResult> ProcessSystemEventAsync(OrleansEventHolder command);
+
     /// <summary>
     /// Stores retryable notifications and schedules deliveries. Non-retained notifications with zero TTL
     /// are delivered once without history or subscription retries.

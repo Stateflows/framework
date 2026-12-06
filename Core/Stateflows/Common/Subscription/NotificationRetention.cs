@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Stateflows.Common.Context;
+using Stateflows.Common.Interfaces;
 
 namespace Stateflows.Common.Subscription;
 
@@ -22,6 +24,17 @@ internal sealed class NotificationRetention
         var result = new NotificationRetention();
         context.Values[Key] = result;
         return result;
+    }
+
+    internal static async Task SeedAsync(IStateflowsNotificationsStorage storage, StateflowsContext context, BehaviorId owner, string name)
+    {
+        var retention = GetOrCreate(context);
+        if (retention.SeededNames.Contains(name))
+            return;
+        var previous = await storage.GetNotificationsAsync(owner, [name], DateTime.MaxValue);
+        foreach (var notification in previous.Where(n => n.Retained && !Expired(n)))
+            retention.Add(notification);
+        retention.SeededNames.Add(name);
     }
 
     public static void CopyFrom(StateflowsContext source, StateflowsContext target)
@@ -77,7 +90,7 @@ internal sealed class NotificationRetention
     }
 
     public static bool Expired(EventHolder holder)
-        => holder.TimeToLive > 0 && holder.SentAt.AddSeconds(holder.TimeToLive) <= DateTime.Now;
+        => holder.TimeToLive > 0 && holder.SentAt.ToUniversalTime().AddSeconds(holder.TimeToLive) <= DateTime.UtcNow;
 }
 
 internal sealed class RetainedNotification

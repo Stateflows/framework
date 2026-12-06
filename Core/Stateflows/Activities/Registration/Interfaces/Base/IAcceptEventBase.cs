@@ -47,6 +47,14 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
             => AddAcceptPayloadEventAction(eventNames, actionNodeName, _ => Task.CompletedTask, buildAction);
 
         /// <summary>Adds a typed action node accepting the specified payload event names.</summary>
+        /// <typeparam name="TAcceptEventAction">Node implementation handling a received named payload
+        /// event.</typeparam>
+        /// <param name="eventNames">Registered payload event names to match. The set must be nonempty, contain distinct
+        /// names, and contain no null, empty, or whitespace names.</param>
+        /// <param name="actionNodeName">Registered name of this node in the containing activity scope.</param>
+        /// <param name="buildAction">Optional callback configuring the selected node or flow, not the enclosing
+        /// activity.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         TReturn AddAcceptPayloadEventAction<TAcceptEventAction>(IReadOnlyList<string> eventNames, string actionNodeName,
             AcceptEventActionBuildAction<Payload, TAcceptEventAction> buildAction = null)
             where TAcceptEventAction : class, IAcceptEventActionNode<Payload>
@@ -54,6 +62,13 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
                 PayloadNameSet.Validate(eventNames, nameof(eventNames)));
 
         /// <summary>Adds a typed payload event action using its implementation's default node name.</summary>
+        /// <typeparam name="TAcceptEventAction">Node implementation handling a received named payload
+        /// event.</typeparam>
+        /// <param name="eventNames">Registered payload event names to match. The set must be nonempty, contain distinct
+        /// names, and contain no null, empty, or whitespace names.</param>
+        /// <param name="buildAction">Optional callback configuring the selected node or flow, not the enclosing
+        /// activity.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         TReturn AddAcceptPayloadEventAction<TAcceptEventAction>(IReadOnlyList<string> eventNames,
             AcceptEventActionBuildAction<Payload, TAcceptEventAction> buildAction = null)
             where TAcceptEventAction : class, IAcceptEventActionNode<Payload>

@@ -47,6 +47,7 @@ namespace Stateflows.Actions
 
         /// <summary>Visits all registered action definitions.</summary>
         /// <param name="visitor">The visitor that receives registration metadata.</param>
+        /// <returns>A task that completes when the requested definition traversal finishes.</returns>
         Task VisitActionsAsync(IActionVisitor visitor);
 
         #region Observability

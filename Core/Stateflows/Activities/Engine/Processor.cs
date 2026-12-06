@@ -142,6 +142,8 @@ namespace Stateflows.Activities.Engine
 
         public string[] BehaviorTypes => [BehaviorType.Activity];
 
+        public bool RequiresLock => true;
+
         public bool CanAdmitStream(BehaviorId id, StateflowsContext context)
             => CanAdmitStream(id, context, null);
 

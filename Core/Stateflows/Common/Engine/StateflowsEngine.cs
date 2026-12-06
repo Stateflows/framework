@@ -49,6 +49,7 @@ namespace Stateflows.Common
         [DebuggerHidden]
         public async Task HandleEventAsync(ExecutionToken token)
         {
+            using var visibility = BehaviorExecutionVisibility.Enter(token.TargetId);
             var previousTenant = TenantAccessor.CurrentTenantId;
             var invoked = false;
             try
@@ -176,7 +177,7 @@ namespace Stateflows.Common
 
             await using var lockHandle = await (
                 eventHolder.Payload is BehaviorOutput ||
-                id.Type is not BehaviorType.Activity and not BehaviorType.Entity and not BehaviorType.StateMachine
+                !processor.RequiresLock
                     ? Lock.AquireNoLockAsync(id)
                     : Lock.AquireLockAsync(id)
             );

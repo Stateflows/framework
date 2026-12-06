@@ -9,7 +9,7 @@ internal static class OpenNotificationRelay
     internal static BehaviorId GetId(string notificationName)
     {
         ValidateName(notificationName);
-        return new BehaviorId(StateMachineClass.Type, DefinitionName, notificationName);
+        return new BehaviorId(BehaviorType.System, DefinitionName, notificationName);
     }
 
     internal static void ValidateName(string notificationName)

@@ -2,6 +2,7 @@ using Stateflows.Actions;
 using Stateflows.Activities;
 using Stateflows.Common;
 using Stateflows.Common.Interfaces;
+using Stateflows.Extensions.MinimalAPIs;
 
 namespace Stateflows.Examples.OrderFulfillment;
 

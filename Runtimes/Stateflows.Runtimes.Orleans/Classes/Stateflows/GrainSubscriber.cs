@@ -5,6 +5,8 @@ using Stateflows.Common.Interfaces;
 using Stateflows.Common.Engine;
 using Stateflows.Common.Utilities;
 using Stateflows.Interfaces;
+using Microsoft.Extensions.DependencyInjection;
+using Stateflows.Systems.Events;
 
 namespace Stateflows;
 
@@ -15,6 +17,7 @@ public class GrainSubscriber(
     IServiceProvider serviceProvider
 ) : IStateflowsSubscriber
 {
+    private readonly IServiceScopeFactory scopeFactory = serviceProvider.GetRequiredService<IServiceScopeFactory>();
     private ISubscriptionsGrain GetSubscriptionsGrain(BehaviorId behaviorId)
     {
         var id = StateflowsGrainKeys.ForBehavior(tenantProvider.GetCurrentTenantId(), behaviorId);
@@ -30,7 +33,7 @@ public class GrainSubscriber(
             return;
         }
         
-        var orleansEventHolders = await Task.WhenAll(events
+        var preparedNotifications = await Task.WhenAll(events
             .Select(async n =>
             {
                 var notificationHeaders = headers?.ToDictionary() ?? new Dictionary<string, object>();
@@ -43,24 +46,29 @@ public class GrainSubscriber(
 
                 ValidateTopic(notification.Headers);
                 notification.SentAt = DateTime.Now;
+                var globalPublish = EventHeaderValues.IsEnabled(notification.Headers, EventHeaderNames.GlobalPublish);
                 notification.Retained = EventHeaderValues.IsEnabled(notification.Headers, EventHeaderNames.Retain);
                 notification.TimeToLive = EventHeaderValues.GetInt32(notification.Headers, EventHeaderNames.TimeToLive);
 
-                return (OrleansEventHolder)notification;
+                return (Notification: (OrleansEventHolder)notification, GlobalPublish: globalPublish);
             })
             .ToArray()
         );
+        var orleansEventHolders = preparedNotifications.Select(n => n.Notification).ToArray();
         
         var notificationsGrain = GetSubscriptionsGrain(publisherBehaviorId);
-        var openGroups = orleansEventHolders.GroupBy(n => n.Name)
-            .Select(g => (Grain: GetSubscriptionsGrain(OpenNotificationRelay.GetId(g.Key)), Events: g.ToArray()))
+        var openGroups = preparedNotifications
+            .Where(n => n.GlobalPublish)
+            .GroupBy(n => n.Notification.Name)
+            .Select(g => (Id: OpenNotificationRelay.GetId(g.Key), Events: g.Select(n => (EventHolder)n.Notification).ToArray()))
             .ToArray();
         async Task PublishAsync()
         {
             try
             {
                 var branches = new List<Task> { notificationsGrain.PublishAsync(orleansEventHolders) };
-                branches.AddRange(openGroups.Select(g => g.Grain.PublishAsync(g.Events)));
+                branches.AddRange(openGroups.Select(g => SendOpenAsync(g.Id,
+                    new DispatchNotifications { Notifications = g.Events })));
                 await Task.WhenAll(branches);
             }
             catch
@@ -95,10 +103,38 @@ public class GrainSubscriber(
         => UnsubscribeAsync(subscriberBehaviorId, subscribedBehaviorId, Event<TNotification>.Name, topicPattern);
 
     public Task SubscribeAsync(BehaviorId subscriberBehaviorId, string notificationName, string topicPattern = "*")
-        => SubscribeAsync(subscriberBehaviorId, OpenNotificationRelay.GetId(notificationName), notificationName, topicPattern);
+        => SendOpenAsync(OpenNotificationRelay.GetId(notificationName), new Subscribe
+        {
+            BehaviorId = subscriberBehaviorId,
+            NotificationNames = [notificationName],
+            TopicPattern = topicPattern
+        });
 
     public Task UnsubscribeAsync(BehaviorId subscriberBehaviorId, string notificationName, string topicPattern = "*")
-        => UnsubscribeAsync(subscriberBehaviorId, OpenNotificationRelay.GetId(notificationName), notificationName, topicPattern);
+        => SendOpenAsync(OpenNotificationRelay.GetId(notificationName), new Unsubscribe
+        {
+            BehaviorId = subscriberBehaviorId,
+            NotificationNames = [notificationName],
+            TopicPattern = topicPattern
+        });
+
+    private async Task SendOpenAsync(BehaviorId id, object request)
+    {
+        if (request is Subscribe subscribe)
+            NotificationTopics.ValidatePattern(subscribe.TopicPattern);
+        else if (request is Unsubscribe unsubscribe)
+            NotificationTopics.ValidatePattern(unsubscribe.TopicPattern);
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var locator = scope.ServiceProvider.GetRequiredService<IBehaviorLocator>();
+        if (!locator.TryLocateBehavior(id, out var behavior))
+            throw new InvalidOperationException($"Cannot locate open notification dispatcher {id}.");
+        using (behavior)
+        {
+            var result = await behavior.SendAsync(request);
+            if (result.Status != EventStatus.Consumed)
+                throw new InvalidOperationException($"Request to open notification dispatcher {id} returned {result.Status}.");
+        }
+    }
 
     public Task SubscribeAsync(BehaviorId subscriberBehaviorId, BehaviorId subscribedBehaviorId, string notificationName, string topicPattern = "*")
     {

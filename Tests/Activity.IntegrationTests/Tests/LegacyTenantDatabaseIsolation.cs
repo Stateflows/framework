@@ -18,6 +18,8 @@ namespace Activity.IntegrationTests.Tests;
 public sealed class LegacyTenantDatabaseIsolation
 {
     public sealed record Advance;
+    public sealed record PublishNotice(string Value);
+    public sealed record Notice(string Value);
     public sealed record TestClaim(string Type, string Value);
     public sealed record TestClaimsHeader(TestClaim[] Claims);
 
@@ -148,11 +150,27 @@ public sealed class LegacyTenantDatabaseIsolation
             services.AddStateflows(builder => builder.AddLegacyRuntime()
                 .AddEntityFrameworkCoreStorage<TenantDbContext>()
                 .AddStateMachines(machines => machines.AddStateMachine("tenant-database", machine => machine
-                    .AddInitialState("active", state => state.AddTransition<Advance>("done", transition => transition.AddEffect(_ =>
-                    {
-                        observed.Add($"{TenantProvider.Current.Value}:{TenantProvider.Principal.Value?.FindFirst(ClaimTypes.NameIdentifier)?.Value}");
-                        return Task.CompletedTask;
-                    })))
+                    .AddInitialState("active", state => state
+                        .AddTransition<Advance>("done", transition => transition.AddEffect(_ =>
+                        {
+                            observed.Add($"{TenantProvider.Current.Value}:{TenantProvider.Principal.Value?.FindFirst(ClaimTypes.NameIdentifier)?.Value}");
+                            return Task.CompletedTask;
+                        }))
+                        .AddInternalTransition<PublishNotice>(transition => transition.AddEffect(context =>
+                        {
+                            context.Behavior.PublishRetained(new Notice(context.Event.Value),
+                                new Dictionary<string, object>
+                                {
+                                    [EventHeaderNames.Topic] = "shared:notice",
+                                    [EventHeaderNames.GlobalPublish] = true
+                                });
+                            return Task.CompletedTask;
+                        }))
+                        .AddInternalTransition<Notice>(transition => transition.AddEffect(context =>
+                        {
+                            observed.Add($"notice:{context.Event.Value}");
+                            return Task.CompletedTask;
+                        })))
                     .AddState("done"))));
         })
         .Build();
@@ -203,9 +221,58 @@ public sealed class LegacyTenantDatabaseIsolation
             await using var bDb = await factory.CreateDbContextAsync();
             TenantProvider.Current.Value = "host";
             await using var hostDb = await factory.CreateDbContextAsync();
-            Assert.AreEqual(1, await aDb.Contexts_v1.CountAsync());
-            Assert.AreEqual(1, await bDb.Contexts_v1.CountAsync());
+            var behaviorKey = id.BehaviorId.ToString();
+            Assert.AreEqual(1, await aDb.Contexts_v1.CountAsync(context => context.BehaviorId == behaviorKey));
+            Assert.AreEqual(1, await bDb.Contexts_v1.CountAsync(context => context.BehaviorId == behaviorKey));
             Assert.AreEqual(0, await hostDb.Contexts_v1.CountAsync());
+        }
+        finally
+        {
+            TenantProvider.Current.Value = null;
+            TenantProvider.Principal.Value = null;
+            await second.StopAsync();
+            await first.StopAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task OpenSubscriptionAndRetainedReplayWorkAcrossHosts()
+    {
+        var root = new InMemoryDatabaseRoot();
+        var locks = new TenantLockFactory();
+        var observed = new ConcurrentBag<string>();
+        using var first = CreateHost(root, locks, observed);
+        using var second = CreateHost(root, locks, observed);
+        await first.StartAsync();
+        await second.StartAsync();
+        try
+        {
+            TenantProvider.Current.Value = "tenant-a";
+            TenantProvider.Principal.Value = PrincipalFor("tenant-a", "alice");
+            using var firstScope = first.Services.CreateScope();
+            using var secondScope = second.Services.CreateScope();
+            var publisherId = new StateMachineId("tenant-database", "publisher");
+            var receiverId = new StateMachineId("tenant-database", "receiver");
+            Assert.IsTrue(firstScope.ServiceProvider.GetRequiredService<IStateMachineLocator>().TryLocateStateMachine(publisherId, out var publisher));
+            Assert.IsTrue(secondScope.ServiceProvider.GetRequiredService<IStateMachineLocator>().TryLocateStateMachine(receiverId, out var receiver));
+            using (publisher)
+            using (receiver)
+            {
+                Assert.AreEqual(EventStatus.Initialized, (await receiver.SendAsync(new Initialize())).Status);
+                Assert.AreEqual(EventStatus.Consumed, (await publisher.SendAsync(new PublishNotice("retained"))).Status);
+                secondScope.ServiceProvider.GetRequiredService<ITenantAccessor>().CurrentTenantId = "tenant-a";
+                await secondScope.ServiceProvider.GetRequiredService<IStateflowsSubscriber>()
+                    .SubscribeAsync<Notice>(receiverId, "shared:*");
+                var deadline = DateTime.UtcNow.AddSeconds(10);
+                while (!observed.Contains("notice:retained") && DateTime.UtcNow < deadline)
+                    await Task.Delay(20);
+                Assert.IsTrue(observed.Contains("notice:retained"));
+                Assert.AreEqual(EventStatus.Consumed, (await publisher.SendAsync(new PublishNotice("live"))).Status);
+                deadline = DateTime.UtcNow.AddSeconds(10);
+                while (!observed.Contains("notice:live") && DateTime.UtcNow < deadline)
+                    await Task.Delay(20);
+                Assert.IsTrue(observed.Contains("notice:live"));
+            }
         }
         finally
         {

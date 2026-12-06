@@ -19,6 +19,7 @@ namespace Stateflows.Activities.Registration.Interfaces
         ISendEventBase<IStructuredActivityBuilder>
     {
         /// <summary>Admits new arrivals into the active invocation. Mutually exclusive with Reentrant.</summary>
+        /// <returns>The current builder for continued configuration.</returns>
         IStructuredActivityBuilder Interleave()
             => UpdateOptions(options => options | NodeOptions.Interleave);
     }
@@ -44,6 +45,7 @@ namespace Stateflows.Activities.Registration.Interfaces
         IActivitySpecialsOverrides<IOverridenStructuredActivityBuilder>
     {
         /// <summary>Admits new arrivals into the active invocation. Mutually exclusive with Reentrant.</summary>
+        /// <returns>The current builder for continued configuration.</returns>
         IOverridenStructuredActivityBuilder Interleave()
             => UpdateOptions(options => options | NodeOptions.Interleave);
     }

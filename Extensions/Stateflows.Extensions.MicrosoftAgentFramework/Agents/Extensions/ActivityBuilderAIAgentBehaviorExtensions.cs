@@ -55,44 +55,66 @@ public static class ActivityBuilderAIAgentBehaviorExtensions
     }
 
     /// <summary>Defines an agent behavior for this node using its implementation type.</summary>
-    public static IActivityBuilder AddAIAgentBehavior<TAgent>(this IActivityBuilder builder,
+    public static IActivityBuilder AddAIAgentBehavior<TAIAgent>(this IActivityBuilder builder,
         string nodeName, ActionBuildAction? buildAction = null, AIAgentBuildAction? agentBuildAction = null)
-        where TAgent : class, IAIAgent
-        => AddTypedAIAgentBehavior<TAgent, IActivityBuilder>(builder, nodeName, buildAction, agentBuildAction, null);
+        where TAIAgent : class, IAIAgent
+        => AddTypedAIAgentBehavior<TAIAgent, IActivityBuilder>(builder, nodeName, buildAction, agentBuildAction, null);
+
+    public static IActivityBuilder AddAIAgentBehavior<TAIAgent>(this IActivityBuilder builder,
+        ActionBuildAction? buildAction = null, AIAgentBuildAction? agentBuildAction = null)
+        where TAIAgent : class, IAIAgent
+        => AddTypedAIAgentBehavior<TAIAgent, IActivityBuilder>(builder, AIAgentBehaviorNode<TAIAgent>.Name, buildAction, agentBuildAction, null);
 
     /// <summary>Defines a typed agent and selects its instance ID suffix.</summary>
-    public static IActivityBuilder AddAIAgentBehavior<TAgent>(this IActivityBuilder builder,
+    public static IActivityBuilder AddAIAgentBehavior<TAIAgent>(this IActivityBuilder builder,
         string nodeName, ActionBuildAction? buildAction, AIAgentBuildAction? agentBuildAction,
         BehaviorInstanceIdSelectorAsync<IActionContext>? instanceIdSelector)
-        where TAgent : class, IAIAgent
-        => AddTypedAIAgentBehavior<TAgent, IActivityBuilder>(builder, nodeName, buildAction, agentBuildAction, instanceIdSelector);
+        where TAIAgent : class, IAIAgent
+        => AddTypedAIAgentBehavior<TAIAgent, IActivityBuilder>(builder, nodeName, buildAction, agentBuildAction, instanceIdSelector);
+
+    public static IActivityBuilder AddAIAgentBehavior<TAIAgent>(this IActivityBuilder builder,
+        ActionBuildAction? buildAction, AIAgentBuildAction? agentBuildAction,
+        BehaviorInstanceIdSelectorAsync<IActionContext>? instanceIdSelector)
+        where TAIAgent : class, IAIAgent
+        => AddAIAgentBehavior<TAIAgent>(builder, AIAgentBehaviorNode<TAIAgent>.Name, buildAction, agentBuildAction, instanceIdSelector);
 
     /// <summary>Defines a typed agent behavior for this node in an activity override.</summary>
-    public static IOverridenActivityBuilder AddAIAgentBehavior<TAgent>(this IOverridenActivityBuilder builder,
+    public static IOverridenActivityBuilder AddAIAgentBehavior<TAIAgent>(this IOverridenActivityBuilder builder,
         string nodeName, ActionBuildAction? buildAction = null, AIAgentBuildAction? agentBuildAction = null)
-        where TAgent : class, IAIAgent
-        => AddTypedAIAgentBehavior<TAgent, IOverridenActivityBuilder>(builder, nodeName, buildAction, agentBuildAction, null);
+        where TAIAgent : class, IAIAgent
+        => AddTypedAIAgentBehavior<TAIAgent, IOverridenActivityBuilder>(builder, nodeName, buildAction, agentBuildAction, null);
+
+    public static IOverridenActivityBuilder AddAIAgentBehavior<TAIAgent>(this IOverridenActivityBuilder builder,
+        ActionBuildAction? buildAction = null, AIAgentBuildAction? agentBuildAction = null)
+        where TAIAgent : class, IAIAgent
+        => AddAIAgentBehavior<TAIAgent>(builder, AIAgentBehaviorNode<TAIAgent>.Name, buildAction, agentBuildAction);
 
     /// <summary>Defines a typed agent in an activity override and selects its instance ID suffix.</summary>
-    public static IOverridenActivityBuilder AddAIAgentBehavior<TAgent>(this IOverridenActivityBuilder builder,
+    public static IOverridenActivityBuilder AddAIAgentBehavior<TAIAgent>(this IOverridenActivityBuilder builder,
         string nodeName, ActionBuildAction? buildAction, AIAgentBuildAction? agentBuildAction,
         BehaviorInstanceIdSelectorAsync<IActionContext>? instanceIdSelector)
-        where TAgent : class, IAIAgent
-        => AddTypedAIAgentBehavior<TAgent, IOverridenActivityBuilder>(builder, nodeName, buildAction, agentBuildAction, instanceIdSelector);
+        where TAIAgent : class, IAIAgent
+        => AddTypedAIAgentBehavior<TAIAgent, IOverridenActivityBuilder>(builder, nodeName, buildAction, agentBuildAction, instanceIdSelector);
 
-    private static TReturn AddTypedAIAgentBehavior<TAgent, TReturn>(IActivityBehaviorBase<TReturn> builder,
+    public static IOverridenActivityBuilder AddAIAgentBehavior<TAIAgent>(this IOverridenActivityBuilder builder,
+        ActionBuildAction? buildAction, AIAgentBuildAction? agentBuildAction,
+        BehaviorInstanceIdSelectorAsync<IActionContext>? instanceIdSelector)
+        where TAIAgent : class, IAIAgent
+        => AddAIAgentBehavior<TAIAgent>(builder, AIAgentBehaviorNode<TAIAgent>.Name, buildAction, agentBuildAction, instanceIdSelector);
+
+    private static TReturn AddTypedAIAgentBehavior<TAIAgent, TReturn>(IActivityBehaviorBase<TReturn> builder,
         string nodeName, ActionBuildAction? buildAction, AIAgentBuildAction? agentBuildAction,
         BehaviorInstanceIdSelectorAsync<IActionContext>? instanceIdSelector)
-        where TAgent : class, IAIAgent
+        where TAIAgent : class, IAIAgent
         => builder.AddEmbeddedBehavior(nodeName, MAFBehaviorType.AIAgent, (graph, name) =>
         {
             graph.StateflowsBuilder.AddAIAgents();
-            graph.StateflowsBuilder.AddActions(actions => actions.AddAction<AIAgentAction<TAgent>>(name, buildAction: action =>
+            graph.StateflowsBuilder.AddActions(actions => actions.AddAction<AIAgentAction<TAIAgent>>(name, buildAction: action =>
             {
                 var agentBuilder = new AIAgentBuilder(action);
                 agentBuildAction?.Invoke(agentBuilder);
-                StateBuilderExtensions.ConfigureTypedAgent<TAgent>(agentBuilder);
+                StateBuilderExtensions.ConfigureTypedAgent<TAIAgent>(agentBuilder);
                 action.SetCustomBehaviorClassType(MAFBehaviorType.AIAgent);
             }), graph.OwnerClass ?? graph.Class, graph.Class);
-        }, buildAction, typeof(TAgent), instanceIdSelector);
+        }, buildAction, typeof(TAIAgent), instanceIdSelector);
 }

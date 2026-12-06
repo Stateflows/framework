@@ -4,6 +4,7 @@ using Stateflows.Common.Interfaces;
 using Stateflows.Common.Engine;
 using Stateflows.Common.Utilities;
 using Stateflows.Interfaces;
+using Stateflows.Common.Subscription;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -269,6 +270,9 @@ public class GrainBehavior :
     {
         try
         {
+            if (behaviorId.Type == BehaviorType.System && behaviorId.Name == OpenNotificationRelay.DefinitionName)
+                return await SubscriptionsGrain.ProcessSystemEventAsync(envelope);
+
             if (envelope.IsRequest &&
                 ((EventHolder)envelope).BoxedPayload is BehaviorInfoRequest { DefinitionVersionOnly: true })
                 return await BehaviorGrain.GetDefinitionInfoAsync(envelope, CancellationToken.None);

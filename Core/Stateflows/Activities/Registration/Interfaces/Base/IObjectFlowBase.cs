@@ -314,6 +314,13 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
             => PayloadFlowScope.With(tokenNames, nameof(tokenNames), () => AddElseFlow(targetNodeName, buildAction));
 
         /// <summary>Adds a fallback payload flow to the node identified by its type.</summary>
+        /// <typeparam name="TTargetNode">Activity node implementation whose registered name identifies the
+        /// target.</typeparam>
+        /// <param name="tokenNames">Registered payload token names carried by this flow. The set must be nonempty and
+        /// contain distinct, nonempty names.</param>
+        /// <param name="buildAction">Optional callback configuring the selected node or flow, not the enclosing
+        /// activity.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         TReturn AddElsePayloadFlow<TTargetNode>(IReadOnlyList<string> tokenNames, ElseObjectFlowBuildAction<Payload> buildAction = null)
             where TTargetNode : class, IActivityNode
             => AddElsePayloadFlow(tokenNames, ActivityNode<TTargetNode>.Name, buildAction);

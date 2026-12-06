@@ -32,8 +32,10 @@ namespace Stateflows.Activities.Models
         internal ActivityOperationRegistration[] GuardChildren { get; set; } = [];
     }
 
+    /// <summary>Exposes the flow model used to record operation and guard metadata.</summary>
     internal interface IFlowMetadataBuilder
     {
+        /// <summary>Gets the configured edge and its operation metadata.</summary>
         Edge Edge { get; }
     }
 

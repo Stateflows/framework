@@ -36,12 +36,16 @@ namespace Stateflows.Common.Engine
         public async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             using var observation = BehaviorObservation.Enter(context.Behavior.Id, context.Behavior.ServiceProvider);
+            if (context.Behavior.Id.Type == BehaviorType.System)
+                return await next();
             return await InterceptorPipeline.RunAsync(interceptors.ToArray(), next,
                 (interceptor, inner) => interceptor.ProcessEventAsync(context, inner));
         }
         
         public bool BeforeExecute(BehaviorId id, EventHolder eventHolder)
         {
+            if (id.Type == BehaviorType.System)
+                return true;
             var result = true;
             foreach (var interceptor in executionInterceptors)
             {
@@ -56,6 +60,8 @@ namespace Stateflows.Common.Engine
 
         public void AfterExecute(BehaviorId id, EventHolder eventHolder)
         {
+            if (id.Type == BehaviorType.System)
+                return;
             foreach (var interceptor in executionInterceptors.Reverse())
             {
                 interceptor.AfterExecute(id, eventHolder);
@@ -63,11 +69,14 @@ namespace Stateflows.Common.Engine
         }
 
         public Task ExecuteAsync(string tenantId, Func<Task> next)
-            => AsyncAroundPipeline.RunAsync(tenantInterceptors.ToArray(), next,
+            => BehaviorExecutionVisibility.IsSystem ? next()
+                : AsyncAroundPipeline.RunAsync(tenantInterceptors.ToArray(), next,
                 (interceptor, inner) => interceptor.ExecuteAsync(tenantId, inner));
 
         public async Task TokenOutputAsync<TToken>(IBehaviorActionContext context, TToken token)
         {
+            if (BehaviorExecutionVisibility.IsSystem)
+                return;
             foreach (var interceptor in interceptors)
             {
                 await interceptor.TokenOutputAsync(context, token);
@@ -76,6 +85,8 @@ namespace Stateflows.Common.Engine
 
         internal async Task TokenOutputAsync<TToken>(StateflowsContext state, IBehaviorActionContext context, TToken token)
         {
+            if (state.Id.Type == BehaviorType.System)
+                return;
             await TokenOutputAsync(context, token);
             foreach (var interceptor in GetScopedInterceptors(state))
                 await interceptor.TokenOutputAsync(context, token);
@@ -94,6 +105,8 @@ namespace Stateflows.Common.Engine
 
         public async Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
         {
+            if (BehaviorExecutionVisibility.IsSystem)
+                return;
             foreach (var interceptor in interceptors)
             {
                 await interceptor.NotificationPublishedAsync(context, notification, headers);
@@ -102,6 +115,8 @@ namespace Stateflows.Common.Engine
 
         internal async Task NotificationPublishedAsync<TNotification>(StateflowsContext state, IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
         {
+            if (state.Id.Type == BehaviorType.System)
+                return;
             await NotificationPublishedAsync(context, notification, headers);
             foreach (var interceptor in GetScopedInterceptors(state))
                 await interceptor.NotificationPublishedAsync(context, notification, headers);
@@ -110,6 +125,8 @@ namespace Stateflows.Common.Engine
         public async Task RequestRespondedAsync<TRequest, TResponse>(IBehaviorActionContext context, TRequest request, TResponse response)
             where TRequest : IRequest<TResponse>
         {
+            if (BehaviorExecutionVisibility.IsSystem)
+                return;
             foreach (var interceptor in interceptors)
             {
                 await interceptor.RequestRespondedAsync(context, request, response);
@@ -119,6 +136,8 @@ namespace Stateflows.Common.Engine
         private async Task DispatchRequestRespondedAsync<TRequest, TResponse>(StateflowsContext state, IBehaviorActionContext context, TRequest request, TResponse response)
             where TRequest : IRequest<TResponse>
         {
+            if (state.Id.Type == BehaviorType.System)
+                return;
             await RequestRespondedAsync(context, request, response);
             foreach (var interceptor in GetScopedInterceptors(state))
                 await interceptor.RequestRespondedAsync(context, request, response);

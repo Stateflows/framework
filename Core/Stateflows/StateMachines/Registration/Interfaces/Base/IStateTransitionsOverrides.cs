@@ -78,11 +78,25 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         }
 
         /// <summary>Selects an inherited payload transition by its trigger names and typed target.</summary>
+        /// <typeparam name="TTargetState">Vertex implementation whose registered name identifies the transition
+        /// target.</typeparam>
+        /// <param name="eventNames">Registered payload event names to match. The set must be nonempty, contain distinct
+        /// names, and contain no null, empty, or whitespace names.</param>
+        /// <param name="buildAction">Callback reconfiguring the inherited node or flow; it does not add a new
+        /// element.</param>
+        /// <returns>The source-state builder for continued configuration.</returns>
         TReturn UsePayloadTransition<TTargetState>(IReadOnlyList<string> eventNames, OverridenTransitionBuildAction<Payload> buildAction)
             where TTargetState : class, IVertex
             => UsePayloadTransition(eventNames, State<TTargetState>.Name, buildAction);
 
         /// <summary>Selects an inherited fallback payload transition by its trigger names and typed target.</summary>
+        /// <typeparam name="TTargetState">Vertex implementation whose registered name identifies the transition
+        /// target.</typeparam>
+        /// <param name="eventNames">Registered payload event names to match. The set must be nonempty, contain distinct
+        /// names, and contain no null, empty, or whitespace names.</param>
+        /// <param name="buildAction">Callback reconfiguring the inherited node or flow; it does not add a new
+        /// element.</param>
+        /// <returns>The source-state builder for continued configuration.</returns>
         TReturn UseElsePayloadTransition<TTargetState>(IReadOnlyList<string> eventNames, OverridenElseTransitionBuildAction<Payload> buildAction)
             where TTargetState : class, IVertex
             => UseElsePayloadTransition(eventNames, State<TTargetState>.Name, buildAction);

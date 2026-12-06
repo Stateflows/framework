@@ -19,7 +19,8 @@ namespace Stateflows.Common.Engine
         }
 
         public Task DispatchEventAsync(BehaviorId targetBehaviorId, EventHolder eventHolder, Func<Task> next)
-            => (Task)DispatchTypedMethod.MakeGenericMethod(eventHolder.PayloadType).Invoke(this,
+            => targetBehaviorId.Type == BehaviorType.System ? next()
+                : (Task)DispatchTypedMethod.MakeGenericMethod(eventHolder.PayloadType).Invoke(this,
                 [targetBehaviorId, eventHolder.BoxedPayload, eventHolder.Headers, next])!;
 
         private Task DispatchTypedAsync<TEvent>(BehaviorId targetBehaviorId, TEvent @event,

@@ -5,78 +5,56 @@ using System.Threading.Tasks;
 using Stateflows.Common.Context;
 using Stateflows.Common.Interfaces;
 using Stateflows.Common.Utilities;
+using Stateflows.Systems.Events;
 
 namespace Stateflows.Common.Subscription;
 
 internal static class PublisherNotificationState
 {
     internal const string DefinitionName = "$stateflows.publisher-notifications";
-    private const string InitializedKey = "$stateflows.publisher-notifications.initialized";
-    private const string MembershipInitializedKey = "$stateflows.publisher-notifications.membership-initialized";
-
-    private static BehaviorId GetId(BehaviorId publisher)
+    internal static BehaviorId GetId(BehaviorId publisher)
     {
         var bytes = Encoding.UTF8.GetBytes(StateflowsJsonConverter.SerializeObject(publisher));
-        return new BehaviorId(StateMachineClass.Type, DefinitionName, Convert.ToHexString(SHA256.HashData(bytes)));
+        return new BehaviorId(BehaviorType.System, DefinitionName, Convert.ToHexString(SHA256.HashData(bytes)));
     }
 
-    internal static async Task<T> ExecuteAsync<T>(IStateflowsStorage storage, IStateflowsLock behaviorLock,
-        BehaviorId publisher, StateflowsContext? current, bool includeMembership, Func<StateflowsContext, Task<T>> update)
+    internal static async Task<PublisherNotificationsResult> RequestAsync(IBehaviorLocator locator, PublisherNotifications request)
     {
-        var id = GetId(publisher);
-        await using var handle = await behaviorLock.AquireLockAsync(id);
-        var routing = await storage.HydrateAsync(id);
-        var initializeRetention = !routing.Values.ContainsKey(InitializedKey);
-        var initializeMembership = includeMembership && !routing.Values.ContainsKey(MembershipInitializedKey);
-        if (initializeRetention || initializeMembership)
+        var id = GetId(request.Publisher);
+        if (!locator.TryLocateBehavior(id, out var behavior))
+            throw new InvalidOperationException($"Cannot locate publisher dispatcher {id}.");
+        using (behavior)
         {
-            var source = current != null && current.Id == publisher ? current : await storage.HydrateAsync(publisher);
-            if (initializeMembership)
-            {
-                foreach (var entry in source.Subscribers)
-                    foreach (var subscriber in entry.Value)
-                        routing.AddSubscribers(subscriber, [entry.Key]);
-                foreach (var entry in source.TopicSubscribers)
-                    foreach (var pattern in entry.Value)
-                        foreach (var subscriber in pattern.Value)
-                            routing.AddSubscribers(subscriber, [entry.Key], pattern.Key);
-                routing.Values[MembershipInitializedKey] = true;
-            }
-            if (initializeRetention)
-            {
-                NotificationRetention.CopyFrom(source, routing);
-                routing.Values[InitializedKey] = true;
-            }
+            var result = await behavior.RequestAsync(request);
+            if (result.Status != EventStatus.Consumed || result.Response == null)
+                throw new InvalidOperationException($"Publisher dispatcher request to {id} returned {result.Status} without a successful response.");
+            return result.Response;
         }
-
-        var result = await update(routing);
-        handle.LockLost.ThrowIfCancellationRequested();
-        await storage.DehydrateAsync(routing);
-        handle.LockLost.ThrowIfCancellationRequested();
-        return result;
     }
 
-    internal static async Task<long> ReadSequenceAsync(IStateflowsStorage storage, IStateflowsLock behaviorLock, BehaviorId publisher)
+    internal static StateflowsContext Seed(StateflowsContext source)
     {
-        var id = GetId(publisher);
-        await using var handle = await behaviorLock.AquireLockAsync(id);
-        var routing = await storage.HydrateAsync(id);
-        handle.LockLost.ThrowIfCancellationRequested();
-        return NotificationRetention.CurrentSequence(routing);
+        var seed = new StateflowsContext(source.Id)
+        {
+            Subscribers = source.Subscribers,
+            TopicSubscribers = source.TopicSubscribers
+        };
+        NotificationRetention.CopyFrom(source, seed);
+        return StateflowsJsonConverter.Clone(seed);
     }
 
-    internal static async Task ResetAsync(IStateflowsStorage storage, IStateflowsLock behaviorLock, BehaviorId publisher, long sequence)
-    {
-        var id = GetId(publisher);
-        await using var handle = await behaviorLock.AquireLockAsync(id);
-        var routing = await storage.HydrateAsync(id);
-        routing.Subscribers.Clear();
-        routing.TopicSubscribers.Clear();
-        NotificationRetention.ClearThrough(routing, sequence);
-        routing.Values[InitializedKey] = true;
-        routing.Values[MembershipInitializedKey] = true;
-        handle.LockLost.ThrowIfCancellationRequested();
-        await storage.DehydrateAsync(routing);
-        handle.LockLost.ThrowIfCancellationRequested();
-    }
+    internal static async Task<long> ReadSequenceAsync(IBehaviorLocator locator, BehaviorId publisher)
+        => (await RequestAsync(locator, new PublisherNotifications
+        {
+            Publisher = publisher,
+            Operation = PublisherNotificationOperation.ReadSequence
+        })).Sequence;
+
+    internal static Task ResetAsync(IBehaviorLocator locator, BehaviorId publisher, long sequence)
+        => RequestAsync(locator, new PublisherNotifications
+        {
+            Publisher = publisher,
+            Operation = PublisherNotificationOperation.Reset,
+            Sequence = sequence
+        });
 }

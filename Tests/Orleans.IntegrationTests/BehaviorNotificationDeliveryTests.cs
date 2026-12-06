@@ -488,6 +488,7 @@ public sealed partial class BehaviorNotificationTests
         FaultingNotificationsStorage? storage = null,
         IStateflowsValidator? validator = null)
         => Host.CreateDefaultBuilder()
+            .UseDefaultServiceProvider(options => options.ValidateScopes = true)
             .ConfigureServices((_, services) =>
             {
                 services.AddStateflows(stateflows => stateflows

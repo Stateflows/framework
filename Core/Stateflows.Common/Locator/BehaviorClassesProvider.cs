@@ -11,14 +11,15 @@ namespace Stateflows.Common.Locator
         public BehaviorClassesProvider(IEnumerable<IBehaviorProvider> behaviorProviders)
         {
             this.behaviorProviders = behaviorProviders.ToArray();
-            LocalBehaviorClasses = this.behaviorProviders.Where(bp => bp.IsLocal).SelectMany(bp => bp.BehaviorClasses);
-            RemoteBehaviorClasses = this.behaviorProviders.Where(bp => !bp.IsLocal).SelectMany(bp => bp.BehaviorClasses);
-            AllBehaviorClasses = this.behaviorProviders.SelectMany(bp => bp.BehaviorClasses).Distinct();
+            LocalBehaviorClasses = this.behaviorProviders.Where(bp => bp.IsLocal).SelectMany(bp => bp.BehaviorClasses).Where(c => c.Type != BehaviorType.System);
+            RemoteBehaviorClasses = this.behaviorProviders.Where(bp => !bp.IsLocal).SelectMany(bp => bp.BehaviorClasses).Where(c => c.Type != BehaviorType.System);
+            AllBehaviorClasses = this.behaviorProviders.SelectMany(bp => bp.BehaviorClasses).Where(c => c.Type != BehaviorType.System).Distinct();
         }
 
         public IReadOnlyDictionary<BehaviorClass, int[]> BehaviorVersions
             => behaviorProviders.OfType<IVersionedBehaviorProvider>()
                 .SelectMany(provider => provider.BehaviorVersions)
+                .Where(entry => entry.Key.Type != BehaviorType.System)
                 .GroupBy(entry => entry.Key)
                 .ToDictionary(group => group.Key, group => group.SelectMany(entry => entry.Value).Distinct().OrderBy(version => version).ToArray());
 

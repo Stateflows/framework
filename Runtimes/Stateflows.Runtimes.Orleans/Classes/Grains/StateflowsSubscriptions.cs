@@ -3,6 +3,9 @@ using Stateflows.Common;
 using Stateflows.Common.Utilities;
 using Stateflows.Interfaces;
 using Stateflows.Storage;
+using Stateflows.Common.Engine;
+using Stateflows.Common.Interfaces;
+using Stateflows.Systems.Events;
 
 namespace Stateflows;
 
@@ -19,7 +22,9 @@ internal class StateflowsSubscriptions(
     [StateflowsPersistentState(StateflowsStateNames.Subscriptions)]
     IPersistentState<Dictionary<string, HashSet<string>>> subscriptionsState,
     IGrainFactory grainFactory,
-    ILogger<StateflowsSubscriptions> logger
+    ILogger<StateflowsSubscriptions> logger,
+    IEnumerable<IStateflowsValidator> validators,
+    IStateflowsTenantExecutor tenantExecutor
 ) : Grain, ISubscriptionsGrain
 {
     public const string ReminderName = "Stateflows.Notifications";
@@ -36,6 +41,7 @@ internal class StateflowsSubscriptions(
 
     private readonly Dictionary<IBehaviorGrainObserver, WatchEntry> watches = new();
     private bool reminderRegistered;
+    private OrleansEventHolder? systemCommand;
 
     private NotificationsState State => notificationsState.State;
 
@@ -147,6 +153,7 @@ internal class StateflowsSubscriptions(
         state.LatestRetained ??= [];
         state.PatternSubscriptions ??= [];
         state.LatestRetainedByTopic ??= [];
+        state.SystemEventReceipts ??= [];
 
         if (state.Version > NotificationsState.CurrentVersion)
             throw new InvalidOperationException($"Unsupported notifications state version {state.Version}.");
@@ -209,6 +216,15 @@ internal class StateflowsSubscriptions(
 
     private async Task CommitAsync(NotificationsState next)
     {
+        if (systemCommand is { } command)
+        {
+            var now = DateTime.UtcNow;
+            next.SystemEventReceipts = State.SystemEventReceipts
+                .Where(receipt => receipt.Value > now).ToDictionary();
+            next.SystemEventReceipts[command.Id] = command.TimeToLive > 0
+                ? command.SentAt.ToUniversalTime().AddSeconds(command.TimeToLive)
+                : now.AddHours(1);
+        }
         var previous = notificationsState.State;
         notificationsState.State = next;
         try
@@ -222,6 +238,89 @@ internal class StateflowsSubscriptions(
             // The provider may have committed before reporting failure; reload on next activation
             DeactivateOnIdle();
             throw;
+        }
+    }
+
+    public async Task<OrleansRequestResult> ProcessSystemEventAsync(OrleansEventHolder command)
+    {
+        var identity = StateflowsGrainKeys.ParseBehavior(this.GetPrimaryKeyString());
+        using var visibility = BehaviorExecutionVisibility.Enter(identity.BehaviorId);
+        var holder = (EventHolder)command;
+        if (new StoredNotification { Notification = command }.IsExpired(DateTime.UtcNow))
+            return new RequestResult(null, EventStatus.Invalid, new EventValidation(false));
+        if (!BehaviorVersionSelection.TrySelect(holder.Headers, 1, out var version) || version is not 0 and not 1)
+            return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
+        var deduplicate = !EventHeaderValues.IsEnabled(holder.Headers, EventHeaderNames.NoDeduplication) &&
+            !Attribute.IsDefined(holder.PayloadType, typeof(NoDeduplicationAttribute));
+        if (deduplicate && State.SystemEventReceipts.TryGetValue(command.Id, out var expires) && expires > DateTime.UtcNow)
+            return new RequestResult(null, EventStatus.Duplicated, new EventValidation(true));
+        var validation = await holder.ValidateAsync(validators.ToArray());
+        if (!validation.IsValid)
+        {
+            if (deduplicate)
+            {
+                try
+                {
+                    systemCommand = command;
+                    await CommitAsync(State.Clone(NotificationsState.Collections.None));
+                }
+                finally
+                {
+                    systemCommand = null;
+                }
+            }
+            return new RequestResult(null, EventStatus.Invalid, validation);
+        }
+        try
+        {
+            if (!Stateflows.Systems.Engine.Executor.ValidateDispatcherCommand(identity.BehaviorId, holder.BoxedPayload))
+                return new RequestResult(null, EventStatus.Rejected, validation);
+        }
+        catch (ArgumentException exception)
+        {
+            logger.LogError(exception, "Invalid system dispatcher command for {BehaviorId}.", identity.BehaviorId);
+            return new RequestResult(null, EventStatus.Failed, validation);
+        }
+        try
+        {
+            systemCommand = deduplicate ? command : default(OrleansEventHolder?);
+            Exception? failure = null;
+            var executed = false;
+            await tenantExecutor.ExecuteByTenantAsync(identity.TenantId, async () =>
+            {
+                try
+                {
+                    switch (holder.BoxedPayload)
+                    {
+                        case DispatchNotifications dispatch:
+                            await PublishAsync(dispatch.Notifications.Select(n => (OrleansEventHolder)n).ToArray());
+                            break;
+                        case Subscribe subscribe:
+                            await AddTopicSubscriptionAsync(subscribe.BehaviorId, subscribe.NotificationNames.ToArray(), subscribe.TopicPattern);
+                            break;
+                        case Unsubscribe unsubscribe:
+                            await RemoveTopicSubscriptionAsync(unsubscribe.BehaviorId, unsubscribe.NotificationNames.ToArray(), unsubscribe.TopicPattern);
+                            break;
+                    }
+                    if (deduplicate && !State.SystemEventReceipts.ContainsKey(command.Id))
+                        await CommitAsync(State.Clone(NotificationsState.Collections.None));
+                    executed = true;
+                }
+                catch (Exception exception)
+                {
+                    failure = exception;
+                    throw;
+                }
+            });
+            if (failure != null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            if (!executed)
+                throw new InvalidOperationException("The tenant executor did not execute the system dispatcher command.");
+            return new RequestResult(null, EventStatus.Consumed, validation);
+        }
+        finally
+        {
+            systemCommand = null;
         }
     }
 
@@ -245,7 +344,7 @@ internal class StateflowsSubscriptions(
             collections |= NotificationsState.Collections.LatestRetained | NotificationsState.Collections.LatestRetainedByTopic;
         var next = collections != NotificationsState.Collections.None
             ? State.Clone(collections)
-            : null;
+            : systemCommand.HasValue ? State.Clone(NotificationsState.Collections.None) : null;
         var published = new List<StoredNotification>(notifications.Length);
         var subscribersToKick = new HashSet<string>();
         var transient = new Dictionary<string, List<OrleansEventHolder>>();

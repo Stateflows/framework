@@ -149,18 +149,50 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
             => AddParallelActivity<TParallelizationToken>(ParallelActivityNode<TParallelizationToken>.Name, buildAction, chunkSize, maxConcurrency);
 
         /// <summary>Adds a parallel activity for payload tokens with the specified names.</summary>
+        /// <param name="parallelizationTokenNames">Nonempty set of payload token names identifying work items. Names
+        /// must be distinct and cannot be null, empty, or whitespace.</param>
+        /// <param name="actionNodeName">Registered name of this node in the containing activity scope.</param>
+        /// <param name="buildAction">Callback configuring the nested activity graph applied to each token chunk, not
+        /// the enclosing activity.</param>
+        /// <param name="chunkSize">Maximum number of parallelization tokens processed in one partition; defaults to
+        /// one.</param>
+        /// <param name="maxConcurrency">Maximum active parallel partitions per invocation; -1 means unlimited.</param>
+        /// <returns>The current builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.2.1.15.-Structured-Activity-Node" />
         public TReturn AddPayloadParallelActivity(IReadOnlyList<string> parallelizationTokenNames, string actionNodeName,
             ParallelActivityBuildAction buildAction, int chunkSize = 1, int maxConcurrency = -1)
             => PayloadFlowScope.With(parallelizationTokenNames, nameof(parallelizationTokenNames),
                 () => AddParallelActivity<Payload>(actionNodeName, buildAction, chunkSize, maxConcurrency));
 
-        /// <summary>Adds a parallel activity for payload tokens with the specified names and the default node name.</summary>
+        /// <summary>Adds a parallel activity for payload tokens with the specified names and the default node
+        /// name.</summary>
+        /// <param name="parallelizationTokenNames">Nonempty set of payload token names identifying work items. Names
+        /// must be distinct and cannot be null, empty, or whitespace.</param>
+        /// <param name="buildAction">Callback configuring the nested activity graph applied to each token chunk, not
+        /// the enclosing activity.</param>
+        /// <param name="chunkSize">Maximum number of parallelization tokens processed in one partition; defaults to
+        /// one.</param>
+        /// <param name="maxConcurrency">Maximum active parallel partitions per invocation; -1 means unlimited.</param>
+        /// <returns>The current builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.2.1.15.-Structured-Activity-Node" />
         public TReturn AddPayloadParallelActivity(IReadOnlyList<string> parallelizationTokenNames, ParallelActivityBuildAction buildAction,
             int chunkSize = 1, int maxConcurrency = -1)
             => AddPayloadParallelActivity(parallelizationTokenNames, ParallelActivityNode.GetName(parallelizationTokenNames),
                 buildAction, chunkSize, maxConcurrency);
 
         /// <summary>Adds a typed parallel activity implementation for the specified payload token names.</summary>
+        /// <typeparam name="TParallelActivity">Structured activity implementation executed for each parallel token
+        /// chunk.</typeparam>
+        /// <param name="parallelizationTokenNames">Nonempty set of payload token names identifying work items. Names
+        /// must be distinct and cannot be null, empty, or whitespace.</param>
+        /// <param name="actionNodeName">Registered name of this node in the containing activity scope.</param>
+        /// <param name="buildAction">Optional callback configuring the nested activity graph applied to each token
+        /// chunk, not the enclosing activity.</param>
+        /// <param name="chunkSize">Maximum number of parallelization tokens processed in one partition; defaults to
+        /// one.</param>
+        /// <param name="maxConcurrency">Maximum active parallel partitions per invocation; -1 means unlimited.</param>
+        /// <returns>The current builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.2.1.15.-Structured-Activity-Node" />
         public TReturn AddPayloadParallelActivity<TParallelActivity>(IReadOnlyList<string> parallelizationTokenNames,
             string actionNodeName, ParallelActivityBuildAction buildAction = null, int chunkSize = 1, int maxConcurrency = -1)
             where TParallelActivity : class, IStructuredActivityNode
@@ -168,6 +200,17 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
                 () => AddParallelActivity<Payload, TParallelActivity>(actionNodeName, buildAction, chunkSize, maxConcurrency));
 
         /// <summary>Adds a typed parallel activity implementation for the specified payload token names.</summary>
+        /// <typeparam name="TParallelActivity">Structured activity implementation executed for each parallel token
+        /// chunk.</typeparam>
+        /// <param name="parallelizationTokenNames">Nonempty set of payload token names identifying work items. Names
+        /// must be distinct and cannot be null, empty, or whitespace.</param>
+        /// <param name="buildAction">Optional callback configuring the nested activity graph applied to each token
+        /// chunk, not the enclosing activity.</param>
+        /// <param name="chunkSize">Maximum number of parallelization tokens processed in one partition; defaults to
+        /// one.</param>
+        /// <param name="maxConcurrency">Maximum active parallel partitions per invocation; -1 means unlimited.</param>
+        /// <returns>The current builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.2.1.15.-Structured-Activity-Node" />
         public TReturn AddPayloadParallelActivity<TParallelActivity>(IReadOnlyList<string> parallelizationTokenNames,
             ParallelActivityBuildAction buildAction = null, int chunkSize = 1, int maxConcurrency = -1)
             where TParallelActivity : class, IStructuredActivityNode
@@ -245,17 +288,43 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
             => AddIterativeActivity<TIterationToken>(IterativeActivityNode<TIterationToken>.Name, buildAction, chunkSize);
 
         /// <summary>Adds an iterative activity for payload tokens with the specified names.</summary>
+        /// <param name="iterationTokenNames">Nonempty set of payload token names identifying work items. Names must be
+        /// distinct and cannot be null, empty, or whitespace.</param>
+        /// <param name="actionNodeName">Registered name of this node in the containing activity scope.</param>
+        /// <param name="buildAction">Callback configuring the nested activity graph applied to each token chunk, not
+        /// the enclosing activity.</param>
+        /// <param name="chunkSize">Maximum number of iteration tokens processed in one chunk; defaults to one.</param>
+        /// <returns>The current builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.2.1.15.-Structured-Activity-Node" />
         public TReturn AddPayloadIterativeActivity(IReadOnlyList<string> iterationTokenNames, string actionNodeName,
             IterativeActivityBuildAction buildAction, int chunkSize = 1)
             => PayloadFlowScope.With(iterationTokenNames, nameof(iterationTokenNames),
                 () => AddIterativeActivity<Payload>(actionNodeName, buildAction, chunkSize));
 
-        /// <summary>Adds an iterative activity for payload tokens with the specified names and the default node name.</summary>
+        /// <summary>Adds an iterative activity for payload tokens with the specified names and the default node
+        /// name.</summary>
+        /// <param name="iterationTokenNames">Nonempty set of payload token names identifying work items. Names must be
+        /// distinct and cannot be null, empty, or whitespace.</param>
+        /// <param name="buildAction">Callback configuring the nested activity graph applied to each token chunk, not
+        /// the enclosing activity.</param>
+        /// <param name="chunkSize">Maximum number of iteration tokens processed in one chunk; defaults to one.</param>
+        /// <returns>The current builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.2.1.15.-Structured-Activity-Node" />
         public TReturn AddPayloadIterativeActivity(IReadOnlyList<string> iterationTokenNames,
             IterativeActivityBuildAction buildAction, int chunkSize = 1)
             => AddPayloadIterativeActivity(iterationTokenNames, IterativeActivityNode.GetName(iterationTokenNames), buildAction, chunkSize);
 
         /// <summary>Adds a typed iterative activity implementation for the specified payload token names.</summary>
+        /// <typeparam name="TIterativeActivity">Structured activity implementation executed for each iteration
+        /// chunk.</typeparam>
+        /// <param name="iterationTokenNames">Nonempty set of payload token names identifying work items. Names must be
+        /// distinct and cannot be null, empty, or whitespace.</param>
+        /// <param name="actionNodeName">Registered name of this node in the containing activity scope.</param>
+        /// <param name="buildAction">Optional callback configuring the nested activity graph applied to each token
+        /// chunk, not the enclosing activity.</param>
+        /// <param name="chunkSize">Maximum number of iteration tokens processed in one chunk; defaults to one.</param>
+        /// <returns>The current builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.2.1.15.-Structured-Activity-Node" />
         public TReturn AddPayloadIterativeActivity<TIterativeActivity>(IReadOnlyList<string> iterationTokenNames,
             string actionNodeName, IterativeActivityBuildAction buildAction = null, int chunkSize = 1)
             where TIterativeActivity : class, IStructuredActivityNode
@@ -263,6 +332,15 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
                 () => AddIterativeActivity<Payload, TIterativeActivity>(actionNodeName, buildAction, chunkSize));
 
         /// <summary>Adds a typed iterative activity implementation for the specified payload token names.</summary>
+        /// <typeparam name="TIterativeActivity">Structured activity implementation executed for each iteration
+        /// chunk.</typeparam>
+        /// <param name="iterationTokenNames">Nonempty set of payload token names identifying work items. Names must be
+        /// distinct and cannot be null, empty, or whitespace.</param>
+        /// <param name="buildAction">Optional callback configuring the nested activity graph applied to each token
+        /// chunk, not the enclosing activity.</param>
+        /// <param name="chunkSize">Maximum number of iteration tokens processed in one chunk; defaults to one.</param>
+        /// <returns>The current builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.5.2.1.15.-Structured-Activity-Node" />
         public TReturn AddPayloadIterativeActivity<TIterativeActivity>(IReadOnlyList<string> iterationTokenNames,
             IterativeActivityBuildAction buildAction = null, int chunkSize = 1)
             where TIterativeActivity : class, IStructuredActivityNode

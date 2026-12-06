@@ -14,9 +14,13 @@ public interface IAIAgentBuilder
     IAIAgentBuilder SetSessionEntity(EntityScope scope, string? entityName = null);
 
     /// <summary>Exposes agentic transitions belonging to the named groups as tools.</summary>
+    /// <param name="transitionsGroupNames">Names of the agentic transition groups whose transitions are exposed as
+    /// agent tools.</param>
+    /// <returns>The current builder for continued configuration.</returns>
     IAIAgentBuilder ExposeAgenticTransitionGroup(params string[] transitionsGroupNames);
 
     /// <summary>Exposes ungrouped agentic transitions as tools.</summary>
+    /// <returns>The current builder for continued configuration.</returns>
     IAIAgentBuilder ExposeDefaultAgenticTransitionGroup();
 
     /// <summary>Sets the name supplied to the framework agent configuration.</summary>

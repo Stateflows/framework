@@ -26,7 +26,7 @@ internal class StateflowsBehavior(
     IEnumerable<IStateflowsValidator> validators,
     IEnumerable<IEventProcessor> processors,
     IStateflowsTenantExecutor tenantExecutor,
-    IStateflowsResources resources,
+    StateflowsResources resources,
     LocalBehaviorCatalog catalog,
     IOptions<ReminderOptions> reminderOptions,
     IOptions<StateflowsRuntimeOptions> runtimeOptions,
@@ -81,7 +81,7 @@ internal class StateflowsBehavior(
             var tenantBehaviorId = StateflowsGrainKeys.ParseBehavior(this.GetPrimaryKeyString());
             TenantId = tenantBehaviorId.TenantId;
             BehaviorId = tenantBehaviorId.BehaviorId;
-            if (!catalog.Classes.Contains(BehaviorId.BehaviorClass))
+            if (!catalog.Supports(BehaviorId.BehaviorClass, 0))
             {
                 throw new InvalidOperationException($"This silo does not host Stateflows behavior '{BehaviorId.BehaviorClass}'.");
             }
@@ -356,6 +356,7 @@ internal class StateflowsBehavior(
                 incomingEvent.Value = orleansEventHolder;
             }
 
+            using var visibility = Stateflows.Common.Engine.BehaviorExecutionVisibility.Enter(BehaviorId);
             var validation = await eventHolder.ValidateAsync(Validators);
 
             // Tenant executors may log and swallow callbacks; infrastructure failures must reach the caller.
@@ -1548,7 +1549,7 @@ internal class StateflowsBehavior(
         var live = !IsStatelessAction(context) && IsLive(context);
 
         // Indexed before commit, so a committed instance is never missing from listings. A failure fails the event.
-        if (live && !indexed)
+        if (live && !indexed && BehaviorId.Type != BehaviorType.System)
         {
             await AddToIndexAsync();
         }
@@ -1590,7 +1591,7 @@ internal class StateflowsBehavior(
         else if (!trigger.HasValue && registeredTrigger.HasValue && registrationKnown)
             await TryUnregisterReminderAsync();
         var live = committedContext != null && !IsStatelessAction() && IsLive(committedContext);
-        if (live && !indexed)
+        if (live && !indexed && BehaviorId.Type != BehaviorType.System)
             await AddToIndexAsync();
         else if (!live && indexed)
             await TryRemoveFromIndexAsync();

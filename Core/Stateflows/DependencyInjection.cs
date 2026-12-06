@@ -73,6 +73,8 @@ namespace Stateflows
                     .AddScoped<CommonInterceptor>()
                     .AddSingleton<IBehaviorDispatchObserver, BehaviorObservation>()
                     .AddScoped<IStateflowsInterceptor, CommonInterceptor>()
+                    .AddScoped<IEventProcessor, Systems.Engine.Processor>()
+                    .AddTransient<IBehaviorProvider, Systems.Engine.Provider>()
                     .AddScoped<IStateflowsTenantExecutor, TenantExecutor>()
                     .AddTransient(provider =>
                         CommonContextHolder.ExecutionContext.Value ??
@@ -91,6 +93,10 @@ namespace Stateflows
                         throw new InvalidOperationException($"No service for type '{typeof(IOwnerBehaviorContext).FullName}' is available in this context.")
                     )
                     ;
+                var builder = (StateflowsBuilder)stateflowsBuilder;
+                builder.AddResource(Systems.Engine.Provider.ResourceName, _ => { });
+                foreach (var behaviorClass in Systems.Engine.Provider.Classes)
+                    builder.ResourcesByBehaviorClass[behaviorClass] = builder.ResourceNames[Systems.Engine.Provider.ResourceName];
             }
 
             return stateflowsBuilder;
@@ -165,7 +171,6 @@ namespace Stateflows
             ActionsDependencyInjection.Build(builder);
             ActivitiesDependencyInjection.Build(builder);
             EntitiesDependencyInjection.Build(builder);
-            StateMachinesDependencyInjection.RegisterNotificationRelay(builder);
             StateMachinesDependencyInjection.Build(builder);
             builder.Payloads.Build();
 

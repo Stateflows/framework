@@ -26,7 +26,7 @@ internal sealed class LocalBehaviorCatalog
         }
 
         Versions = versions;
-        Classes = versions.Keys.ToArray();
+        Classes = versions.Keys.Where(c => c.Type != BehaviorType.System).ToArray();
     }
 
     public BehaviorClass[] Classes { get; }
