@@ -34,29 +34,34 @@ internal class EntityVisitor(
     string apiRoutePrefix
 ) : Entities.EntityVisitor
 {
-    private sealed class EntityDefinition(string name, int version)
+    internal sealed class EntityDefinition(string name, int version, BehaviorClass? ownerClass)
     {
         public string Name { get; } = name;
         public int Version { get; } = version;
+        public BehaviorClass? OwnerClass { get; } = ownerClass;
         public Dictionary<string, EntityEndpoint> Endpoints { get; } = new();
+        public Dictionary<string, string> EndpointErrors { get; } = new();
+        public List<EntityFieldRoutes> NestedFieldRoutes { get; } = [];
         public bool HasInitializers { get; set; }
         public Dictionary<string, FieldAccess> FieldAccess { get; } = new();
         public Dictionary<(string Field, string Method), IAuthorizeData[]> AggregateAuthorization { get; } = new();
         public Dictionary<string, (IAuthorizeData[] Getter, IAuthorizeData[] Setter)> FieldAuthorizations { get; } = new();
     }
 
-    private sealed class EntityEndpoint(string kind, Type type, bool streamable, IAuthorizeData[] authorization,
+    internal sealed class EntityEndpoint(string kind, Type type, bool streamable, IAuthorizeData[] authorization,
         System.Action register)
     {
         public string Kind { get; } = kind;
         public Type Type { get; } = type;
         public bool Streamable { get; } = streamable;
         public IAuthorizeData[] Authorization { get; set; } = authorization;
+        public Type? ResultType { get; init; }
         public System.Action Register { get; } = register;
         public HashSet<int> Versions { get; } = new();
     }
 
     private readonly Dictionary<string, Dictionary<string, List<EntityEndpoint>>> definitions = new();
+    private readonly Dictionary<(BehaviorClass Owner, string Name), List<EntityDefinition>> embeddedDefinitions = new();
     private readonly Dictionary<string, HashSet<int>> definitionVersions = new();
     private EntityDefinition? current;
     private IEndpointRouteBuilder routeBuilder = rootRouteBuilder;
@@ -71,9 +76,7 @@ internal class EntityVisitor(
     public override Task EntityAddingAsync<TTemplate>(string id, string entityName, int entityVersion,
         BehaviorClass? ownerClass, BehaviorClass? parentClass, bool hasDefaultInstance)
     {
-        current = ownerClass == null
-            ? new EntityDefinition(entityName, entityVersion)
-            : null;
+        current = new EntityDefinition(entityName, entityVersion, ownerClass);
 
         return Task.CompletedTask;
     }
@@ -92,7 +95,17 @@ internal class EntityVisitor(
                     delete.Authorization = GetFieldAuthorization(current, fieldName, HttpMethods.Delete, accessors.Setter);
             }
 
-            if (!current!.HasInitializers)
+            if (current!.OwnerClass is { } owner)
+            {
+                var key = (owner, entityName);
+                if (!embeddedDefinitions.TryGetValue(key, out var embedded))
+                    embeddedDefinitions.Add(key, embedded = []);
+                embedded.Add(current);
+                current = null;
+                return Task.CompletedTask;
+            }
+
+            if (!current.HasInitializers)
             {
                 current.Endpoints["event:" + Event<Initialize>.Name] =
                     new EntityEndpoint("initializer", typeof(Initialize), false, [],
@@ -205,7 +218,8 @@ internal class EntityVisitor(
                 var authorization = GetAccessorAuthorization(methods);
                 AddEndpoint(current!, "query:" + Event.GetName(typeof(TQuery)),
                     new EntityEndpoint("query", typeof(TQuery), false, authorization,
-                        () => RegisterQueryEndpoint<TQuery, TResult>(entityName, authorization)));
+                        () => RegisterQueryEndpoint<TQuery, TResult>(entityName, authorization))
+                    { ResultType = typeof(TResult) });
             }
         }
         return Task.CompletedTask;
@@ -300,6 +314,12 @@ internal class EntityVisitor(
 
     private void AddNestedEndpoint(EntityDefinition definition, string entityName, EntityFieldRoutes routes, Type fieldType)
     {
+        if (definition.OwnerClass != null)
+        {
+            definition.NestedFieldRoutes.Add(routes);
+            return;
+        }
+
         var shape = string.Join("|", routes.Operations().Select(endpoint =>
             $"{endpoint.Method}:{endpoint.Route}:{endpoint.Type.AssemblyQualifiedName}:" +
             string.Join(",", endpoint.Authorization.Select(item => $"{item.Policy}/{item.Roles}/{item.AuthenticationSchemes}"))));
@@ -318,8 +338,12 @@ internal class EntityVisitor(
             (existing.Kind != endpoint.Kind || existing.Type != endpoint.Type ||
              existing.Streamable != endpoint.Streamable ||
              !SameAuthorization(existing.Authorization, endpoint.Authorization)))
-            throw new InvalidOperationException(
-                $"Stateflows Minimal APIs: entity '{definition.Name}' has incompatible endpoint '{key}' in version {definition.Version}.");
+        {
+            var message = $"Stateflows Minimal APIs: entity '{definition.Name}' has incompatible endpoint '{key}' in version {definition.Version}.";
+            if (definition.OwnerClass == null)
+                throw new InvalidOperationException(message);
+            definition.EndpointErrors[key] = message;
+        }
         definition.Endpoints[key] = endpoint;
     }
 
@@ -328,6 +352,11 @@ internal class EntityVisitor(
 
     private bool IsCurrent(string entityName, int entityVersion)
         => current != null && current.Name == entityName && current.Version == entityVersion;
+
+    internal IReadOnlyList<EntityDefinition> GetEmbeddedDefinitions(BehaviorClass owner, string entityName)
+        => embeddedDefinitions.TryGetValue((owner, $"{owner.Name}.entity.{entityName}"), out var result)
+            ? result
+            : [];
 
     public void RegisterEndpoints()
     {
@@ -384,7 +413,7 @@ internal class EntityVisitor(
         return headers;
     }
 
-    private static bool IsMappable(Type eventType)
+    internal static bool IsMappable(Type eventType)
         => !(
             eventType.GetCustomAttributes<NoApiMappingAttribute>().Any() ||
             eventType.IsAssignableTo(typeof(SystemEvent)) ||
@@ -691,8 +720,9 @@ internal class EntityVisitor(
         );
     }
 
-    private static async Task<IResult> StreamProjectionAsync<TProjection>(HttpContext httpContext, IBehavior behavior,
-        bool implicitInitialization, string method, string route, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> hateoasLinks)
+    internal static async Task<IResult> StreamProjectionAsync<TProjection>(HttpContext httpContext, IBehavior behavior,
+        bool implicitInitialization, string method, string route, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> hateoasLinks,
+        IBehavior? owner = null)
     {
         // Recalculations are held back until the current value is written, so the stream always starts with it.
         // A recalculation published just before the request is processed may therefore repeat the current value.
@@ -712,7 +742,16 @@ internal class EntityVisitor(
 
                 try
                 {
-                    await httpContext.WriteEventAsync(eventHolder);
+                    if (owner != null && eventHolder is EventHolder<TProjection> projection)
+                    {
+                        var forwarded = projection.Payload.ToEventHolder(projection.Headers, owner.Id);
+                        forwarded.SentAt = projection.SentAt;
+                        forwarded.TimeToLive = projection.TimeToLive;
+                        forwarded.Retained = projection.Retained;
+                        await httpContext.WriteEventAsync(forwarded);
+                    }
+                    else
+                        await httpContext.WriteEventAsync(eventHolder);
                 }
                 finally
                 {
@@ -721,15 +760,22 @@ internal class EntityVisitor(
             }
         );
 
-        var requestResult = await behavior.RequestAsync(new ProjectionRequest<TProjection>(), GetHeaders(implicitInitialization, httpContext));
+        var headers = GetHeaders(implicitInitialization, httpContext);
+        if (owner != null)
+        {
+            headers.Remove(EventHeaderNames.BehaviorVersion);
+            headers.Remove(EventHeaderNames.EndpointDefinitionVersions);
+            headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding { OwnerId = owner.Id, ParentId = owner.Id };
+        }
+        var requestResult = await behavior.RequestAsync(new ProjectionRequest<TProjection>(), headers);
         if (requestResult.Status != EventStatus.Consumed)
         {
-            var behaviorInfo = await behavior.GetBehaviorInfo(httpContext);
+            var behaviorInfo = await (owner ?? behavior).GetBehaviorInfo(httpContext);
             return requestResult.ToResult(method, route, [], behaviorInfo, hateoasLinks);
         }
 
         httpContext.Response.Headers.Append(HeaderNames.ContentType, "text/event-stream");
-        await httpContext.WriteEventAsync(requestResult.Response.ToEventHolder(behavior.Id));
+        await httpContext.WriteEventAsync(requestResult.Response.ToEventHolder(owner?.Id ?? behavior.Id));
         gate.Release();
 
         await WaitForAbortAsync(httpContext);

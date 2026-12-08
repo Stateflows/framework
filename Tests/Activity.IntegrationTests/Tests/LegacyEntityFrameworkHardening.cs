@@ -105,6 +105,34 @@ public sealed class LegacyEntityFrameworkHardening
     }
 
     [TestMethod]
+    public async Task TopicWatchReplaysLatestMatchingRetainedValueFromStorage()
+    {
+        await using var provider = CreateProvider();
+        var storage = provider.GetRequiredService<IStateflowsNotificationsStorage>();
+        var first = Notification(1, DateTime.Now.AddSeconds(-20), 300, retained: true);
+        first.Headers[EventHeaderNames.Topic] = "alpha:one";
+        var replacement = Notification(2, DateTime.Now.AddSeconds(-10), 300, retained: true);
+        replacement.Headers[EventHeaderNames.Topic] = "alpha:one";
+        var other = Notification(3, DateTime.Now, 300, retained: true);
+        other.Headers[EventHeaderNames.Topic] = "beta:one";
+        await storage.SaveNotificationsAsync(Id, [first]);
+        await storage.SaveNotificationsAsync(Id, [replacement, other]);
+
+        Assert.IsTrue(provider.GetRequiredService<IStateMachineLocator>()
+            .TryLocateStateMachine(new StateMachineId("hardening", "same-id"), out var machine));
+        using (machine)
+        {
+            var received = new List<int>();
+            await using var watcher = await machine.WatchAsync<Notice>("alpha:*", notice => received.Add(notice.Value));
+            await watcher.WaitForDeliveryAsync();
+            CollectionAssert.AreEqual(new[] { 2 }, received);
+        }
+        var nameOnly = (await storage.GetNotificationsAsync(Id, [other.Name], DateTime.MaxValue))
+            .Cast<EventHolder<Notice>>().Select(holder => holder.Payload.Value).ToArray();
+        CollectionAssert.AreEqual(new[] { 3 }, nameOnly);
+    }
+
+    [TestMethod]
     public async Task TypedWatchReplaysOnlyLatestRetainedValue()
     {
         await using var provider = CreateProvider();

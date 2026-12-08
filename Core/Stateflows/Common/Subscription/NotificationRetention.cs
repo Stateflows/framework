@@ -31,7 +31,9 @@ internal sealed class NotificationRetention
         var retention = GetOrCreate(context);
         if (retention.SeededNames.Contains(name))
             return;
-        var previous = await storage.GetNotificationsAsync(owner, [name], DateTime.MaxValue);
+        var previous = storage is ITopicNotificationsStorage topicStorage
+            ? await topicStorage.GetRetainedNotificationsAsync(owner, name)
+            : await storage.GetNotificationsAsync(owner, [name], DateTime.MaxValue);
         foreach (var notification in previous.Where(n => n.Retained && !Expired(n)))
             retention.Add(notification);
         retention.SeededNames.Add(name);

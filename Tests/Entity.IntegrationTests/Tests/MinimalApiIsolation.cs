@@ -1,18 +1,24 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Stateflows.Actions;
 using Stateflows.Activities;
 using Stateflows.Common;
 using Stateflows.Entities.Attributes;
 using Stateflows.Entities.Enums;
 using Stateflows.Extensions.MinimalAPIs;
+using Stateflows.Extensions.MinimalAPIs.Attributes;
 using Stateflows.Extensions.MinimalAPIs.Interfaces;
 using Stateflows.Payloads;
 using Stateflows.StateMachines;
@@ -40,6 +46,416 @@ public sealed class MinimalApiIsolation
     {
         [Field] int Count { get; set; }
         [Query] int Read(ReadLayerCount query) => Count + query.Offset;
+    }
+
+    [Event("nextState")] public sealed class NextState;
+    [Event("finishState")] public sealed class FinishState;
+    [Event("adjustCount")] public record AdjustCount(int Amount);
+    [Event("settingsQuery")] public record SettingsQuery(int Offset) : IQuery<int>;
+    [Event("settingsView")] public record SettingsView(int Count);
+
+    public interface ISettingsProfile
+    {
+        [Field(FieldAccess.Get | FieldAccess.Set | FieldAccess.Delete)] string? Nickname { get; set; }
+    }
+
+    public interface ISettingsEntity
+    {
+        [Field(FieldAccess.Get | FieldAccess.Set)] int Count { get; set; }
+        [Field(FieldAccess.Get | FieldAccess.Set | FieldAccess.Delete)] string? Label { get; set; }
+        [Field] int Hidden { get; set; }
+        [Field(FieldAccess.Get), NoApiMapping] int Private { get; set; }
+        [Field(FieldAccess.Get)] int Restricted { [Authorize(Policy = "read-settings")] get; set; }
+        [StructuredField(FieldAccess.Get | FieldAccess.Set)] ISettingsProfile Profile { get; set; }
+        [CollectionField(CollectionFieldAccess.Get | CollectionFieldAccess.Update | CollectionFieldAccess.Delete)]
+        IDictionary<string, int> Values { get; }
+        [Mutation] void Adjust(AdjustCount mutation) => Count += mutation.Amount;
+        [Projection(PublishScope.Self)] SettingsView View => new(Count);
+        [Query] int Read(SettingsQuery query) => Count + query.Offset;
+    }
+
+    private static StringContent JsonBody(object value)
+        => new(JsonSerializer.Serialize(new { @event = value }), Encoding.UTF8, "application/json");
+
+    [TestMethod]
+    public async Task ExposedEntityOperationsUseOwnerMetadataAndSharedScopes()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Error);
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddStateflowsMinimalAPIs();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime()
+            .AddPayloads(payloads => payloads
+                .AddPayload("settings.bump", payload => payload.AddField("amount", FieldType.Int32))
+                .AddPayload("settings.skip", payload => payload.AddField("amount", FieldType.Int32)))
+            .AddDefaultInstance(new StateMachineClass("expose"))
+            .AddStateMachines(machines => machines.AddStateMachine("expose", machine => machine
+                .AddEntity<ISettingsEntity>(entity => entity
+                    .AddDefaultInitializer(context =>
+                    {
+                        context.Entity.Profile.Nickname = "initial";
+                        context.Entity.Values.Add("one", 3);
+                        context.Entity.Values.Add("a/b", 4);
+                        context.Entity.Values.Add("a b", 5);
+                    })
+                    .AddPayloadMutation(["settings.bump", "settings.skip"],
+                        context => context.Entity.Count += context.MutationEvent.Get<int>("amount")))
+                .AddEntity<ISettingsEntity>("ProfileEntity")
+                .AddEndpoints(endpoints =>
+                {
+                    endpoints.ExposeFieldSet<ISettingsEntity, int>(nameof(ISettingsEntity.Count));
+                    endpoints.ExposeFieldDelete<ISettingsEntity>(nameof(ISettingsEntity.Label));
+                    endpoints.ExposeFieldGet<ISettingsEntity, string>("Profile.Nickname");
+                    endpoints.ExposeFieldSet<ISettingsEntity, string>("Profile.Nickname");
+                    endpoints.ExposeFieldDelete<ISettingsEntity>("Profile.Nickname");
+                    endpoints.ExposeFieldGet<ISettingsEntity, int>("Values['one']");
+                    endpoints.ExposeFieldGet<ISettingsEntity, int>("Values['a/b']");
+                    endpoints.ExposeFieldGet<ISettingsEntity, int>("Values['a b']");
+                    endpoints.ExposeFieldSet<ISettingsEntity, int>("Values['one']");
+                    endpoints.ExposeFieldDelete<ISettingsEntity>("Values['one']");
+                    endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Restricted));
+                    endpoints.ExposeFieldSet<int>("ProfileEntity", nameof(ISettingsEntity.Count));
+                    endpoints.ExposeFieldGet<int>("ProfileEntity", nameof(ISettingsEntity.Count));
+                    endpoints.ExposeMutation<ISettingsEntity, AdjustCount>();
+                    endpoints.ExposePayloadMutation<ISettingsEntity>("settings.bump");
+                    endpoints.ExposeProjection<ISettingsEntity, SettingsView>();
+                    endpoints.ExposeQuery<ISettingsEntity, SettingsQuery, int>();
+                })
+                .AddInitialState("first", state => state
+                    .AddEndpoints(endpoints => endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Count)))
+                    .AddTransition<NextState>("second"))
+                .AddState("second", state => state
+                    .AddEndpoints(endpoints => endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Count)))
+                    .AddTransition<FinishState>("third"))
+                .AddState("third"))));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        var restricted = ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
+            .OfType<RouteEndpoint>().Single(endpoint =>
+                endpoint.RoutePattern.RawText == "/stateflows/stateMachines/expose/{instance}/settings/restricted");
+        Assert.IsTrue(restricted.Metadata.GetOrderedMetadata<IAuthorizeData>().Any(item => item.Policy == "read-settings"));
+        await app.StartAsync();
+        using var client = Client(app);
+        const string root = "/stateflows/stateMachines/expose/one";
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(
+            "/stateflows/stateMachines/expose/uninitialized/settings/profile/nickname")).StatusCode);
+        await GetJson(client, root + "/status?implicitInitialization=true");
+        var set = await client.PutAsync(root + "/settings/count", JsonBody(5));
+        Assert.AreEqual(HttpStatusCode.OK, set.StatusCode, await set.Content.ReadAsStringAsync() + "\n" +
+            string.Join("\n", ((IEndpointRouteBuilder)app).DataSources.SelectMany(source => source.Endpoints)
+                .OfType<RouteEndpoint>().Select(endpoint => endpoint.RoutePattern.RawText)));
+        var read = await GetJson(client, root + "/settings/count");
+        Assert.AreEqual(5, read.GetProperty("response").GetProperty("value").GetInt32());
+        Assert.AreEqual("initial", (await GetJson(client, root + "/settings/profile/nickname"))
+            .GetProperty("response").GetProperty("value").GetString());
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PutAsync(root + "/settings/profile/nickname", JsonBody("updated"))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await client.DeleteAsync(root + "/settings/profile/nickname")).StatusCode);
+        Assert.AreEqual(3, (await GetJson(client, root + "/settings/values/one")).GetProperty("response").GetProperty("value").GetInt32());
+        Assert.AreEqual(4, (await GetJson(client, root + "/settings/values/a%2Fb")).GetProperty("response").GetProperty("value").GetInt32());
+        Assert.AreEqual(5, (await GetJson(client, root + "/settings/values/a%20b")).GetProperty("response").GetProperty("value").GetInt32());
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(root + "/settings/values/two")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PutAsync(root + "/settings/values/one", JsonBody(9))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await client.DeleteAsync(root + "/settings/values/one")).StatusCode);
+        var id = read.GetProperty("metadata").GetProperty("id");
+        Assert.IsTrue(id.ToString().Contains("expose", StringComparison.OrdinalIgnoreCase), read.ToString());
+        Assert.IsFalse(id.ToString().Contains(".entity.", StringComparison.Ordinal), read.ToString());
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PutAsync(root + "/profile/count", JsonBody(17))).StatusCode);
+        Assert.AreEqual(17, (await GetJson(client, root + "/profile/count")).GetProperty("response").GetProperty("value").GetInt32());
+        Assert.AreEqual(HttpStatusCode.NotFound,
+            (await client.GetAsync("/stateflows/entities/expose.entity.ProfileEntity/one/count")).StatusCode);
+        Assert.IsTrue(Links(read).Any(link => link.EndsWith("/settings/count", StringComparison.Ordinal)));
+        const string defaultRoot = "/stateflows/stateMachines/expose";
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PutAsync(defaultRoot + "/settings/count", JsonBody(8))).StatusCode);
+        Assert.AreEqual(8, (await GetJson(client, defaultRoot + "/settings/count"))
+            .GetProperty("response").GetProperty("value").GetInt32());
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PostAsync(root + "/settings/adjustCount", JsonBody(new { amount = 2 }))).StatusCode);
+        var query = await client.PostAsync(root + "/settings/queries/settingsQuery", JsonBody(new { offset = 3 }));
+        Assert.AreEqual(HttpStatusCode.OK, query.StatusCode);
+        using var queryJson = JsonDocument.Parse(await query.Content.ReadAsStringAsync());
+        Assert.AreEqual(10, queryJson.RootElement.GetProperty("response").GetInt32());
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PostAsync(root + "/settings/bump", JsonBody(new { amount = 4 }))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.PostAsync(root + "/settings/skip", JsonBody(new { amount = 4 }))).StatusCode);
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+        using (var request = new HttpRequestMessage(HttpMethod.Get, root + "/settings/settingsView?stream=true"))
+        using (var stream = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token))
+        using (var reader = new StreamReader(await stream.Content.ReadAsStreamAsync(timeout.Token)))
+        {
+            Assert.AreEqual("text/event-stream", stream.Content.Headers.ContentType?.MediaType);
+            var first = await ReadStreamEvent(reader, timeout.Token);
+            Assert.AreEqual(11, first.GetProperty("payload").GetProperty("count").GetInt32());
+            Assert.IsFalse(first.GetProperty("senderId").ToString().Contains(".entity.", StringComparison.Ordinal));
+            Assert.AreEqual(HttpStatusCode.OK, (await client.PostAsync(root + "/settings/adjustCount", JsonBody(new { amount = 1 }))).StatusCode);
+            var next = await ReadStreamEvent(reader, timeout.Token);
+            Assert.AreEqual(12, next.GetProperty("payload").GetProperty("count").GetInt32());
+            Assert.IsFalse(next.GetProperty("senderId").ToString().Contains(".entity.", StringComparison.Ordinal));
+        }
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PostAsync(root + "/nextState", JsonBody(new { }))).StatusCode);
+        Assert.AreEqual(12, (await GetJson(client, root + "/settings/count")).GetProperty("response").GetProperty("value").GetInt32());
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PostAsync(root + "/finishState", JsonBody(new { }))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.GetAsync(root + "/settings/count")).StatusCode);
+        var view = await GetJson(client, root + "/settings/settingsView");
+        Assert.IsFalse(view.GetProperty("links").EnumerateArray().Any(link =>
+            link.GetProperty("method").GetString() == "GET" &&
+            link.GetProperty("href").GetString()!.EndsWith("/settings/count", StringComparison.Ordinal)));
+    }
+
+    private static async Task<JsonElement> ReadStreamEvent(StreamReader reader, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var line = await reader.ReadLineAsync(cancellationToken)
+                ?? throw new EndOfStreamException("Event stream ended unexpectedly.");
+            if (line.StartsWith("data: ", StringComparison.Ordinal))
+            {
+                using var document = JsonDocument.Parse(line["data: ".Length..]);
+                return document.RootElement.Clone();
+            }
+        }
+    }
+
+    [TestMethod]
+    public void ExposingEntityEndpointRequiresMinimalApiServices()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(machines =>
+            machines.AddStateMachine("missing-minimal-api-services", machine => machine
+                .AddEntity<ISettingsEntity>()
+                .AddInitialState("waiting")
+                .AddEndpoints(endpoints => endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Count))))));
+        using var app = builder.Build();
+        var error = Assert.ThrowsExactly<InvalidOperationException>(() => app.MapStateflowsMinimalAPIsEndpoints());
+        StringAssert.Contains(error.Message, "AddStateflowsMinimalAPIs()");
+    }
+
+    [TestMethod]
+    public void ExposingDifferentEntitiesAtSameRouteFailsMapping()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddStateflowsMinimalAPIs();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(machines =>
+            machines.AddStateMachine("colliding-exposures", machine => machine
+                .AddEntity<ISettingsEntity>("ProfileEntity")
+                .AddEntity<ISettingsEntity>("IProfileEntity")
+                .AddInitialState("waiting")
+                .AddEndpoints(endpoints =>
+                {
+                    endpoints.ExposeFieldGet<int>("ProfileEntity", nameof(ISettingsEntity.Count));
+                    endpoints.ExposeFieldGet<int>("IProfileEntity", nameof(ISettingsEntity.Count));
+                }))));
+        using var app = builder.Build();
+        Assert.ThrowsExactly<InvalidOperationException>(() => app.MapStateflowsMinimalAPIsEndpoints());
+    }
+
+    [TestMethod]
+    public void ExposingInaccessibleEntityFieldFailsMapping()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Services.AddStateflowsMinimalAPIs();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(machines =>
+            machines.AddStateMachine("invalid-expose", machine => machine
+                .AddEntity<ISettingsEntity>()
+                .AddInitialState("waiting")
+                .AddEndpoints(endpoints => endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Hidden))))));
+        using var app = builder.Build();
+        Assert.ThrowsExactly<InvalidOperationException>(() => app.MapStateflowsMinimalAPIsEndpoints());
+    }
+
+    [TestMethod]
+    public void ExposingExcludedFieldOrGenericPayloadFailsMapping()
+    {
+        static WebApplication Build(System.Action<IEndpointsBuilder> configure)
+        {
+            var builder = WebApplication.CreateBuilder();
+            builder.Services.AddStateflowsMinimalAPIs();
+            builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(machines =>
+                machines.AddStateMachine("invalid-expose", machine => machine
+                    .AddEntity<ISettingsEntity>()
+                    .AddInitialState("waiting")
+                    .AddEndpoints(configure))));
+            return builder.Build();
+        }
+
+        using var excluded = Build(endpoints => endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Private)));
+        Assert.ThrowsExactly<InvalidOperationException>(() => excluded.MapStateflowsMinimalAPIsEndpoints());
+        using var payload = Build(endpoints => endpoints.ExposeMutation<ISettingsEntity, Payload>());
+        Assert.ThrowsExactly<InvalidOperationException>(() => payload.MapStateflowsMinimalAPIsEndpoints());
+    }
+
+    [TestMethod]
+    public async Task ExposedEntityFieldFollowsActivityNodeScope()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Error);
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        ConfigureScopeAuthentication(builder.Services);
+        builder.Services.AddStateflowsMinimalAPIs();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddActivities(activities =>
+            activities.AddActivity("expose-activity", activity => activity
+                .AddEntity<ISettingsEntity>()
+                .AddInitial(initial => initial.AddControlFlow("waiting"))
+                .AddStructuredActivity("waiting", node => node
+                    .AddInitial(initial => initial.AddControlFlow("receive"))
+                    .AddAcceptEventAction<Verify>("receive", _ => Task.CompletedTask)
+                    .AddEndpoints(endpoints => endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Count))
+                        .RequireAuthorization("child")))
+                .AddEndpoints(endpoints =>
+                {
+                    endpoints.ExposeFieldSet<ISettingsEntity, int>(nameof(ISettingsEntity.Count));
+                    endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Count)).RequireAuthorization("parent");
+                }))));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        await app.StartAsync();
+        using var client = Client(app);
+        const string root = "/stateflows/activities/expose-activity/one";
+        await GetJson(client, root + "/status?implicitInitialization=true");
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PutAsync(root + "/settings/count", JsonBody(13))).StatusCode);
+        client.DefaultRequestHeaders.Add("X-Scope", "parent");
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await client.GetAsync(root + "/settings/count")).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Scope");
+        client.DefaultRequestHeaders.Add("X-Scope", "child");
+        var result = await GetJson(client, root + "/settings/count");
+        Assert.AreEqual(13, result.GetProperty("response").GetProperty("value").GetInt32());
+        Assert.IsFalse(result.GetProperty("metadata").GetProperty("id").ToString().Contains(".entity.", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task ExposedEntityRoutesRespectOwnerDefinitionVersion()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Error);
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddStateflowsMinimalAPIs();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(machines => machines
+            .AddStateMachine("versioned-expose", 1, machine => machine
+                .AddEntity<ISettingsEntity>()
+                .AddInitialState("first")
+                .AddEndpoints(endpoints =>
+                {
+                    endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Count));
+                    endpoints.ExposeFieldSet<ISettingsEntity, int>(nameof(ISettingsEntity.Count));
+                }))
+            .AddStateMachine("versioned-expose", 2, machine => machine
+                .AddInitialState("second")
+                .AddEndpoints(endpoints =>
+                {
+                    endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Count));
+                    endpoints.ExposeFieldSet<ISettingsEntity, int>(nameof(ISettingsEntity.Count));
+                }))));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        await app.StartAsync();
+        using var client = Client(app);
+        client.DefaultRequestHeaders.Add(EventHeaderNames.BehaviorVersion, "2");
+        const string root = "/stateflows/stateMachines/versioned-expose/one";
+        await GetJson(client, root + "/status?implicitInitialization=true");
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PutAsync(root + "/settings/count", JsonBody(9))).StatusCode);
+        var read = await GetJson(client, root + "/settings/count");
+        Assert.AreEqual(9, read.GetProperty("response").GetProperty("value").GetInt32());
+        Assert.AreEqual(2, read.GetProperty("metadata").GetProperty("definitionVersion").GetInt32());
+    }
+
+    private sealed class ScopeAuthenticationHandler(
+        IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+        {
+            var value = Request.Headers["X-Scope"].ToString();
+            if (string.IsNullOrEmpty(value))
+                return Task.FromResult(AuthenticateResult.NoResult());
+            var identity = new ClaimsIdentity([new Claim("scope", value)], Scheme.Name);
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name)));
+        }
+    }
+
+    private static void ConfigureScopeAuthentication(IServiceCollection services)
+    {
+        services.AddAuthentication("scope").AddScheme<AuthenticationSchemeOptions, ScopeAuthenticationHandler>("scope", _ => { });
+        services.AddAuthorization(options =>
+        {
+            foreach (var name in new[] { "parent", "child", "left", "right" })
+                options.AddPolicy(name, policy => policy.RequireClaim("scope", name));
+        });
+    }
+
+    [TestMethod]
+    public async Task ExposedEndpointUsesMostSpecificActiveScopeConventions()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Error);
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        ConfigureScopeAuthentication(builder.Services);
+        builder.Services.AddOpenApi();
+        builder.Services.AddStateflowsMinimalAPIs();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(machines =>
+            machines.AddStateMachine("scoped-conventions", machine => machine
+                .AddEntity<ISettingsEntity>()
+                .AddEndpoints(endpoints => endpoints.ExposeFieldSet<ISettingsEntity, int>(nameof(ISettingsEntity.Count)))
+                .AddInitialCompositeState("parent", parent => parent
+                    .AddEndpoints(endpoints => endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Count))
+                        .RequireAuthorization("parent"))
+                    .AddInitialState("child", child => child
+                        .AddEndpoints(endpoints => endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Count))
+                            .RequireAuthorization("child"))
+                        .AddTransition<NextState>("other"))
+                    .AddState("other")))));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        app.MapOpenApi();
+        await app.StartAsync();
+        using var client = Client(app);
+        var document = await GetJson(client, "/openapi/v1.json");
+        var description = document.GetProperty("paths")
+            .GetProperty("/stateflows/stateMachines/scoped-conventions/{instance}/settings/count")
+            .GetProperty("get").GetProperty("description").GetString();
+        StringAssert.Contains(description!, "active behavior scope");
+        const string root = "/stateflows/stateMachines/scoped-conventions/one";
+        await GetJson(client, root + "/status?implicitInitialization=true");
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PutAsync(root + "/settings/count", JsonBody(5))).StatusCode);
+        client.DefaultRequestHeaders.Add("X-Scope", "child");
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync(root + "/settings/count")).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Scope");
+        client.DefaultRequestHeaders.Add("X-Scope", "parent");
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await client.GetAsync(root + "/settings/count")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PostAsync(root + "/nextState", JsonBody(new { }))).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync(root + "/settings/count")).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Scope");
+        client.DefaultRequestHeaders.Add("X-Scope", "child");
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await client.GetAsync(root + "/settings/count")).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task ExposedEndpointUsesFirstRegisteredEqualDepthScope()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Error);
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        ConfigureScopeAuthentication(builder.Services);
+        builder.Services.AddStateflowsMinimalAPIs();
+        builder.Services.AddStateflows(sf => sf.AddLegacyRuntime().AddStateMachines(machines =>
+            machines.AddStateMachine("parallel-conventions", machine => machine
+                .AddEntity<ISettingsEntity>()
+                .AddEndpoints(endpoints => endpoints.ExposeFieldSet<ISettingsEntity, int>(nameof(ISettingsEntity.Count)))
+                .AddInitialOrthogonalState("parallel", parallel => parallel
+                    .AddRegion(region => region.AddInitialState("left", state =>
+                        state.AddEndpoints(endpoints => endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Count))
+                            .RequireAuthorization("left"))))
+                    .AddRegion(region => region.AddInitialState("right", state =>
+                        state.AddEndpoints(endpoints => endpoints.ExposeFieldGet<ISettingsEntity, int>(nameof(ISettingsEntity.Count))
+                            .RequireAuthorization("right"))))))));
+        await using var app = builder.Build();
+        app.MapStateflowsMinimalAPIsEndpoints();
+        await app.StartAsync();
+        using var client = Client(app);
+        const string root = "/stateflows/stateMachines/parallel-conventions/one";
+        await GetJson(client, root + "/status?implicitInitialization=true");
+        Assert.AreEqual(HttpStatusCode.OK, (await client.PutAsync(root + "/settings/count", JsonBody(5))).StatusCode);
+        client.DefaultRequestHeaders.Add("X-Scope", "left");
+        Assert.AreEqual(HttpStatusCode.OK, (await client.GetAsync(root + "/settings/count")).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Scope");
+        client.DefaultRequestHeaders.Add("X-Scope", "right");
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await client.GetAsync(root + "/settings/count")).StatusCode);
     }
 
     public sealed class Waiting : IStateEndpoints

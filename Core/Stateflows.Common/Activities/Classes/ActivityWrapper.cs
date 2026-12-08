@@ -64,6 +64,9 @@ namespace Stateflows.Common.Activities.Classes
         public Task<IWatcher> WatchAsync(string[] notificationNames, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
             => Behavior.WatchAsync(notificationNames, asyncHandler, replayNotificationsSince);
 
+        public Task<IWatcher> WatchAsync(NotificationWatch[] notifications, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
+            => Behavior.WatchAsync(notifications, asyncHandler, replayNotificationsSince);
+
         public void Dispose()
         {
             Dispose(true);

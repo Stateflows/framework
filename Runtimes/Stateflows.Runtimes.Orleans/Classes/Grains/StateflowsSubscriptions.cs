@@ -35,6 +35,7 @@ internal class StateflowsSubscriptions(
     private sealed class WatchEntry
     {
         public HashSet<string> Names { get; } = [];
+        public HashSet<Guid> TopicWatchIds { get; } = [];
         public DateTime LastSeenUtc { get; set; }
         public Task Tail { get; set; } = Task.CompletedTask;
     }
@@ -1009,10 +1010,51 @@ internal class StateflowsSubscriptions(
 
         if (replay.Length > 0)
         {
-            EnqueueObserverNotification(observer, entry, replay);
+            entry.Tail = NotifyObserverAsync(entry.Tail, observer, entry, replay, legacyReplay: true);
         }
 
         return Task.FromResult(replay);
+    }
+
+    public Task AddTopicWatchAsync(IBehaviorGrainObserver observer, Guid watchId, string[] names, string[] patterns, DateTime? replayNotificationsSince = null)
+    {
+        ArgumentNullException.ThrowIfNull(observer);
+        ArgumentNullException.ThrowIfNull(names);
+        ArgumentNullException.ThrowIfNull(patterns);
+        if (names.Length != patterns.Length || names.Length == 0)
+            throw new ArgumentException("Each watched notification must have a topic pattern.");
+        ValidateNames(names);
+        foreach (var pattern in patterns) NotificationTopics.ValidatePattern(pattern);
+        var nowUtc = DateTime.UtcNow;
+        if (watches.TryGetValue(observer, out var entry) && entry.LastSeenUtc + WatchExpiration < nowUtc)
+        {
+            watches.Remove(observer);
+            entry = null;
+        }
+        if (entry == null)
+        {
+            entry = new WatchEntry();
+            watches.Add(observer, entry);
+        }
+        entry.LastSeenUtc = nowUtc;
+        entry.Names.UnionWith(names);
+        if (entry.TopicWatchIds.Add(watchId))
+        {
+            var replay = names.SelectMany((name, index) => Query(State, [name], replayNotificationsSince, nowUtc, patterns[index]))
+                .OrderBy(item => item.Sequence).DistinctBy(item => item.Notification.Id)
+                .Select(item => item.Notification).ToArray();
+            if (replay.Length > 0)
+                entry.Tail = NotifyObserverAsync(entry.Tail, observer, entry, replay, topicWatchId: watchId);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveTopicWatchAsync(IBehaviorGrainObserver observer, Guid watchId)
+    {
+        ArgumentNullException.ThrowIfNull(observer);
+        if (watches.TryGetValue(observer, out var entry))
+            entry.TopicWatchIds.Remove(watchId);
+        return Task.CompletedTask;
     }
 
     public Task RemoveWatchAsync(IBehaviorGrainObserver observer, string[]? notificationNames = null)
@@ -1073,7 +1115,8 @@ internal class StateflowsSubscriptions(
     public Task WaitForWatchDeliveryAsync(IBehaviorGrainObserver observer)
         => watches.TryGetValue(observer, out var entry) ? entry.Tail : Task.CompletedTask;
 
-    private async Task NotifyObserverAsync(Task previous, IBehaviorGrainObserver observer, WatchEntry entry, OrleansEventHolder[] notifications)
+    private async Task NotifyObserverAsync(Task previous, IBehaviorGrainObserver observer, WatchEntry entry, OrleansEventHolder[] notifications,
+        bool legacyReplay = false, Guid? topicWatchId = null)
     {
         // Chained per observer to preserve publication order without awaiting observers in grain calls
         await previous;
@@ -1094,7 +1137,12 @@ internal class StateflowsSubscriptions(
 
         try
         {
-            await observer.NotifyAsync(notifications);
+            if (topicWatchId.HasValue)
+                await observer.NotifyTopicWatchReplayAsync(topicWatchId.Value, notifications);
+            else if (legacyReplay)
+                await observer.NotifyLegacyWatchReplayAsync(notifications);
+            else
+                await observer.NotifyAsync(notifications);
         }
         catch (Exception exception)
         {

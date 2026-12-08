@@ -17,7 +17,8 @@ internal sealed class BehaviorVersionDispatchOpenApiOptions : IConfigureNamedOpt
 internal sealed class BehaviorVersionDispatchOpenApi : IOpenApiDocumentTransformer
 {
     private const string VersionsExtension = "x-stateflows-behavior-versions";
-    private sealed record Branch(BehaviorVersionDispatchGroup Group, string? Method, OpenApiOperation Operation, IReadOnlySet<int> Versions);
+    private sealed record Branch(BehaviorVersionDispatchGroup Group, string? Method, OpenApiOperation Operation,
+        IReadOnlySet<int> Versions, EmbeddedEndpointDispatchBranch? Embedded);
     private sealed record ContentBranch(IDictionary<string, OpenApiMediaType>? Content, IReadOnlySet<int> Versions);
     private static readonly ConditionalWeakTable<OpenApiDocument, List<Branch>> Captured = new();
 
@@ -29,7 +30,8 @@ internal sealed class BehaviorVersionDispatchOpenApi : IOpenApiDocumentTransform
         if (context.Document == null)
             throw new InvalidOperationException("Version-dispatched OpenAPI operations require a document generation context.");
         // Keep the native operation reference so subsequent user and payload transformers remain effective.
-        Captured.GetOrCreateValue(context.Document).Add(new(group, context.Description.HttpMethod, operation, versions));
+        Captured.GetOrCreateValue(context.Document).Add(new(group, context.Description.HttpMethod, operation, versions,
+            context.Description.ActionDescriptor.EndpointMetadata.OfType<EmbeddedEndpointDispatchBranch>().FirstOrDefault()));
     }
 
     public Task TransformAsync(OpenApiDocument document, OpenApiDocumentTransformerContext context, CancellationToken cancellationToken)
@@ -51,11 +53,16 @@ internal sealed class BehaviorVersionDispatchOpenApi : IOpenApiDocumentTransform
                 ["versions"] = VersionArray(branch.Versions),
                 ["operation"] = JsonNode.Parse(Serialize(branch.Operation))
             }).ToArray());
-            var description = $"Supported behavior definition versions: {string.Join(", ", versions)}. " +
-                "The instance's definition version selects the operation before parameter binding. " +
+            var selection = branches.Any(branch => branch.Embedded != null)
+                ? "The instance's definition version and active behavior scope select the operation before parameter binding. " +
+                  "The most deeply nested active scope takes precedence; equally deep scopes use registration order. "
+                : "The instance's definition version selects the operation before parameter binding. ";
+            var description = $"Supported behavior definition versions: {string.Join(", ", versions)}. " + selection +
                 "Different version-specific body shapes must be mutually exclusive (oneOf).";
             var details = string.Join("\n\n", branches.Select(branch =>
-                $"Versions {string.Join(", ", branch.Versions.Order())}: {branch.Operation.Description}"));
+                $"Versions {string.Join(", ", branch.Versions.Order())}" +
+                (branch.Embedded == null ? "" : $", scope {branch.Embedded.Scope ?? "root"}") +
+                $": {branch.Operation.Description}"));
 
             var parameters = branches.SelectMany(branch => branch.Operation.Parameters?.Select(parameter => (Parameter: parameter, branch.Versions)) ?? [])
                 .GroupBy(entry => (entry.Parameter.In, entry.Parameter.Name))

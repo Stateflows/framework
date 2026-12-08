@@ -40,6 +40,10 @@ internal interface ISubscriptionsGrain : IGrainWithStringKey, IRemindable
     /// </summary>
     [Alias("AddWatchWithRenewalAsync")]
     Task<OrleansEventHolder[]> AddWatchAsync(IBehaviorGrainObserver observer, string[] notificationNames, DateTime? replayNotificationsSince = null, bool renewal = false);
+    [Alias("AddTopicWatchAsync")]
+    Task AddTopicWatchAsync(IBehaviorGrainObserver observer, Guid watchId, string[] names, string[] patterns, DateTime? replayNotificationsSince = null);
+    [Alias("RemoveTopicWatchAsync")]
+    Task RemoveTopicWatchAsync(IBehaviorGrainObserver observer, Guid watchId);
     [Alias("RemoveWatchAsync")]
     Task RemoveWatchAsync(IBehaviorGrainObserver observer, string[]? notificationNames = null);
 

@@ -9,7 +9,8 @@ namespace Stateflows.Extensions.MinimalAPIs;
 internal sealed class PayloadRequestBody
 {
     public Payload? Event { get; init; }
-    public string[] RequestedNotifications { get; init; } = [];
+    public RequestedNotification[] RequestedNotifications { get; init; } = [];
+    public string[] RequestedTokens { get; init; } = [];
     public List<ValidationResult> Errors { get; } = [];
 }
 
@@ -20,7 +21,8 @@ internal sealed class PayloadRequestBody
 internal static class PayloadRequestReader
 {
     public static async Task<PayloadRequestBody> ReadAsync(HttpRequest request, PayloadDefinition definition,
-        IPayloadFactory factory, IPayloadsRegister register, CancellationToken cancellationToken, bool ignoreRequestedNotifications = false)
+        IPayloadFactory factory, IPayloadsRegister register, CancellationToken cancellationToken, bool ignoreRequestedNotifications = false,
+        bool includeRequestedTokens = false)
     {
         JsonDocument? document = null;
         try
@@ -44,14 +46,15 @@ internal static class PayloadRequestReader
 
         using (document)
         {
-            return Read(document?.RootElement, definition, factory, register, ignoreRequestedNotifications);
+            return Read(document?.RootElement, definition, factory, register, ignoreRequestedNotifications, includeRequestedTokens);
         }
     }
 
     internal static PayloadRequestBody Read(JsonElement? root, PayloadDefinition definition, IPayloadFactory factory, IPayloadsRegister register,
-        bool ignoreRequestedNotifications = false)
+        bool ignoreRequestedNotifications = false, bool includeRequestedTokens = false)
     {
-        string[] notifications = [];
+        RequestedNotification[] notifications = [];
+        string[] tokens = [];
         JsonElement? eventElement = null;
         var errors = new List<ValidationResult>();
 
@@ -67,17 +70,31 @@ internal static class PayloadRequestReader
                 {
                     if (property.Value.ValueKind == JsonValueKind.Array)
                     {
-                        notifications = property.Value
-                            .EnumerateArray()
-                            .Where(e => e.ValueKind == JsonValueKind.String)
-                            .Select(e => e.GetString()!)
-                            .Where(n => !string.IsNullOrEmpty(n))
-                            .ToArray();
+                        try
+                        {
+                            notifications = JsonSerializer.Deserialize<RequestedNotification[]>(property.Value.GetRawText())!;
+                            if (notifications.Any(notification => notification == null))
+                                throw new JsonException("Requested notifications cannot contain null.");
+                        }
+                        catch (JsonException exception)
+                        {
+                            errors.Add(new ValidationResult(exception.Message, ["requestedNotifications"]));
+                        }
                     }
                     else if (property.Value.ValueKind != JsonValueKind.Null)
                     {
-                        errors.Add(new ValidationResult("'requestedNotifications' must be an array of strings.", ["requestedNotifications"]));
+                        errors.Add(new ValidationResult("'requestedNotifications' must be an array of strings or objects.", ["requestedNotifications"]));
                     }
+                }
+                else if (includeRequestedTokens && !ignoreRequestedNotifications &&
+                         string.Equals(property.Name, "requestedTokens", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (property.Value.ValueKind == JsonValueKind.Array &&
+                        property.Value.EnumerateArray().All(e => e.ValueKind == JsonValueKind.String))
+                        tokens = property.Value.EnumerateArray().Select(e => e.GetString()!)
+                            .Where(n => !string.IsNullOrEmpty(n)).ToArray();
+                    else if (property.Value.ValueKind != JsonValueKind.Null)
+                        errors.Add(new ValidationResult("'requestedTokens' must be an array of strings.", ["requestedTokens"]));
                 }
             }
         }
@@ -121,7 +138,8 @@ internal static class PayloadRequestReader
         var payload = new PayloadRequestBody
         {
             Event = @event,
-            RequestedNotifications = notifications
+            RequestedNotifications = notifications,
+            RequestedTokens = tokens
         };
         payload.Errors.AddRange(errors);
 

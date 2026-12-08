@@ -27,12 +27,12 @@ namespace Stateflows.Common.Entities.Classes
         public Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, object> headers = null)
             => Behavior.RequestAsync(request, headers);
 
-        [Obsolete("Use WatchStatusAsync instead.")]
+        [Obsolete("Use WatchAsync instead.")]
         public Task<IEnumerable<TNotification>> GetNotificationsAsync<TNotification>(
             DateTime? lastNotificationsCheck = null)
             => Behavior.GetNotificationsAsync<TNotification>(lastNotificationsCheck);
         
-        [Obsolete("Use WatchStatusAsync instead.")]
+        [Obsolete("Use WatchAsync instead.")]
         public Task<IEnumerable<EventHolder>> GetNotificationsAsync(string[] notificationNames,
             DateTime? lastNotificationsCheck = null)
             => Behavior.GetNotificationsAsync(notificationNames, lastNotificationsCheck);
@@ -42,6 +42,9 @@ namespace Stateflows.Common.Entities.Classes
 
         public Task<IWatcher> WatchAsync(string[] notificationNames, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
             => Behavior.WatchAsync(notificationNames, asyncHandler, replayNotificationsSince);
+
+        public Task<IWatcher> WatchAsync(NotificationWatch[] notifications, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
+            => Behavior.WatchAsync(notifications, asyncHandler, replayNotificationsSince);
 
         public void Dispose()
         {

@@ -41,3 +41,12 @@ internal class ResponseBody<TResponse>(RequestResult<TResponse> result, IEnumera
     public bool ShouldSerializeResponse()
         => includeDefaultResponse && result.HasResponse || !EqualityComparer<TResponse>.Default.Equals(Response, default);
 }
+
+internal sealed class ActivityInputResponseBody(SendResult result, IEnumerable<EventHolder> notifications,
+    IEnumerable<TokenHolder> tokens, IEnumerable<HateoasLink> links, IDictionary<string, object> metadata)
+    : ResponseBody(result, notifications, links, metadata)
+{
+    public IEnumerable<TokenHolder> Tokens { get; } = tokens;
+
+    public bool ShouldSerializeTokens() => Tokens.Any();
+}

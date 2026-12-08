@@ -190,14 +190,14 @@ test("pointer controls, stop during admission, and ended-stream recovery use ind
   await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.6);
   await expect.poll(() => tiles.length).toBeGreaterThan(0);
   await stop(page);
-  await page.route("**/output/tileResult?stream=true", route => route.fulfill({
+  await page.route("**/notifications?names=*&stream=true", route => route.fulfill({
     status: 200, contentType: "text/event-stream", body: ": stream ended\n\n",
   }));
   await page.locator("#restart").click();
   await expect(page.locator("#connection")).toHaveText("Session interrupted");
   await expect(page.locator("#pause")).toBeDisabled();
   await expect(page.locator("#status")).toContainText(/stream/i);
-  await page.unroute("**/output/tileResult?stream=true");
+  await page.unroute("**/notifications?names=*&stream=true");
   await expect(page.locator("#restart")).toBeEnabled({ timeout: 60000 });
   await page.locator("#restart").click();
   await expect(page.locator("#connection")).toHaveText("Streaming");

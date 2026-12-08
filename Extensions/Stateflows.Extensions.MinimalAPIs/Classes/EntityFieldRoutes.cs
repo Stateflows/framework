@@ -16,10 +16,82 @@ namespace Stateflows.Extensions.MinimalAPIs;
 internal sealed class EntityFieldRoutes(Type template, string rootName, StructuredFieldDefinition? structured,
     CollectionFieldDefinition? collection, FieldAccess structuredAccess, CollectionFieldAccess collectionAccess)
 {
+    internal string RootName => rootName;
     internal sealed record Part(string Name, Type? KeyType, bool IsKey);
     internal sealed record Endpoint(string Method, Type Type, string Route, IReadOnlyList<Part> Parts,
         IReadOnlyList<IAuthorizeData> Authorization)
     {
+        internal bool TryGetLiteralRoute(string fieldPath, out string route, out List<string> keys)
+        {
+            route = "";
+            keys = [];
+            var position = 0;
+            foreach (var part in Parts)
+            {
+                if (!part.IsKey)
+                {
+                    if (position != 0 && (position >= fieldPath.Length || fieldPath[position++] != '.'))
+                        return false;
+                    if (!fieldPath.AsSpan(position).StartsWith(part.Name.AsSpan(), StringComparison.Ordinal))
+                        return false;
+                    position += part.Name.Length;
+                    route += "/" + part.Name.ToCamelCase();
+                    continue;
+                }
+
+                if (position >= fieldPath.Length || fieldPath[position++] != '[' || position == fieldPath.Length)
+                    return false;
+                var quoted = fieldPath[position] == '\'';
+                var value = new System.Text.StringBuilder();
+                if (quoted)
+                {
+                    position++;
+                    var closed = false;
+                    while (position < fieldPath.Length)
+                    {
+                        var c = fieldPath[position++];
+                        if (c == '\'') { closed = true; break; }
+                        if (c == '\\')
+                        {
+                            if (position == fieldPath.Length || fieldPath[position] is not ('\\' or '\''))
+                                return false;
+                            c = fieldPath[position++];
+                        }
+                        value.Append(c);
+                    }
+                    if (!closed) return false;
+                }
+                else
+                {
+                    while (position < fieldPath.Length && fieldPath[position] != ']')
+                        value.Append(fieldPath[position++]);
+                }
+                if (position >= fieldPath.Length || fieldPath[position++] != ']' ||
+                    !TryFormatKey(part.KeyType, value.ToString(), out var formatted) ||
+                    formatted.StartsWith("'", StringComparison.Ordinal) != quoted)
+                    return false;
+                keys.Add(value.ToString());
+                var escaped = Uri.EscapeDataString(value.ToString()).Replace("%2F", "%252F", StringComparison.OrdinalIgnoreCase);
+                route += "/" + Uri.UnescapeDataString(escaped).Replace("{", "{{").Replace("}", "}}");
+            }
+            return position == fieldPath.Length;
+        }
+
+        internal bool MatchesLiteralKeys(HttpContext context, IReadOnlyList<string> keys)
+        {
+            var rawTarget = context.Features.Get<IHttpRequestFeature>()?.RawTarget;
+            if (rawTarget == null) return false;
+            var segments = rawTarget.Split('?', 2)[0].TrimEnd('/').Split('/');
+            var offset = segments.Length - Parts.Count;
+            if (offset < 0) return false;
+            var keyIndex = 0;
+            for (var index = 0; index < Parts.Count; index++)
+                if (Parts[index].IsKey &&
+                    !string.Equals(Uri.UnescapeDataString(segments[offset + index]), keys[keyIndex++], StringComparison.Ordinal))
+                    return false;
+            return true;
+        }
+
         internal string? GetFieldPath(HttpContext context, RoutePattern pattern)
         {
             var rawTarget = context.Features.Get<IHttpRequestFeature>()?.RawTarget;

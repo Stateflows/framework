@@ -47,19 +47,28 @@ internal sealed class PayloadOpenApi(IReadOnlyDictionary<Type, Action<Validation
             _ => fieldType.ToString()
         };
 
-    public async Task ApplyAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context, PayloadDefinition definition, CancellationToken cancellationToken)
+    public async Task ApplyAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context, PayloadDefinition definition, CancellationToken cancellationToken,
+        bool activityInput = false)
     {
         operation.Summary ??= $"Sends '{definition.Name}' {(definition.IsRequest ? "request" : "event")}";
 
         operation.RequestBody = new OpenApiRequestBody
         {
             Required = definition.Fields.Values.Any(IsRequired),
-            Description = $"Envelope containing '{definition.Name}' event fields and optional list of requested notifications",
+            Description = $"Envelope containing '{definition.Name}' event fields and optional notification" +
+                          (activityInput ? " and output token selections" : " selections"),
             Content = new Dictionary<string, OpenApiMediaType>
             {
                 ["application/json"] = new() { Schema = CreateRequestEnvelopeSchema(definition) }
             }
         };
+        if (activityInput && operation.RequestBody.Content["application/json"].Schema is OpenApiSchema requestSchema)
+            requestSchema.Properties!["requestedTokens"] = new OpenApiSchema
+            {
+                Type = JsonSchemaType.Array | JsonSchemaType.Null,
+                Items = new OpenApiSchema { Type = JsonSchemaType.String },
+                Description = "Exact Stateflows names of output tokens to return."
+            };
 
         IOpenApiSchema? responseSchema = null;
         if (definition.ResponseType != null)
@@ -100,39 +109,68 @@ internal sealed class PayloadOpenApi(IReadOnlyDictionary<Type, Action<Validation
                     Schema = new OpenApiSchema
                     {
                         Type = JsonSchemaType.String,
-                        Description = "Server-sent events stream of requested notifications (when 'stream=true')"
+                        Description = activityInput
+                            ? "Server-sent events containing requested notifications and output token envelopes (when 'stream=true')."
+                            : "Server-sent events stream of requested notifications (when 'stream=true')"
                     }
                 };
             }
 
+            if (activityInput && response.Content["application/json"].Schema is OpenApiSchema envelope)
+                AddTokenResponseSchema(envelope);
             operation.Responses[statusCode.ToString(CultureInfo.InvariantCulture)] = response;
         }
+        if (activityInput)
+            DescribeActivityInput(operation);
     }
 
-    public Task ApplyOutputPinAsync(OpenApiOperation operation, OpenApiOperationTransformerContext context,
-        PayloadDefinition definition, CancellationToken cancellationToken)
+    internal static void ApplyTypedActivityInput(OpenApiOperation operation)
     {
-        operation.Summary ??= $"Receives '{definition.Name}' output token";
-        operation.RequestBody = null;
         operation.Responses ??= new OpenApiResponses();
+        var schema = CreateResponseEnvelopeSchema(null, includeValidation: false);
+        AddTokenResponseSchema(schema);
         operation.Responses["200"] = new OpenApiResponse
         {
-            Description = $"Next '{definition.Name}' output token",
+            Description = "Input processed.",
             Content = new Dictionary<string, OpenApiMediaType>
             {
-                ["application/json"] = new() { Schema = CreateEventSchema(definition) },
+                ["application/json"] = new() { Schema = schema },
                 ["text/event-stream"] = new()
                 {
                     Schema = new OpenApiSchema
                     {
                         Type = JsonSchemaType.String,
-                        Description = "Server-sent events stream of matching payload output tokens (when 'stream=true')"
+                        Description = "Server-sent events containing requested notifications and output token envelopes."
                     }
                 }
             }
         };
-        return Task.CompletedTask;
+        DescribeActivityInput(operation);
     }
+
+    private static void DescribeActivityInput(OpenApiOperation operation)
+        => operation.Description = (operation.Description == null ? "" : operation.Description + "\n\n") +
+            "Select output tokens by exact Stateflows name using requestedTokens, and notifications using requestedNotifications. " +
+            "stream=true returns SSE events and stays open; processing failures are emitted as error events. " +
+            "dispatchOnly and sendAsStream ignore both selections.";
+
+    private static void AddTokenResponseSchema(OpenApiSchema envelope)
+        => envelope.Properties!["tokens"] = new OpenApiSchema
+        {
+            Type = JsonSchemaType.Array,
+            Description = "Selected output token envelopes; omitted when empty.",
+            Items = new OpenApiSchema
+            {
+                Type = JsonSchemaType.Object,
+                Properties = new Dictionary<string, IOpenApiSchema>
+                {
+                    ["id"] = new OpenApiSchema { Type = JsonSchemaType.String, Format = "uuid" },
+                    ["name"] = new OpenApiSchema { Type = JsonSchemaType.String },
+                    ["isStreamed"] = new OpenApiSchema { Type = JsonSchemaType.Boolean },
+                    ["payload"] = new OpenApiSchema()
+                }
+            }
+        };
 
     internal OpenApiSchema CreateRequestEnvelopeSchema(PayloadDefinition definition)
     {
@@ -142,12 +180,7 @@ internal sealed class PayloadOpenApi(IReadOnlyDictionary<Type, Action<Validation
             Properties = new Dictionary<string, IOpenApiSchema>
             {
                 ["event"] = CreateEventSchema(definition),
-                ["requestedNotifications"] = new OpenApiSchema
-                {
-                    Type = JsonSchemaType.Array | JsonSchemaType.Null,
-                    Items = new OpenApiSchema { Type = JsonSchemaType.String },
-                    Description = "Names of notifications to be collected while processing the event"
-                }
+                ["requestedNotifications"] = RequestedNotificationsSchema()
             }
         };
 
@@ -157,6 +190,40 @@ internal sealed class PayloadOpenApi(IReadOnlyDictionary<Type, Action<Validation
         }
 
         return schema;
+    }
+
+    internal static OpenApiSchema RequestedNotificationsSchema() => new()
+    {
+        Type = JsonSchemaType.Array | JsonSchemaType.Null,
+        Description = "Notification names or objects containing a name and topic pattern.",
+        Items = new OpenApiSchema
+        {
+            OneOf =
+            [
+                new OpenApiSchema { Type = JsonSchemaType.String },
+                new OpenApiSchema
+                {
+                    Type = JsonSchemaType.Object,
+                    Required = new HashSet<string> { "name" },
+                    Properties = new Dictionary<string, IOpenApiSchema>
+                    {
+                        ["name"] = new OpenApiSchema { Type = JsonSchemaType.String },
+                        ["topic"] = new OpenApiSchema { Type = JsonSchemaType.String, Description = "Topic pattern; defaults to *." }
+                    }
+                }
+            ]
+        }
+    };
+
+    internal static void ApplyRequestedNotificationsSchema(OpenApiOperation operation)
+    {
+        if (operation.RequestBody?.Content == null) return;
+        foreach (var media in operation.RequestBody.Content.Values)
+        {
+            var schema = media.Schema is OpenApiSchemaReference reference ? reference.Target : media.Schema as OpenApiSchema;
+            if (schema?.Properties?.ContainsKey("requestedNotifications") == true)
+                schema.Properties["requestedNotifications"] = RequestedNotificationsSchema();
+        }
     }
 
     internal OpenApiSchema CreateEventSchema(PayloadDefinition definition)

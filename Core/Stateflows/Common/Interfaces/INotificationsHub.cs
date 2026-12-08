@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 
@@ -31,6 +32,12 @@ namespace Stateflows.Common.Interfaces
         /// <param name="lastNotificationCheck">An optional lower time bound.</param>
         /// <returns>The matching notification envelopes.</returns>
         Task<IEnumerable<EventHolder>> GetNotificationsAsync(BehaviorId behaviorId, string[] notificationNames, DateTime? lastNotificationCheck = null);
+
+        /// <summary>Retrieves replay notifications for name and topic selections.</summary>
+        Task<IEnumerable<EventHolder>> GetTopicNotificationsAsync(BehaviorId behaviorId, NotificationWatch[] watches, DateTime? lastNotificationCheck = null)
+            => watches.All(watch => watch.TopicPattern == "*")
+                ? GetNotificationsAsync(behaviorId, watches.Select(watch => watch.Name).Distinct().ToArray(), lastNotificationCheck)
+                : throw new NotSupportedException("This notification hub does not support topic-aware replay.");
         
         /// <summary>Retrieves notifications for a behavior by payload type.</summary>
         /// <typeparam name="TNotification">The notification payload type.</typeparam>

@@ -20,7 +20,8 @@ namespace Stateflows.Extensions.MinimalAPIs;
 internal static class RequestBodyExtensions
 {
     internal static async Task<IResult> DispatchEndpointAsync<TEvent>(this IBehavior behavior, TEvent @event,
-        HttpContext context, bool stream, bool implicitInitialization = true, bool sendAsStream = false)
+        HttpContext context, bool stream, bool implicitInitialization = true, bool sendAsStream = false,
+        BehaviorId? ownerId = null)
     {
         SendResult result;
         if (EqualityComparer<TEvent>.Default.Equals(@event, default))
@@ -28,13 +29,19 @@ internal static class RequestBodyExtensions
         else
         {
             var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: !implicitInitialization);
+            if (ownerId.HasValue)
+            {
+                headers.Remove(EventHeaderNames.BehaviorVersion);
+                headers.Remove(EventHeaderNames.EndpointDefinitionVersions);
+                headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding { OwnerId = ownerId.Value, ParentId = ownerId.Value };
+            }
             headers[EventHeaderNames.HttpContext] = new HttpContextHeader { Context = context };
             if (sendAsStream)
                 headers[EventHeaderNames.Stream] = true;
             result = await behavior.DispatchAsync(@event, headers);
         }
 
-        return result.ToDispatchResult(behavior.Id, stream);
+        return result.ToDispatchResult(ownerId ?? behavior.Id, stream);
     }
 
     internal static async Task<BehaviorInfo> GetBehaviorInfo(this IBehavior behavior, HttpContext context)
@@ -308,24 +315,21 @@ internal static class RequestBodyExtensions
         }
     }
 
-    private static void MergeNotificationNames(string[] watchedNotificationTypes, RequestBody payload)
+    internal static void MergeNotificationNames(string[] watchedNotificationTypes, RequestBody payload)
     {
         if (watchedNotificationTypes.Any())
         {
-            payload.RequestedNotifications = (
-                payload.RequestedNotifications != null
-                    ? [
-                        ..payload.RequestedNotifications,
-                        ..watchedNotificationTypes
-                    ]
-                    : watchedNotificationTypes
-            )
+            payload.RequestedNotifications = (payload.RequestedNotifications ?? [])
+                .Concat(watchedNotificationTypes.Select(name => new RequestedNotification(name)))
                 .Distinct()
                 .ToArray();
         }
     }
 
-    private static string[] GetWatchedNotificationTypes(Type eventType)
+    internal static NotificationWatch[] ToNotificationWatches(this IEnumerable<RequestedNotification>? notifications)
+        => notifications?.Select(notification => new NotificationWatch(notification.Name, notification.Topic)).ToArray() ?? [];
+
+    internal static string[] GetWatchedNotificationTypes(Type eventType)
     {
         var notificationWatchType = typeof(NotificationWatchAttribute<>);
         var watchedNotificationTypes = eventType
@@ -594,7 +598,7 @@ internal static class RequestBodyExtensions
     {
         httpContext.Response.Headers.Append(HeaderNames.ContentType, "text/event-stream");
 
-        var notificationNames = payload.RequestedNotifications?.Where(name => !string.IsNullOrEmpty(name)).Distinct().ToArray() ?? [];
+        var notificationNames = payload.RequestedNotifications.ToNotificationWatches();
         
         await using var watcher = notificationNames.Length > 0
             ? await behavior.WatchAsync(notificationNames, eventHolder => httpContext.WriteEventAsync(eventHolder))
@@ -614,10 +618,11 @@ internal static class RequestBodyExtensions
     }
 
     internal static async Task<IResult?> SendEndpointAsync<TEvent>(this RequestBody payload, string method, string path, TEvent @event, IBehavior behavior,
-        bool implicitInitialization, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks, HttpContext context)
+        bool implicitInitialization, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks, HttpContext context,
+        IBehavior? owner = null)
     {
         var notifications = new ConcurrentQueue<EventHolder>();
-        var notificationNames = payload.RequestedNotifications?.Where(n => !string.IsNullOrEmpty(n)).ToArray() ?? [];
+        var notificationNames = payload.RequestedNotifications.ToNotificationWatches();
         await using var watcher = notificationNames.Any()
             ? await behavior.WatchAsync(
                 notificationNames,
@@ -632,15 +637,21 @@ internal static class RequestBodyExtensions
                 new EventValidation(false, [new ValidationResult("Event not provided")])
             );
 
-            var behaviorInfo = await behavior.GetBehaviorInfo(context);
+            var behaviorInfo = await (owner ?? behavior).GetBehaviorInfo(context);
             return result.ToResult(method ?? "[no method]", path ?? "[no path]", [], behaviorInfo, customHateoasLinks);
         }
         else
         {
             var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: !implicitInitialization);
+            if (owner != null)
+            {
+                headers.Remove(EventHeaderNames.BehaviorVersion);
+                headers.Remove(EventHeaderNames.EndpointDefinitionVersions);
+                headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding { OwnerId = owner.Id, ParentId = owner.Id };
+            }
             headers[EventHeaderNames.HttpContext] = new HttpContextHeader() { Context = context };
             var result = await behavior.SendAsync(@event, headers);
-            var behaviorInfo = await behavior.GetBehaviorInfo(context);
+            var behaviorInfo = await (owner ?? behavior).GetBehaviorInfo(context);
             
             if (watcher != null)
                 await watcher.WaitForDeliveryAsync().WaitAsync(context.RequestAborted);
@@ -651,11 +662,11 @@ internal static class RequestBodyExtensions
 
     internal static async Task<IResult> RequestEndpointAsync<TRequest, TResponse>(this RequestBody payload, string method, string path, TRequest request, IBehavior behavior,
         bool implicitInitialization, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks, HttpContext context,
-        bool includeDefaultResponse = false, bool allowDefaultRequest = false)
+        bool includeDefaultResponse = false, bool allowDefaultRequest = false, IBehavior? owner = null)
         where TRequest : IRequest<TResponse>
     {
         var notifications = new ConcurrentQueue<EventHolder>();
-        var notificationNames = payload.RequestedNotifications?.Where(n => !string.IsNullOrEmpty(n)).ToArray() ?? [];
+        var notificationNames = payload.RequestedNotifications.ToNotificationWatches();
         await using var watcher = notificationNames.Any()
             ? await behavior.WatchAsync(
                 notificationNames,
@@ -670,16 +681,22 @@ internal static class RequestBodyExtensions
                 new EventValidation(false, [new ValidationResult("Event not provided")])
             );
 
-            var behaviorInfo = await behavior.GetBehaviorInfo(context);
+            var behaviorInfo = await (owner ?? behavior).GetBehaviorInfo(context);
 
             return result.ToResult(method ?? "[no method]", path ?? "[no path]", [], behaviorInfo, customHateoasLinks);
         }
         else
         {
             var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: !implicitInitialization);
+            if (owner != null)
+            {
+                headers.Remove(EventHeaderNames.BehaviorVersion);
+                headers.Remove(EventHeaderNames.EndpointDefinitionVersions);
+                headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding { OwnerId = owner.Id, ParentId = owner.Id };
+            }
             headers[EventHeaderNames.HttpContext] = new HttpContextHeader() { Context = context };
             var requestResult = await behavior.RequestAsync(request, headers);
-            var behaviorInfo = await behavior.GetBehaviorInfo(context);
+            var behaviorInfo = await (owner ?? behavior).GetBehaviorInfo(context);
 
             if (watcher != null)
                 await watcher.WaitForDeliveryAsync().WaitAsync(context.RequestAborted);

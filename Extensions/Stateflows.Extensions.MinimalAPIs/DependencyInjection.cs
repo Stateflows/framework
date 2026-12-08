@@ -25,15 +25,17 @@ namespace Stateflows.Extensions.MinimalAPIs;
 /// <remarks>See <see href="https://github.com/Stateflows/framework/wiki/6.4.-Minimal-APIs"/>.</remarks>
 public static class DependencyInjection
 {
-    /// <summary>Enables version dispatch for behavior endpoints sharing an HTTP method and path, and combines their OpenAPI contracts.</summary>
+    /// <summary>Enables version dispatch and embedded entity scope selection for behavior endpoints, and combines versioned OpenAPI contracts.</summary>
     /// <remarks>
     /// Register before building the application. Each version retains its own binding, authorization, middleware metadata and endpoint filters.
+    /// This registration is required to expose embedded entity endpoints.
     /// Resolve the request's tenant before routing. OpenAPI uses oneOf for distinct version-specific contracts, which must be mutually exclusive.
     /// </remarks>
     public static IServiceCollection AddStateflowsMinimalAPIs(this IServiceCollection services)
     {
         services.TryAddSingleton<BehaviorVersionDispatchRegistration>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<MatcherPolicy, BehaviorVersionMatcherPolicy>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<MatcherPolicy, EmbeddedEndpointMatcherPolicy>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IConfigureOptions<OpenApiOptions>, BehaviorVersionDispatchOpenApiOptions>());
         return services;
     }
@@ -144,7 +146,8 @@ public static class DependencyInjection
     /// Endpoint conventions, including authorization, must be configured for the application's needs.
     /// Compatible version-specific routes are shared. With AddStateflowsMinimalAPIs service registration,
     /// different pipelines on the same method/path dispatch by instance version before binding and middleware.
-    /// Overlapping definitions within one version still fail mapping. Instance-list routes cannot dispatch by instance version.
+    /// Overlapping definitions within one version still fail mapping, except for the same embedded entity operation exposed in different scopes.
+    /// Instance-list routes cannot dispatch by instance version.
     /// Before executing a version-specific endpoint, the instance's definition version is checked and a
     /// mismatch returns 404. Non-dispatched routes use endpoint filters, so binding may fail before their check.
     /// Version checks are not atomic with a concurrent reset. HATEOAS links are filtered by the instance's definition version.
@@ -202,10 +205,20 @@ public static class DependencyInjection
             ? string.Empty
             : $"/{minimalAPIsBuilder.ApiRoutePrefix}";
 
+        EntityVisitor? entityVisitor = null;
+        if (builder.ServiceProvider.GetService<IEntitiesRegister>() is { } entities)
+        {
+            entityVisitor = new EntityVisitor(root, interceptor,
+                builder.ServiceProvider.GetRequiredService<ITypeMapper>(),
+                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>(), apiRoutePrefix);
+            entities.VisitEntitiesAsync(entityVisitor).GetAwaiter().GetResult();
+        }
+        var embeddedEndpoints = new EmbeddedEndpointRegistry(entityVisitor);
+
         RegisterActionsApi(builder, interceptor, root, apiRoutePrefix);
-        RegisterActivitiesApi(builder, interceptor, root, apiRoutePrefix);
-        RegisterStateMachinesApi(builder, interceptor, root, apiRoutePrefix);
-        RegisterEntitiesApi(builder, interceptor, root, apiRoutePrefix);
+        RegisterActivitiesApi(builder, interceptor, root, apiRoutePrefix, embeddedEndpoints);
+        RegisterStateMachinesApi(builder, interceptor, root, apiRoutePrefix, embeddedEndpoints);
+        RegisterEntitiesApi(builder, interceptor, root, entityVisitor);
     }
 
     private static IResult GetClasses(IBehaviorClassesProvider provider, Interceptor interceptor, string? behaviorType = null)
@@ -265,7 +278,7 @@ public static class DependencyInjection
     }
 
     private static void RegisterActivitiesApi(IEndpointRouteBuilder builder, Interceptor interceptor,
-        IEndpointRouteBuilder root, string apiRoutePrefix)
+        IEndpointRouteBuilder root, string apiRoutePrefix, EmbeddedEndpointRegistry embeddedEndpoints)
     {
         var activitiesRegister = builder.ServiceProvider.GetService<IActivitiesRegister>();
         if (activitiesRegister != null)
@@ -310,7 +323,8 @@ public static class DependencyInjection
                 interceptor,
                 builder.ServiceProvider.GetRequiredService<ITypeMapper>(),
                 builder.ServiceProvider.GetRequiredService<IPayloadsRegister>(),
-                apiRoutePrefix
+                apiRoutePrefix,
+                embeddedEndpoints
             );
 
             activitiesRegister.VisitActivitiesAsync(visitor).GetAwaiter().GetResult();
@@ -372,7 +386,7 @@ public static class DependencyInjection
     }
 
     private static void RegisterStateMachinesApi(IEndpointRouteBuilder builder, Interceptor interceptor,
-        IEndpointRouteBuilder root, string apiRoutePrefix)
+        IEndpointRouteBuilder root, string apiRoutePrefix, EmbeddedEndpointRegistry embeddedEndpoints)
     {
         var stateMachinesRegister = builder.ServiceProvider.GetService<IStateMachinesRegister>();
         if (stateMachinesRegister != null)
@@ -416,7 +430,8 @@ public static class DependencyInjection
                 root,
                 interceptor,
                 builder.ServiceProvider.GetRequiredService<ITypeMapper>(),
-                apiRoutePrefix
+                apiRoutePrefix,
+                embeddedEndpoints
             );
             
             stateMachinesRegister.VisitStateMachinesAsync(visitor).GetAwaiter().GetResult();
@@ -429,10 +444,9 @@ public static class DependencyInjection
     }
 
     private static void RegisterEntitiesApi(IEndpointRouteBuilder builder, Interceptor interceptor,
-        IEndpointRouteBuilder root, string apiRoutePrefix)
+        IEndpointRouteBuilder root, EntityVisitor? visitor)
     {
-        var entitiesRegister = builder.ServiceProvider.GetService<IEntitiesRegister>();
-        if (entitiesRegister == null)
+        if (visitor == null)
         {
             return;
         }
@@ -473,10 +487,6 @@ public static class DependencyInjection
             interceptor.AfterGetInstancesEndpointDefinition(EntityClass.Type, instancesMethod, instancesRoute, endpointRouteBuilder);
         }
 
-        var visitor = new EntityVisitor(root, interceptor,
-                builder.ServiceProvider.GetRequiredService<ITypeMapper>(),
-                builder.ServiceProvider.GetRequiredService<IPayloadsRegister>(), apiRoutePrefix);
-        entitiesRegister.VisitEntitiesAsync(visitor).GetAwaiter().GetResult();
         visitor.RegisterEndpoints();
     }
 }

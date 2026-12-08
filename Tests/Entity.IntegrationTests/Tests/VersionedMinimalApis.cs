@@ -1157,7 +1157,6 @@ public class VersionedMinimalApis
                      ("stateMachines", "machine", "/old-state", "get", new[] { 1 }),
                      ("activities", "activity", "/{instance}/status", "get", new[] { 1, 2 }),
                      ("activities", "activity", "/{instance}/input/int32", "post", new[] { 1 }),
-                     ("activities", "activity", "/{instance}/output/string", "get", new[] { 2 }),
                      ("activities", "activity", "/input/boolean", "post", new[] { 1, 2 }),
                      ("activities", "activity", "/input/oldPin", "post", new[] { 1 }),
                      ("activities", "activity", "/{instance}/input/sharedPin", "post", new[] { 1, 2 }),

@@ -17,9 +17,11 @@ internal class StateMachineVisitor(
     IEndpointRouteBuilder routeBuilder,
     Interceptor interceptor,
     ITypeMapper typeMapper,
-    string apiRoutePrefix
+    string apiRoutePrefix,
+    EmbeddedEndpointRegistry embeddedEndpoints
 ) : StateMachines.StateMachineVisitor, IBehaviorClassVisitor, ITypeVisitor
 {
+    public EmbeddedEndpointRegistry EmbeddedEndpoints => embeddedEndpoints;
     public IEndpointRouteBuilder RouteBuilder => routeBuilder;
     public Interceptor Interceptor => interceptor;
     private bool hasInitializers;

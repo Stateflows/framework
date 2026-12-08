@@ -73,17 +73,17 @@ threshold `-1000000..1000000`, and delay `0..5000ms`. Invalid settings return `4
 before execution and leave the previous configuration unchanged.
 Input batches must contain `1..64` samples; empty/oversized batches return `400`.
 
-## 1. Watch output before submitting input
+## 1. Watch notifications before submitting streamed input
 
 The generated routes are:
 
 | Method and suffix after `/stateflows/activities/Telemetry/{instance}` | Meaning |
 |---|---|
 | `POST /input/sensorSample?sendAsStream=true` | Admit streamed samples; returns `202 Accepted`. |
-| `POST /input/sensorSample` | Ordinary serialized input; waits for processing. |
-| `GET /output/processedReading?stream=true` | Stream calibrated readings over SSE. |
-| `GET /output/telemetryAlert?stream=true` | Stream alerts over SSE. |
-| `GET /output/rejectedSample?stream=true` | Stream domain-validation rejections over SSE. |
+| `POST /input/sensorSample` | Ordinary serialized input; waits for processing and returns selected output tokens. |
+| `GET /notifications?names=ProcessedReading&stream=true` | Stream published readings over SSE. |
+| `GET /notifications?names=TelemetryAlert&stream=true` | Stream published alerts over SSE. |
+| `GET /notifications?names=RejectedSample&stream=true` | Stream published rejections over SSE. |
 | `POST /configureTelemetry` | Ordinary serialized event replacing settings. |
 | `POST /checkpoint` | Standalone firing-boundary checkpoint; does not initialize a cold instance. |
 | `POST /finalize?mode=Immediate` | Finalize and cancel executing work immediately. |
@@ -96,20 +96,22 @@ depends on the Scalar client version. For reliable live viewing, open separate
 PowerShell terminals:
 
 ```powershell
-curl.exe -N "http://localhost:5156/stateflows/activities/Telemetry/demo/output/processedReading?stream=true"
-curl.exe -N "http://localhost:5156/stateflows/activities/Telemetry/demo/output/telemetryAlert?stream=true"
-curl.exe -N "http://localhost:5156/stateflows/activities/Telemetry/demo/output/rejectedSample?stream=true"
+curl.exe -N "http://localhost:5156/stateflows/activities/Telemetry/demo/notifications?names=ProcessedReading&stream=true"
+curl.exe -N "http://localhost:5156/stateflows/activities/Telemetry/demo/notifications?names=TelemetryAlert&stream=true"
+curl.exe -N "http://localhost:5156/stateflows/activities/Telemetry/demo/notifications?names=RejectedSample&stream=true"
 ```
 
 Run one command per terminal. Each GET installs an independent future-only watch
 and stays open. It does not initialize or execute the Activity. Establish the
 connections before submitting input; output is not replayed on reconnect.
 
-SSE `data` is a `TokensOutput<TToken>` notification envelope, not a bare sample:
-read payloads from `payload.tokens[].payload`. A notification may contain multiple
-tokens. Without `stream=true`, the output GET waits for one future notification
-and returns `{"tokens":[...]}`; it does not query historical output. A one-shot watch
-must be issued on another connection before the input that produces its result.
+The actions explicitly publish each reading, alert, and rejection as a notification.
+SSE `data` is a notification envelope whose `payload` contains the reading, alert,
+or rejection. For ordinary input, add `requestedTokens` with output token names to
+the request body to receive token envelopes in its `tokens` array. Use `stream=true`
+on that input POST for one SSE event per selected token. `sendAsStream=true` instead
+returns immediately and ignores requested tokens and notifications; use the notification
+watches above for its results.
 
 ## 2. Admit samples and steer them
 

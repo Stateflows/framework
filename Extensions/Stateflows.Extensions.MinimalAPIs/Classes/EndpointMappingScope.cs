@@ -46,19 +46,20 @@ internal static class VersionedEndpointMapping
 {
     internal sealed record Registration(
         object Identity, string Description, string[] Methods, HashSet<int> Versions, Action<IEndpointConventionBuilder>[] Configurators,
-        BehaviorClass BehaviorClass, bool IsInstanceList);
+        BehaviorClass BehaviorClass, bool IsInstanceList, EmbeddedEndpointDispatchGroup? EmbeddedGroup);
 
     private static readonly ConditionalWeakTable<IEndpointRouteBuilder, Dictionary<string, BehaviorVersionDispatchGroup>> Registrations = new();
 
     public static RouteHandlerBuilder MapBehaviorMethods(
-        this IEndpointRouteBuilder routes, string pattern, IEnumerable<string> httpMethods, Delegate handler, Delegate? customHandler = null)
+        this IEndpointRouteBuilder routes, string pattern, IEnumerable<string> httpMethods, Delegate handler, Delegate? customHandler = null,
+        object? identityOverride = null, EmbeddedEndpointDispatchBranch? embeddedBranch = null)
     {
         if (EndpointMappingScope.Current is not { } scope)
-            return routes.MapMethods(pattern, httpMethods, handler);
+            return ConfigureNotificationSchema(routes.MapMethods(pattern, httpMethods, handler), handler);
         if (scope.Disabled)
             return new RouteHandlerBuilder([]);
 
-        object identity = customHandler == null ? scope.Identity : (scope.Identity, customHandler);
+        object identity = identityOverride ?? (customHandler == null ? scope.Identity : (scope.Identity, customHandler));
         var methods = httpMethods.Select(method => method.ToUpperInvariant()).Distinct().Order().ToArray();
         var registrations = Registrations.GetValue(scope.Root, _ => new(StringComparer.OrdinalIgnoreCase));
         if (!registrations.TryGetValue(pattern, out var group))
@@ -70,7 +71,8 @@ internal static class VersionedEndpointMapping
             existing.Methods.SequenceEqual(methods) && existing.Configurators.SequenceEqual(scope.Configurators));
         foreach (var existing in overlapping)
         {
-            if ((existing.Versions.Contains(scope.Version) && !ReferenceEquals(existing, compatible)) ||
+            if ((existing.Versions.Contains(scope.Version) && !ReferenceEquals(existing, compatible) &&
+                 (embeddedBranch == null || !ReferenceEquals(existing.EmbeddedGroup, embeddedBranch.Group))) ||
                 existing.BehaviorClass != scope.BehaviorClass ||
                 existing.IsInstanceList != scope.IsInstanceList)
                 throw new InvalidOperationException(
@@ -95,14 +97,16 @@ internal static class VersionedEndpointMapping
 
         var versions = new HashSet<int> { scope.Version };
         var registration = new Registration(identity, scope.Description ?? pattern, methods, versions, scope.Configurators.ToArray(),
-            scope.BehaviorClass, scope.IsInstanceList);
+            scope.BehaviorClass, scope.IsInstanceList, embeddedBranch?.Group);
         group.Registrations.Add(registration);
 
-        var endpoint = routes.MapMethods(pattern, methods, handler)
+        var endpoint = ConfigureNotificationSchema(routes.MapMethods(pattern, methods, handler), handler)
             .WithMetadata(new BehaviorVersionOpenApi.DefinitionVersions(versions),
                 new BehaviorVersionDispatchBranch(group, scope.BehaviorClass, versions, scope.IsInstanceList),
                 new HttpBehaviorVersion.DispatchOnlyEndpoint(customHandler == null &&
                     handler.Method.GetParameters().Any(parameter => parameter.Name == "dispatchOnly" && parameter.ParameterType == typeof(bool))));
+        if (embeddedBranch != null)
+            endpoint.WithMetadata(embeddedBranch);
         endpoint.AddOpenApiOperationTransformer((operation, context, cancellationToken) =>
         {
             BehaviorVersionDispatchOpenApi.Capture(operation, context, group, versions);
@@ -116,6 +120,17 @@ internal static class VersionedEndpointMapping
                         ? values : Array.Empty<int>()).Distinct().ToArray();
             AddVersionFilter(endpoint, scope.BehaviorClass, versions, scope.StreamInput, unrestrictedVersions, scope.StandardEndpoints);
         }
+        return endpoint;
+    }
+
+    private static RouteHandlerBuilder ConfigureNotificationSchema(RouteHandlerBuilder endpoint, Delegate handler)
+    {
+        if (handler.Method.GetParameters().Any(parameter => typeof(RequestBody).IsAssignableFrom(parameter.ParameterType)))
+            endpoint.AddOpenApiOperationTransformer((operation, _, _) =>
+            {
+                PayloadOpenApi.ApplyRequestedNotificationsSchema(operation);
+                return Task.CompletedTask;
+            });
         return endpoint;
     }
 

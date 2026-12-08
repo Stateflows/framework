@@ -252,6 +252,77 @@ namespace Stateflows.Common.Classes
             return watcher;
         }
 
+        public async Task<IWatcher> WatchAsync(NotificationWatch[] notifications, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
+        {
+            ArgumentNullException.ThrowIfNull(asyncHandler);
+            var selection = new NotificationWatchSelection(notifications);
+            var tenantId = await GetValidatedTenantAsync();
+            var gate = new TaskCompletionSource<EventHolder[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var replayed = new HashSet<Guid>();
+            var registration = new Registration(tenantId, notification =>
+            {
+                if (!selection.Matches(notification) || replayed.Remove(notification.Id))
+                    return Task.CompletedTask;
+                return asyncHandler(notification);
+            });
+            registration.Tail = DeliverTopicReplayAsync(gate.Task, registration, replayed, asyncHandler);
+            var watcher = new Watcher(this, () => WaitForDeliveryAsync(registration));
+            lock (handlers)
+            {
+                foreach (var name in selection.Names)
+                {
+                    if (!handlers.TryGetValue(name, out var registrations))
+                        handlers[name] = registrations = [];
+                    registrations.Add(registration);
+                }
+                handlersByWatcher.Add(watcher, registration);
+            }
+
+            try
+            {
+                tenantAccessor.CurrentTenantId = tenantId;
+                var replay = await notificationsHub.GetTopicNotificationsAsync(Id, selection.Watches, replayNotificationsSince ?? DateTime.Now);
+                lock (handlers)
+                    registration.Tail = ClearReplayAfterAsync(registration.Tail, replayed);
+                gate.SetResult(replay.ToArray());
+                return watcher;
+            }
+            catch
+            {
+                await UnwatchAsync(watcher);
+                gate.TrySetResult([]);
+                throw;
+            }
+        }
+
+        private async Task DeliverTopicReplayAsync(Task<EventHolder[]> replay, Registration registration,
+            HashSet<Guid> replayed, Func<EventHolder, Task> asyncHandler)
+        {
+            foreach (var notification in await replay)
+            {
+                replayed.Add(notification.Id);
+                try
+                {
+                    lock (handlers)
+                    {
+                        if (!registration.Active) return;
+                    }
+                    await asyncHandler(notification);
+                }
+                catch (Exception exception)
+                {
+                    logger.LogError(exception, "Notification handler failed for {BehaviorId}, notification {NotificationName}.",
+                        Id, notification.Name);
+                }
+            }
+        }
+
+        private static async Task ClearReplayAfterAsync(Task pending, HashSet<Guid> replayed)
+        {
+            await pending;
+            replayed.Clear();
+        }
+
         public Task UnwatchAsync(IWatcher watcher)
         {
             lock (handlers)

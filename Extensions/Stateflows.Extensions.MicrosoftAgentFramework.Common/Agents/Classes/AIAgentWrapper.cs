@@ -55,6 +55,9 @@ namespace Stateflows.MAF.AIAgents.Classes
         public Task<IWatcher> WatchAsync(string[] notificationNames, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificatonsSince = null)
             => Behavior.WatchAsync(notificationNames, asyncHandler, replayNotificatonsSince);
 
+        public Task<IWatcher> WatchAsync(NotificationWatch[] notifications, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
+            => Behavior.WatchAsync(notifications, asyncHandler, replayNotificationsSince);
+
         public void Dispose()
         {
             Dispose(true);

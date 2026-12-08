@@ -16,9 +16,11 @@ internal class ActivityVisitor(
     Interceptor interceptor,
     ITypeMapper typeMapper,
     IPayloadsRegister eventsRegister,
-    string apiRoutePrefix
+    string apiRoutePrefix,
+    EmbeddedEndpointRegistry embeddedEndpoints
 ) : BehaviorVisitor(routeBuilder, typeMapper), IActivityVisitor, IBehaviorClassVisitor, ITypeVisitor
 {
+    public EmbeddedEndpointRegistry EmbeddedEndpoints => embeddedEndpoints;
     public IEndpointRouteBuilder RouteBuilder => routeBuilder;
     public Interceptor Interceptor => interceptor;
     private bool hasInitializers;
@@ -33,6 +35,7 @@ internal class ActivityVisitor(
 
     private readonly Dictionary<(string Name, int Version), Dictionary<(bool Input, Type Type, string? PayloadName), System.Action<IEndpointRouteBuilder>>> pinEndpoints = new();
     private readonly HashSet<(string Name, int Version, string ElementId, TokenNamesDeclarationKind Kind)> rootPayloadPins = [];
+    private readonly Dictionary<string, HashSet<Type>> outputPinTypes = new();
 
     public Task InputPinAddedAsync<TToken>(string pinId, string activityName, int activityVersion, string? parentNodeId)
     {
@@ -44,24 +47,23 @@ internal class ActivityVisitor(
         {
             var hasDefaultInstance = HasDefaultInstance;
             pinEndpoints[(activityName, activityVersion)][(true, typeof(TToken), null)] = routes =>
-                routes.RegisterInputPinEndpoint<TToken>(interceptor, activityName, hasDefaultInstance, HateoasLinks);
+                routes.RegisterInputPinEndpoint<TToken>(interceptor, activityName, hasDefaultInstance, HateoasLinks, GetOutputPinTypes(activityName));
         }
         return Task.CompletedTask;
     }
 
     public Task OutputPinAddedAsync<TToken>(string pinId, string activityName, int activityVersion, string? parentNodeId)
     {
-        if (OwnerClass == null && parentNodeId == null && typeof(TToken) == typeof(Payload))
-        {
-            rootPayloadPins.Add((activityName, activityVersion, pinId, TokenNamesDeclarationKind.OutputPin));
-        }
-        else if (OwnerClass == null && parentNodeId == null && ActivityPinEndpoints.IsMappable<TToken>())
-        {
-            var hasDefaultInstance = HasDefaultInstance;
-            pinEndpoints[(activityName, activityVersion)][(false, typeof(TToken), null)] = routes =>
-                routes.RegisterOutputPinEndpoint<TToken>(interceptor, activityName, hasDefaultInstance, HateoasLinks);
-        }
+        if (OwnerClass == null && parentNodeId == null)
+            GetOutputPinTypes(activityName).Add(typeof(TToken));
         return Task.CompletedTask;
+    }
+
+    private HashSet<Type> GetOutputPinTypes(string activityName)
+    {
+        if (!outputPinTypes.TryGetValue(activityName, out var types))
+            outputPinTypes[activityName] = types = [];
+        return types;
     }
 
     public Task TokenNamesDeclaredAsync(string elementId, string activityName, int activityVersion,
@@ -77,9 +79,8 @@ internal class ActivityVisitor(
                 continue;
 
             var hasDefaultInstance = HasDefaultInstance;
-            var isInput = kind == TokenNamesDeclarationKind.InputPin;
-            pinEndpoints[(activityName, activityVersion)][(isInput, typeof(Payload), tokenName)] = routes =>
-                routes.RegisterPayloadPinEndpoint(interceptor, definition, activityName, isInput, hasDefaultInstance, HateoasLinks);
+            pinEndpoints[(activityName, activityVersion)][(true, typeof(Payload), tokenName)] = routes =>
+                routes.RegisterPayloadPinEndpoint(interceptor, definition, activityName, hasDefaultInstance, HateoasLinks, GetOutputPinTypes(activityName));
         }
 
         return Task.CompletedTask;
@@ -400,10 +401,10 @@ internal class ActivityVisitor(
                                 DateTime.Now - period.Value
                             );
 
-                            while (!httpContext.RequestAborted.IsCancellationRequested)
-                            {
-                                await Task.Delay(1000);
-                            }
+                            await httpContext.Response.StartAsync(httpContext.RequestAborted);
+                            await httpContext.Response.Body.FlushAsync(httpContext.RequestAborted);
+                            try { await Task.Delay(Timeout.InfiniteTimeSpan, httpContext.RequestAborted); }
+                            catch (OperationCanceledException) when (httpContext.RequestAborted.IsCancellationRequested) { }
 
                             return Results.Empty;
                         }
@@ -658,10 +659,10 @@ internal class ActivityVisitor(
                                 DateTime.Now - period.Value
                             );
 
-                            while (!httpContext.RequestAborted.IsCancellationRequested)
-                            {
-                                await Task.Delay(1000);
-                            }
+                            await httpContext.Response.StartAsync(httpContext.RequestAborted);
+                            await httpContext.Response.Body.FlushAsync(httpContext.RequestAborted);
+                            try { await Task.Delay(Timeout.InfiniteTimeSpan, httpContext.RequestAborted); }
+                            catch (OperationCanceledException) when (httpContext.RequestAborted.IsCancellationRequested) { }
 
                             return Results.Empty;
                         }

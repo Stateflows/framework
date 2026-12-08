@@ -14,6 +14,7 @@ if (!builder.Environment.IsDevelopment())
     throw new InvalidOperationException("This example is development-only and has no authentication or durable storage.");
 
 builder.Services.AddOpenApi();
+builder.Services.AddStateflowsMinimalAPIs();
 builder.Services.AddStateflows(stateflows => stateflows
     .UseFullNamesFor(TypedElements.None)
     .AddDefaultInstance(new StateMachineClass("defaultWorkflow"))
@@ -29,9 +30,25 @@ builder.Services.AddStateflows(stateflows => stateflows
             .AddInternalTransition<DescribeWorkflow>(transition => transition
                 .AddEffect(context => context.Event.Respond(new WorkflowDescription("open", context.Event.Prefix))))))
         .AddStateMachine("workflow", machine => machine
-            .AddEndpoints(endpoints => endpoints.AddGet("/about", () => Results.Ok(new { description = "Workflow custom endpoint" })))
+            .AddEntity<IProfile>()
+            .AddEndpoints(endpoints =>
+            {
+                endpoints.AddGet("/about", () => Results.Ok(new { description = "Workflow custom endpoint" }));
+                endpoints.ExposeFieldGet<IProfile, string>(nameof(IProfile.Name));
+                endpoints.ExposeFieldSet<IProfile, string>(nameof(IProfile.Name));
+                endpoints.ExposeFieldSet<IProfile, string>(nameof(IProfile.Nickname));
+                endpoints.ExposeFieldDelete<IProfile>(nameof(IProfile.Nickname));
+                endpoints.ExposeMutation<IProfile, RenameProfile>();
+                endpoints.ExposePayloadMutation<IProfile>("notice");
+                endpoints.ExposeProjection<IProfile, ProfileSummary>();
+                endpoints.ExposeQuery<IProfile, GetGreeting, string>();
+            })
             .AddInitialState("open", state => state
-                .AddEndpoints(endpoints => endpoints.AddGet("/open-only", () => Results.Ok(new { state = "open" })))
+                .AddEndpoints(endpoints =>
+                {
+                    endpoints.AddGet("/open-only", () => Results.Ok(new { state = "open" }));
+                    endpoints.ExposeFieldGet<IProfile, string>(nameof(IProfile.Nickname));
+                })
                 .AddInternalTransition<DescribeWorkflow>(transition => transition
                     .AddEffect(context => context.Event.Respond(new WorkflowDescription("open", context.Event.Prefix))))
                 .AddInternalPayloadTransition(["notice"])
@@ -45,12 +62,25 @@ builder.Services.AddStateflows(stateflows => stateflows
             .AddInputPin<Sample>(pin => pin.AddFlow<OutputPin<Sample>>())
             .AddOutputPin<Sample>())
         .AddActivity("pipeline", activity => activity
-            .AddEndpoints(endpoints => endpoints.AddGet("/about", () => Results.Ok(new { description = "Pipeline custom endpoint" })))
+            .AddEntity<IProfile>("pipelineProfile")
+            .AddEndpoints(endpoints =>
+            {
+                endpoints.AddGet("/about", () => Results.Ok(new { description = "Pipeline custom endpoint" }));
+                endpoints.ExposeFieldGet<string>("pipelineProfile", nameof(IProfile.Name));
+                endpoints.ExposeMutation<RenameProfile>("pipelineProfile");
+            })
             .AddInputPin<Sample>(pin => pin.AddFlow("transform"))
             .AddAction("transform", context =>
             {
                 foreach (var sample in context.GetTokensOfType<Sample>())
-                    context.Output(new Reading(sample.Value * 2));
+                {
+                    var reading = new Reading(sample.Value * 2);
+                    context.Output(reading);
+                    context.Behavior.Publish(reading, new Dictionary<string, object>
+                    {
+                        [EventHeaderNames.Topic] = "pipeline:readings"
+                    });
+                }
                 return Task.CompletedTask;
             }, node => node.Reentrant().AddFlow<Reading, OutputPin<Reading>>())
             .AddOutputPin<Reading>()
