@@ -290,7 +290,7 @@ public sealed class ActivityStreamingTests
                                     }
                                     else
                                     {
-                                        context.Behavior.Publish(new StreamNotice { Value = value });
+                                        context.Behavior.Publish(new StreamNotice { Value = value }, _ => { });
                                         probe.PublicationStartedFor(value).TrySetResult();
                                         if (value == 2)
                                             await probe.RegularPublicationGate.Task;

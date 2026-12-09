@@ -94,7 +94,7 @@ public sealed class StreamingRouting
             Assert.AreSame(headers, context.Headers);
             probe.Context = context;
             probe.Value = input.First();
-            behavior.Publish(new ModeNotice());
+            behavior.Publish(new ModeNotice(), _ => { });
         }
     }
 

@@ -37,8 +37,8 @@ namespace Stateflows.Activities.Engine
                     ExpectedEvents = executor.GetExpectedEventNames(),
                 };
 
-                context.Behavior.Publish(notification);
-                context.Behavior.Publish<BehaviorInfo>(notification);
+                context.Behavior.Publish(notification, _ => { });
+                context.Behavior.Publish<BehaviorInfo>(notification, _ => { });
 
                 foreach (var flowIdentifier in executor.Context.ActivatedFlows)
                 {

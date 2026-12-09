@@ -183,10 +183,13 @@ public sealed class LegacyRuntimeDeliverySemantics : StateflowsTestClass
         Assert.IsTrue(StateMachineLocator.TryLocateStateMachine(id, out var machine));
         var envelope = new EventHolder<Increment>
         {
-            Id = Guid.NewGuid(),
             Payload = new Increment(),
-            SentAt = DateTime.UtcNow,
-            TimeToLive = 300
+            Headers = new Dictionary<string, object>
+            {
+                [EventHeaderNames.EventId] = Guid.NewGuid(),
+                [EventHeaderNames.SentAt] = DateTime.UtcNow,
+                [EventHeaderNames.TimeToLive] = 300
+            }
         };
         using (machine)
         {
@@ -279,10 +282,13 @@ public sealed class LegacyRuntimeDeliverySemantics : StateflowsTestClass
             Assert.AreEqual(EventStatus.Initialized, (await machine.SendAsync(new Initialize())).Status);
             var envelope = new EventHolder<Increment>
             {
-                Id = Guid.NewGuid(),
                 Payload = new Increment(),
-                SentAt = DateTime.UtcNow.AddMinutes(-5),
-                TimeToLive = 1
+                Headers = new Dictionary<string, object>
+                {
+                    [EventHeaderNames.EventId] = Guid.NewGuid(),
+                    [EventHeaderNames.SentAt] = DateTime.UtcNow.AddMinutes(-5),
+                    [EventHeaderNames.TimeToLive] = 1
+                }
             };
             Assert.AreEqual(EventStatus.Invalid, (await envelope.SendAsync(machine)).Status);
             Assert.AreEqual(0, executions);

@@ -28,7 +28,7 @@ public sealed class LegacyRuntimeWatchIsolation
                         .AddInitialState("active", state => state.AddInternalTransition<Publish>(transition =>
                             transition.AddEffect(context =>
                             {
-                                context.Behavior.Publish(new Notice());
+                                context.Behavior.Publish(new Notice(), _ => { });
                                 return Task.CompletedTask;
                             }))))));
             })

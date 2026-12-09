@@ -23,7 +23,7 @@ public sealed class ConfigureTelemetryAction(IActivityContext activity) : IAccep
     public async Task ExecuteAsync(ConfigureTelemetry @event, CancellationToken cancellationToken)
     {
         await activity.Values.SetAsync(TelemetryValues.SettingsKey, @event);
-        activity.Publish(new TelemetryConfigured(@event));
+        activity.Publish(new TelemetryConfigured(@event), _ => { });
     }
 }
 
@@ -56,7 +56,7 @@ public sealed class ValidateSamplesAction(
             {
                 var rejected = new RejectedSample(sample?.SampleId, sample?.SensorId, reason);
                 rejectedSamples.Add(rejected);
-                activity.Publish(rejected);
+                activity.Publish(rejected, _ => { });
             }
         }
         return Task.CompletedTask;
@@ -80,7 +80,7 @@ public sealed class CalibrateSamplesAction(
                 sample.ObservedAt, DateTimeOffset.UtcNow, settings.AlertThreshold,
                 execution.ExecutionMode.ToString(), execution.ExecutionTriggerId);
             readings.Add(reading);
-            activity.Publish(reading);
+            activity.Publish(reading, _ => { });
         }
     }
 }
@@ -96,7 +96,7 @@ public sealed class DetectAlertsAction(
                 var alert = new TelemetryAlert(
                     reading.SampleId, reading.SensorId, reading.CalibratedValue, reading.AlertThreshold, reading.ObservedAt);
                 alerts.Add(alert);
-                activity.Publish(alert);
+                activity.Publish(alert, _ => { });
             }
         return Task.CompletedTask;
     }

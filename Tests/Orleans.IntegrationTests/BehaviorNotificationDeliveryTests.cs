@@ -536,8 +536,8 @@ public sealed partial class BehaviorNotificationTests
                                         .AddEffect(c =>
                                             c.Behavior.SubscribeAsync<RetainedCustomNotification>(c.Behavior.Id)))
                                     .AddInternalTransition<PublishRetainedNotification>(t => t
-                                        .AddEffect(c => c.Behavior.PublishRetained(
-                                            new RetainedCustomNotification { Value = c.Event.Value })))
+                                        .AddEffect(c => c.Behavior.Publish(
+                                            new RetainedCustomNotification { Value = c.Event.Value }, builder => builder.Retain())))
                                     .AddInternalTransition<RetainedCustomNotification>(t => t
                                         .AddEffect(c =>
                                         {
@@ -556,7 +556,7 @@ public sealed partial class BehaviorNotificationTests
                                     .AddEffect(c => retainedValues.TryWrite(c.Event.Value))))))
                     .AddActions(actions => actions.AddAction("publishing-action", c =>
                         {
-                            c.Behavior.PublishTimed(new CustomNotification { Text = "from-action" }, 300);
+                            c.Behavior.Publish(new CustomNotification { Text = "from-action" }, builder => builder.WithTimeToLive(300));
                             return Task.CompletedTask;
                         }, b => b.SetIsStateless(true))
                         .AddAction("stateful-action", c =>
@@ -852,12 +852,10 @@ public sealed partial class BehaviorNotificationTests
         DateTime? sentAt = null)
     {
         EventHolder holder = notification.ToEventHolder(publisherId);
-        holder.Id = Guid.NewGuid();
+        holder.Headers[EventHeaderNames.EventId] = Guid.NewGuid();
         holder.Headers[EventHeaderNames.Retain] = retained;
         holder.Headers[EventHeaderNames.TimeToLive] = timeToLive;
-        holder.Retained = retained;
-        holder.TimeToLive = timeToLive;
-        holder.SentAt = sentAt ?? DateTime.UtcNow;
+        holder.Headers[EventHeaderNames.SentAt] = sentAt ?? DateTime.UtcNow;
         return holder;
     }
 

@@ -560,7 +560,7 @@ public sealed class BehaviorOutputs : StateflowsTestClass
         var processor = ServiceProvider.GetServices<IEventProcessor>().OfType<Stateflows.Activities.Engine.Processor>().Single();
         Task<EventStatus> DeliverAsync(BehaviorOutput message, BehaviorId sender)
         {
-            var holder = new EventHolder<BehaviorOutput> { Payload = message, SenderId = sender, Headers = headers };
+            var holder = message.ToEventHolder(headers, sender);
             return processor.ProcessLocalEventAsync(caller.Id, holder, []);
         }
         var completion = new BehaviorOutput { CallId = pending.Id, Sequence = 1, Completed = true };

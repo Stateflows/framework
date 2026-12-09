@@ -150,15 +150,15 @@ public sealed class PublishEventActions : StateflowsTestClass
         var storage = ServiceProvider.GetRequiredService<IStateflowsNotificationsStorage>();
         BehaviorId id = new ActivityId("output-retained", "expiry");
         var older = new Notice(1).ToEventHolder(id);
-        older.SentAt = DateTime.Now.AddMinutes(-2);
-        older.Retained = true;
+        older.Headers[EventHeaderNames.SentAt] = DateTime.Now.AddMinutes(-2);
+        older.Headers[EventHeaderNames.Retain] = true;
         var expired = new Notice(2).ToEventHolder(id);
-        expired.SentAt = DateTime.Now.AddMinutes(-1);
-        expired.Retained = true;
-        expired.TimeToLive = 1;
+        expired.Headers[EventHeaderNames.SentAt] = DateTime.Now.AddMinutes(-1);
+        expired.Headers[EventHeaderNames.Retain] = true;
+        expired.Headers[EventHeaderNames.TimeToLive] = 1;
         var recent = new Notice(3).ToEventHolder(id);
-        recent.SentAt = DateTime.Now;
-        recent.TimeToLive = 300;
+        recent.Headers[EventHeaderNames.SentAt] = DateTime.Now;
+        recent.Headers[EventHeaderNames.TimeToLive] = 300;
         await storage.SaveNotificationsAsync(id, [older, expired, recent]);
         var names = new[] { Event<Notice>.Name };
         Assert.AreEqual(0, (await storage.GetNotificationsAsync(id, names, DateTime.Now.AddDays(1))).Count());
@@ -182,9 +182,9 @@ public sealed class PublishEventActions : StateflowsTestClass
         foreach (var value in new[] { 1, 2 })
         {
             var notification = new Notice(value).ToEventHolder(id);
-            notification.SentAt = DateTime.Now;
-            notification.Retained = retain;
-            notification.TimeToLive = ttl;
+            notification.Headers[EventHeaderNames.SentAt] = DateTime.Now;
+            notification.Headers[EventHeaderNames.Retain] = retain;
+            notification.Headers[EventHeaderNames.TimeToLive] = ttl;
             await storage.SaveNotificationsAsync(id, [notification]);
         }
         var history = (await storage.GetNotificationsAsync(id, names, DateTime.MinValue))
@@ -203,8 +203,8 @@ public sealed class PublishEventActions : StateflowsTestClass
         var storage = ServiceProvider.GetRequiredService<IStateflowsNotificationsStorage>();
         using var activity = Locate("output-default", "future-history");
         var notification = new Notice(1).ToEventHolder(activity.Id);
-        notification.SentAt = DateTime.Now.AddSeconds(10);
-        notification.TimeToLive = 300;
+        notification.Headers[EventHeaderNames.SentAt] = DateTime.Now.AddSeconds(10);
+        notification.Headers[EventHeaderNames.TimeToLive] = 300;
         await storage.SaveNotificationsAsync(activity.Id, [notification]);
         Assert.AreEqual(0, (await activity.GetOutputAsync<Notice>()).Count());
         Assert.AreEqual(0, (await activity.GetOutputAsync([Event<Notice>.Name])).Count());

@@ -27,6 +27,25 @@ public sealed record PublishRetainedTopic(string Topic, int Index);
 public sealed class NotificationWatchDeliveryTests
 {
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(60_000)]
+    public async Task PositiveTtlWithoutSendTimeCanBeDelivered(bool orleans)
+    {
+        await using var app = CreateApp(orleans);
+        await app.StartAsync();
+        try
+        {
+            using var behavior = app.Services.GetRequiredService<IBehaviorFactory>()
+                .CreateBehavior(new StateMachineId("watch-delivery", "ttl"));
+            var result = await behavior.SendAsync(new PublishWatchedNotifications(0),
+                new Dictionary<string, object> { [EventHeaderNames.TimeToLive] = 60 });
+            Assert.AreEqual(EventStatus.Consumed, result.Status);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    [TestMethod]
     public async Task LegacyWatchImplementationsSupportWildcardSelections()
     {
         var implementation = new LegacyWatches();
@@ -413,31 +432,28 @@ public sealed class NotificationWatchDeliveryTests
                     .AddInternalPayloadTransition(["watchedEvent"], transition => transition.AddEffect(context =>
                     {
                         for (var index = 0; index < context.Event.Get<int>("count"); index++)
-                            context.Behavior.Publish(new WatchedNotification(index), TopicHeaders(index));
+                            context.Behavior.Publish(new WatchedNotification(index), builder => builder.WithTopic(Topic(index)));
                     }))
                     .AddInternalPayloadTransition(["watchedQuery"], transition => transition.AddEffect(context =>
                     {
                         for (var index = 0; index < context.Event.Get<int>("count"); index++)
-                            context.Behavior.Publish(new WatchedNotification(index), TopicHeaders(index));
+                            context.Behavior.Publish(new WatchedNotification(index), builder => builder.WithTopic(Topic(index)));
                         context.Event.Respond(new WatchedNotificationsReply(context.Event.Get<int>("count")));
                     }))
                     .AddInternalTransition<PublishWatchedNotifications>(transition => transition.AddEffect(context =>
                     {
                         for (var index = 0; index < context.Event.Count; index++)
-                            context.Behavior.Publish(new WatchedNotification(index), TopicHeaders(index));
+                            context.Behavior.Publish(new WatchedNotification(index), builder => builder.WithTopic(Topic(index)));
                     }))
                     .AddInternalTransition<RequestWatchedNotifications>(transition => transition.AddEffect(context =>
                     {
                         for (var index = 0; index < context.Event.Count; index++)
-                            context.Behavior.Publish(new WatchedNotification(index), TopicHeaders(index));
+                            context.Behavior.Publish(new WatchedNotification(index), builder => builder.WithTopic(Topic(index)));
                         context.Event.Respond(new WatchedNotificationsReply(context.Event.Count));
                     }))
                     .AddInternalTransition<PublishRetainedTopic>(transition => transition.AddEffect(context =>
-                        context.Behavior.Publish(new WatchedNotification(context.Event.Index), new Dictionary<string, object>
-                        {
-                            [EventHeaderNames.Topic] = context.Event.Topic,
-                            [EventHeaderNames.Retain] = true
-                        }))))));
+                        context.Behavior.Publish(new WatchedNotification(context.Event.Index),
+                            builder => builder.WithTopic(context.Event.Topic).Retain()))))));
         });
         if (orleans)
         {
@@ -450,8 +466,8 @@ public sealed class NotificationWatchDeliveryTests
         return app;
     }
 
-    private static Dictionary<string, object> TopicHeaders(int index)
-        => new() { [EventHeaderNames.Topic] = index % 2 == 0 ? "alpha:one" : "beta:one" };
+    private static string Topic(int index)
+        => index % 2 == 0 ? "alpha:one" : "beta:one";
 
     private sealed class LegacyWatches : IWatches
     {

@@ -105,7 +105,7 @@ public class InterceptorPipelines : StateflowsTestClass
     private async Task OperateAsync(IBehaviorContext context)
     {
         if (mode is "publish" or "publish-fail")
-            context.Publish(new Published());
+            context.Publish(new Published(), _ => { });
         operations++;
         trace.Enqueue("operation");
         await Task.Delay(mode == "unfinished" ? 50 : 1);

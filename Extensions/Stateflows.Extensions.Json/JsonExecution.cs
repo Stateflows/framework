@@ -148,7 +148,7 @@ internal static class JsonExecution
             var payload = new EventContext<TEvent>(root).Event;
             var typedContext = new StateMachineInitializationContext<TEvent>(root, new EventHolder<TEvent>
             {
-                Payload = payload, Id = root.EventHolder.Id, Headers = root.EventHolder.Headers
+                Payload = payload, Headers = root.EventHolder.Headers
             });
             var instance = await binding.ConfigureAsync(root.Executor.GetInitializerAsync<T, TEvent>(typedContext));
             return await instance.OnInitializeAsync(payload);

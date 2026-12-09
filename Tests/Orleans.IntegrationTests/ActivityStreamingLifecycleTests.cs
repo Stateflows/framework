@@ -56,7 +56,7 @@ public sealed class ActivityStreamingLifecycleTests
                     var value = context.GetTokensOfType<int>().Single();
                     if (value == 6)
                         throw new InvalidOperationException("Expected streamed failure.");
-                    context.Behavior.Publish(new LifecycleNotice { Value = value });
+                    context.Behavior.Publish(new LifecycleNotice { Value = value }, _ => { });
                     return Task.CompletedTask;
                 }, node => node.Reentrant())));
         using var behavior = cluster.Factory.CreateBehavior(new ActivityId("lifecycle-context-ownership", "live"));
@@ -130,7 +130,7 @@ public sealed class ActivityStreamingLifecycleTests
                 })
                 .AddAction("tick", context =>
                 {
-                    context.Behavior.Publish(new LifecycleNotice { Value = context.GetTokensOfType<int>().Single() });
+                    context.Behavior.Publish(new LifecycleNotice { Value = context.GetTokensOfType<int>().Single() }, _ => { });
                     return Task.CompletedTask;
                 })),
             options => options.ActivityCheckpointPauseRequestedForTesting = _ =>
@@ -240,7 +240,7 @@ public sealed class ActivityStreamingLifecycleTests
                     var active = Interlocked.Increment(ref probe.ActiveRegular);
                     probe.RegularConcurrency.Enqueue(active);
                     probe.Order.Enqueue(value);
-                    context.Behavior.Publish(new LifecycleNotice { Value = value });
+                    context.Behavior.Publish(new LifecycleNotice { Value = value }, _ => { });
                     probe.Signal($"regular:{value}").TrySetResult();
                     try
                     {
@@ -299,7 +299,7 @@ public sealed class ActivityStreamingLifecycleTests
                     await context.Behavior.Values.RemovePrefixedAsync("val");
                     await context.Behavior.Values.ClearAsync();
                     await context.Behavior.Values.SetAsync("value", 99);
-                    context.Behavior.Publish(new LifecycleNotice { Value = 99 });
+                    context.Behavior.Publish(new LifecycleNotice { Value = 99 }, _ => { });
                     context.PassAllTokensOn();
                     probe.Signal("late-body-ended").TrySetResult();
                 }, node => node.AddFlow<int>("downstream"))
@@ -314,7 +314,7 @@ public sealed class ActivityStreamingLifecycleTests
                 {
                     var (found, value) = await context.Behavior.Values.TryGetAsync<int>("value");
                     probe.ObservedValue = found ? value : -1;
-                    context.Behavior.Publish(new LifecycleNotice { Value = 7 });
+                    context.Behavior.Publish(new LifecycleNotice { Value = 7 }, _ => { });
                 })
                 .AddFinalizer(async context =>
                 {
@@ -390,7 +390,7 @@ public sealed class ActivityStreamingLifecycleTests
                 {
                     probe.Signal("regular-started").TrySetResult();
                     await probe.Gate("regular").Task;
-                    context.Behavior.Publish(new LifecycleNotice { Value = 1 });
+                    context.Behavior.Publish(new LifecycleNotice { Value = 1 }, _ => { });
                     probe.Order.Enqueue(1);
                 })
                 .AddFinalizer(_ =>
@@ -444,7 +444,7 @@ public sealed class ActivityStreamingLifecycleTests
                 .AddAction("successor", context =>
                 {
                     Interlocked.Increment(ref probe.DownstreamEffects);
-                    context.Behavior.Publish(new LifecycleNotice { Value = 99 });
+                    context.Behavior.Publish(new LifecycleNotice { Value = 99 }, _ => { });
                     context.PassAllTokensOn();
                     return Task.CompletedTask;
                 }, node => node.AddFlow<int, OutputPin<int>>())
@@ -453,7 +453,7 @@ public sealed class ActivityStreamingLifecycleTests
                 {
                     var (found, value) = await context.Behavior.Values.TryGetAsync<int>("value");
                     probe.ObservedValue = found ? value : -1;
-                    context.Behavior.Publish(new LifecycleNotice { Value = 7 });
+                    context.Behavior.Publish(new LifecycleNotice { Value = 7 }, _ => { });
                 })), options =>
                     options.ActivityCheckpointPauseRequestedForTesting = _ =>
                         probe.Signal("checkpoint-requested").TrySetResult());

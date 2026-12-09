@@ -40,7 +40,7 @@ namespace Stateflows.Extensions.PlantUml.Classes
                             new PlantUmlInfo()
                             {
                                 PlantUml = Inspection.GetPlantUml()
-                            }
+                            }, _ => { }
                         );
                     }
                 }

@@ -76,10 +76,7 @@ builder.Services.AddStateflows(stateflows => stateflows
                 {
                     var reading = new Reading(sample.Value * 2);
                     context.Output(reading);
-                    context.Behavior.Publish(reading, new Dictionary<string, object>
-                    {
-                        [EventHeaderNames.Topic] = "pipeline:readings"
-                    });
+                    context.Behavior.Publish(reading, b => b.WithTopic("pipeline:readings"));
                 }
                 return Task.CompletedTask;
             }, node => node.Reentrant().AddFlow<Reading, OutputPin<Reading>>())

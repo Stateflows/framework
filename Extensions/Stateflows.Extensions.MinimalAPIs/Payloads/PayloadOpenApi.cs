@@ -196,19 +196,21 @@ internal sealed class PayloadOpenApi(IReadOnlyDictionary<Type, Action<Validation
     {
         Type = JsonSchemaType.Array | JsonSchemaType.Null,
         Description = "Notification names or objects containing a name and topic pattern.",
+        Example = new JsonArray(JsonValue.Create(Event<BehaviorInfo>.Name)),
         Items = new OpenApiSchema
         {
             OneOf =
             [
-                new OpenApiSchema { Type = JsonSchemaType.String },
+                new OpenApiSchema { Type = JsonSchemaType.String, Example = JsonValue.Create(Event<BehaviorInfo>.Name) },
                 new OpenApiSchema
                 {
                     Type = JsonSchemaType.Object,
                     Required = new HashSet<string> { "name" },
                     Properties = new Dictionary<string, IOpenApiSchema>
                     {
-                        ["name"] = new OpenApiSchema { Type = JsonSchemaType.String },
-                        ["topic"] = new OpenApiSchema { Type = JsonSchemaType.String, Description = "Topic pattern; defaults to *." }
+                        ["name"] = new OpenApiSchema { Type = JsonSchemaType.String, Example = JsonValue.Create(Event<BehaviorInfo>.Name) },
+                        ["topic"] = new OpenApiSchema { Type = JsonSchemaType.String, Description = "Topic pattern; defaults to *.",
+                            Example = JsonValue.Create("*") }
                     }
                 }
             ]

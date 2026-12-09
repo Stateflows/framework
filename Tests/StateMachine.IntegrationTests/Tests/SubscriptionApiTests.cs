@@ -1,6 +1,7 @@
 using Stateflows;
 using Stateflows.Common;
 using Stateflows.Common.Context;
+using Stateflows.Common.Context.Classes;
 using Stateflows.Common.Interfaces;
 
 namespace StateMachine.IntegrationTests.Tests;
@@ -8,6 +9,39 @@ namespace StateMachine.IntegrationTests.Tests;
 [TestClass]
 public class SubscriptionApiTests
 {
+    [TestMethod]
+    public void PublishBuilderCreatesExpectedHeadersAndHonorsOverrides()
+    {
+        var id = Guid.NewGuid();
+        var headers = PublishBuilder.BuildHeaders(builder =>
+            builder.WithEventId(id).WithTimeToLive().Retain().PublishGlobally().WithTopic("orders"), null);
+        Assert.AreEqual(id, headers[EventHeaderNames.EventId]);
+        Assert.AreEqual(60, headers[EventHeaderNames.TimeToLive]);
+        Assert.AreEqual(true, headers[EventHeaderNames.Retain]);
+        Assert.AreEqual(true, headers[EventHeaderNames.GlobalPublish]);
+        Assert.AreEqual("orders", headers[EventHeaderNames.Topic]);
+
+        var overrides = new Dictionary<string, object> { [EventHeaderNames.TimeToLive] = 7 };
+        var overridden = PublishBuilder.BuildHeaders(builder => builder.WithTimeToLive(20), overrides);
+        Assert.AreEqual(7, overridden[EventHeaderNames.TimeToLive]);
+        Assert.AreEqual(1, overrides.Count);
+        Assert.AreEqual(7, overrides[EventHeaderNames.TimeToLive]);
+        Assert.ThrowsExactly<ArgumentNullException>(() => PublishBuilder.BuildHeaders(null!, null));
+    }
+
+    [TestMethod]
+    public void ChangesToCapturedBuilderDoNotChangeBuiltHeaders()
+    {
+        IPublishBuilder? captured = null;
+        var headers = PublishBuilder.BuildHeaders(builder =>
+        {
+            captured = builder;
+            builder.WithTopic("original");
+        }, null);
+        captured!.WithTopic("changed");
+        Assert.AreEqual("original", headers[EventHeaderNames.Topic]);
+    }
+
     [TestMethod]
     public async Task OverloadsSelectSpecificPublisherForEveryBehaviorIdType()
     {

@@ -45,10 +45,8 @@ public class GrainSubscriber(
                 await stateflowsInterceptor.NotificationPublishedAsync(context, n, notification.Headers);
 
                 ValidateTopic(notification.Headers);
-                notification.SentAt = DateTime.Now;
+                notification.Headers[EventHeaderNames.SentAt] = DateTime.Now;
                 var globalPublish = EventHeaderValues.IsEnabled(notification.Headers, EventHeaderNames.GlobalPublish);
-                notification.Retained = EventHeaderValues.IsEnabled(notification.Headers, EventHeaderNames.Retain);
-                notification.TimeToLive = EventHeaderValues.GetInt32(notification.Headers, EventHeaderNames.TimeToLive);
 
                 return (Notification: (OrleansEventHolder)notification, GlobalPublish: globalPublish);
             })

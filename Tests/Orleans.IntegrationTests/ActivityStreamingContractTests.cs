@@ -191,7 +191,7 @@ public sealed class ActivityStreamingContractTests
                     if (value == 10)
                     {
                         await context.Behavior.Values.SetAsync("regular-wrote", 10);
-                        context.Behavior.Publish(new ContractNotice { Value = 10 });
+                        context.Behavior.Publish(new ContractNotice { Value = 10 }, _ => { });
                         probe.Started($"{instance}:10").TrySetResult();
                         await probe.Gate($"{instance}:10").Task;
                         probe.Count(instance, "regular-done");
@@ -200,7 +200,7 @@ public sealed class ActivityStreamingContractTests
                     {
                         var (found, written) = await context.Behavior.Values.TryGetAsync<int>("regular-wrote");
                         probe.Record($"{instance}:observed", found ? written.ToString() : "none");
-                        context.Behavior.Publish(new ContractNotice { Value = value });
+                        context.Behavior.Publish(new ContractNotice { Value = value }, _ => { });
                         probe.Started($"{instance}:{value}").TrySetResult();
                         await probe.Gate($"{instance}:{value}").Task;
                         probe.Count(instance, "stream-done");
@@ -258,7 +258,7 @@ public sealed class ActivityStreamingContractTests
                     if (probe.Count(instance, "timer") > 1)
                         return;
                     probe.Record($"{instance}:timer-streamed", IsStreamed(context).ToString());
-                    context.Behavior.Publish(new ContractNotice { Value = 1 });
+                    context.Behavior.Publish(new ContractNotice { Value = 1 }, _ => { });
                     probe.Started($"{instance}:timer").TrySetResult();
                     await probe.Gate($"{instance}:timer").Task;
                 })

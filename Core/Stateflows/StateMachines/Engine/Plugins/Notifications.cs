@@ -56,7 +56,7 @@ namespace Stateflows.StateMachines.Engine
                 ExpectedEvents = executor.GetExpectedEventNames()
             };
 
-            context.Behavior.Publish(notification);
+            context.Behavior.Publish(notification, _ => { });
         }
 
         public override async Task OnStateMachineFinalizeAsync(IStateMachineActionContext context, Func<Task> next)
@@ -75,7 +75,7 @@ namespace Stateflows.StateMachines.Engine
                 BehaviorStatus = BehaviorStatus.Finalized
             };
 
-            context.Behavior.Publish(notification);
+            context.Behavior.Publish(notification, _ => { });
         }
 
         public override async Task OnTransitionEffectAsync<TEvent>(ITransitionContext<TEvent> context, Func<Task> next)
@@ -176,7 +176,7 @@ namespace Stateflows.StateMachines.Engine
                     ExpectedEvents = executor.GetExpectedEventNames(),
                 };
 
-                context.Behavior.Publish(notification);
+                context.Behavior.Publish(notification, _ => { });
             }
         }
 

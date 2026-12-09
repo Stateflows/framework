@@ -158,8 +158,8 @@ public sealed class LegacyTenantDatabaseIsolation
                         }))
                         .AddInternalTransition<PublishNotice>(transition => transition.AddEffect(context =>
                         {
-                            context.Behavior.PublishRetained(new Notice(context.Event.Value),
-                                new Dictionary<string, object>
+                            context.Behavior.Publish(new Notice(context.Event.Value),
+                                builder => builder.Retain(), new Dictionary<string, object>
                                 {
                                     [EventHeaderNames.Topic] = "shared:notice",
                                     [EventHeaderNames.GlobalPublish] = true

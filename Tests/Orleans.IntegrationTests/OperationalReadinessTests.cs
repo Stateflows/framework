@@ -860,7 +860,7 @@ public sealed class OperationalReadinessTests
                                             .SetResourceName("database")
                                             .AddInitialState("idle", s => s.AddOnEntry(c =>
                                             {
-                                                c.Behavior.Publish(new Ping());
+                                                c.Behavior.Publish(new Ping(), _ => { });
                                                 return Task.CompletedTask;
                                             }))))
                                 )

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 
 namespace Stateflows.Common;
 
@@ -37,6 +38,10 @@ public static class EventHeaderValues
             bool flag => flag,
             int number when number is 0 or 1 => number == 1,
             long number when number is 0 or 1 => number == 1,
+            JsonElement element when element.ValueKind == JsonValueKind.True => true,
+            JsonElement element when element.ValueKind == JsonValueKind.False => false,
+            JsonElement element when element.ValueKind == JsonValueKind.Number &&
+                element.TryGetInt64(out var number) && number is 0 or 1 => number == 1,
             _ => throw new InvalidOperationException($"Header '{name}' must contain a Boolean or zero/one value.")
         };
     }
@@ -56,6 +61,7 @@ public static class EventHeaderValues
         {
             int number => number,
             long number when number is >= int.MinValue and <= int.MaxValue => (int)number,
+            JsonElement element when element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out var number) => number,
             _ => throw new InvalidOperationException($"Header '{name}' must contain an integer.")
         };
     }

@@ -51,7 +51,7 @@ public static class TransitionBuilderExtensions
 
         var continuation = context.Event.ToEventHolder(context.Headers);
         // The accepted continuation is a new delivery; repeated acceptance of this inquiry shares its ID.
-        continuation.Id = Guid.NewGuid();
+        continuation.Headers[EventHeaderNames.EventId] = Guid.NewGuid();
         await context.Behavior.DispatchAsync(new AgenticChatInquiry
         {
             Message = new ChatMessage(ChatRole.System, [contentFactory(context.Event)]),

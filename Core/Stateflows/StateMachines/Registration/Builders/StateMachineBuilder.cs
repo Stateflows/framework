@@ -121,7 +121,7 @@ namespace Stateflows.StateMachines.Registration.Builders
                 var holder = new EventHolder<TInitializationEvent>
                 {
                     Payload = new EventContext<TInitializationEvent>(c).Event,
-                    Id = c.EventHolder.Id, Headers = c.EventHolder.Headers
+                    Headers = c.EventHolder.Headers
                 };
                 return await actionAsync(new StateMachineInitializationContext<TInitializationEvent>(c, holder));
             }));

@@ -90,7 +90,7 @@ public sealed class LegacyRuntimeAmbientTenantSemantics : StateflowsTestClass
                     }))
                 .AddInternalTransition<Publish>(transition => transition.AddEffect(context =>
                     {
-                        context.Behavior.Publish(new Notice());
+                        context.Behavior.Publish(new Notice(), _ => { });
                         return Task.CompletedTask;
                     }))
                 .AddInternalTransition<Notice>(transition => transition.AddEffect(_ =>

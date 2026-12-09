@@ -54,9 +54,9 @@ public sealed class LegacyEntityFrameworkHardening
     private static EventHolder<Notice> Notification(int value, DateTime sentAt, int ttl, bool retained)
     {
         var holder = new Notice(value).ToEventHolder(senderId: Id);
-        holder.SentAt = sentAt;
-        holder.TimeToLive = ttl;
-        holder.Retained = retained;
+        holder.Headers[EventHeaderNames.SentAt] = sentAt;
+        holder.Headers[EventHeaderNames.TimeToLive] = ttl;
+        holder.Headers[EventHeaderNames.Retain] = retained;
         return holder;
     }
 

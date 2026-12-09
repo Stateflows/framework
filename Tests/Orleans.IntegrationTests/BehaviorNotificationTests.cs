@@ -66,14 +66,14 @@ public sealed partial class BehaviorNotificationTests
                         machine => machine
                             .AddInitialState("idle", state => state
                                 .AddInternalTransition<PublishCustomNotification>(t => t
-                                    .AddEffect(c => c.Behavior.PublishTimed(
-                                        new CustomNotification { Text = c.Event.Text }, c.Event.TimeToLive)))
+                                    .AddEffect(c => c.Behavior.Publish(
+                                        new CustomNotification { Text = c.Event.Text }, builder => builder.WithTimeToLive(c.Event.TimeToLive))))
                                 .AddInternalTransition<PublishAnotherNotification>(t => t
                                     .AddEffect(c =>
-                                        c.Behavior.Publish(new AnotherNotification { Count = c.Event.Count })))
+                                        c.Behavior.Publish(new AnotherNotification { Count = c.Event.Count }, _ => { })))
                                 .AddInternalTransition<PublishRetainedNotification>(t => t
-                                    .AddEffect(c => c.Behavior.PublishRetained(new RetainedCustomNotification
-                                        { Value = c.Event.Value })))
+                                    .AddEffect(c => c.Behavior.Publish(new RetainedCustomNotification
+                                        { Value = c.Event.Value }, builder => builder.Retain())))
                                 .AddTransition<MoveNextEvent>("running"))
                             .AddState("running"))));
             })

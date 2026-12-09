@@ -256,7 +256,7 @@ public sealed class SqlServerStorageTests
                     .AddInitialState("idle", state => state
                         .AddInternalTransition<PublishValue>(t => t.AddEffect(c =>
                         {
-                            c.Behavior.Publish(new ValueNotification { Value = c.Event.Value });
+                            c.Behavior.Publish(new ValueNotification { Value = c.Event.Value }, _ => { });
                             return Task.CompletedTask;
                         }))))
                 .AddStateMachine(Subscriber, machine => machine

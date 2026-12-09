@@ -63,7 +63,7 @@ namespace Activity.IntegrationTests.Tests
                             async c =>
                             {
                                 Executed = true;
-                                c.Behavior.Publish(new SomeEvent());
+                                c.Behavior.Publish(new SomeEvent(), _ => { });
                             },
                             b => b.AddControlFlow<FinalNode>()
                         )

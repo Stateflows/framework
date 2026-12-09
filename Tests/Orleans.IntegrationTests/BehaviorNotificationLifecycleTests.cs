@@ -56,6 +56,54 @@ public sealed partial class BehaviorNotificationTests
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task StoppingWatchRenewalDoesNotThrowCancellation(bool disposeBehavior, bool topicWatch)
+    {
+        using var host = CreateHost(GetFreeTcpPorts(2));
+        await host.StartAsync();
+        try
+        {
+            var id = new BehaviorId(BehaviorType.StateMachine, "notifying-machine", "renewal-stop");
+            await using var behavior = new GrainBehavior("host", id,
+                host.Services.GetRequiredService<IClusterClient>(), new WatchLogger(), TimeSpan.FromMinutes(4));
+            await using var watcher = topicWatch
+                ? await behavior.WatchAsync([new NotificationWatch(Event<CustomNotification>.Name, "test:*")], _ => Task.CompletedTask)
+                : await behavior.WatchAsync<CustomNotification>(_ => Task.CompletedTask);
+            await Task.Delay(100);
+            var cancellations = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            void OnFirstChance(object? sender, FirstChanceExceptionEventArgs args)
+            {
+                if (args.Exception is OperationCanceledException &&
+                    args.Exception.StackTrace?.Contains("GrainBehavior.StopRenewal", StringComparison.Ordinal) == true &&
+                    args.Exception.StackTrace.Contains(nameof(StoppingWatchRenewalDoesNotThrowCancellation), StringComparison.Ordinal))
+                    cancellations.Enqueue(args.Exception.ToString());
+            }
+
+            AppDomain.CurrentDomain.FirstChanceException += OnFirstChance;
+            try
+            {
+                if (disposeBehavior)
+                    await behavior.DisposeAsync();
+                else
+                    await watcher.DisposeAsync();
+                await Task.Delay(100);
+                Assert.AreEqual(0, cancellations.Count, string.Join(Environment.NewLine, cancellations));
+            }
+            finally
+            {
+                AppDomain.CurrentDomain.FirstChanceException -= OnFirstChance;
+            }
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+    }
+
+    [TestMethod]
     public async Task AsyncAndSynchronousHandlersDoNotBlockPublisherOrOtherHandlers()
     {
         using var host = CreateHost(GetFreeTcpPorts(2));
@@ -297,6 +345,39 @@ public sealed partial class BehaviorNotificationTests
         finally
         {
             calls.ContinueAdd.TrySetResult();
+            await host.StopAsync();
+        }
+    }
+
+    [TestMethod]
+    public async Task DisposingWhileRenewalWaitsForRegistrationDoesNotRestoreWatches()
+    {
+        var calls = new WatchCallFilter();
+        using var host = CreateHost(GetFreeTcpPorts(2), calls);
+        await host.StartAsync();
+        try
+        {
+            var id = new BehaviorId(BehaviorType.StateMachine, "notifying-machine", "renewal-gate");
+            var behavior = new GrainBehavior("host", id, host.Services.GetRequiredService<IClusterClient>(),
+                new WatchLogger(), TimeSpan.FromMilliseconds(50));
+            await using var first = await behavior.WatchAsync<CustomNotification>(_ => Task.CompletedTask);
+            await calls.Adds.Reader.ReadAsync().AsTask().WaitAsync(WatchTimeout);
+            calls.AddEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            calls.ContinueAdd = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var registration = behavior.WatchAsync<AnotherNotification>(_ => Task.CompletedTask);
+            await calls.AddEntered.Task.WaitAsync(WatchTimeout);
+            await Task.Delay(200);
+            behavior.Dispose();
+            calls.ContinueAdd.TrySetResult();
+            await Assert.ThrowsExactlyAsync<ObjectDisposedException>(() => registration);
+            await behavior.DisposeAsync().AsTask().WaitAsync(WatchTimeout);
+            var count = calls.AddCount;
+            await Task.Delay(200);
+            Assert.AreEqual(count, calls.AddCount, "A stopped renewal must not restore watches after disposal.");
+        }
+        finally
+        {
+            calls.ContinueAdd?.TrySetResult();
             await host.StopAsync();
         }
     }

@@ -205,11 +205,11 @@ internal class AIAgentAction(
         }
         else if (((IActionDelegateContext)executionContext).TryGetOwnerBehaviorContext(out var ownerBehaviorContext))
         {
-            ownerBehaviorContext.PublishRange(messages);
+            ownerBehaviorContext.PublishRange(messages, _ => { });
         }
         else
         {
-            behaviorContext.PublishRange(messages);
+            behaviorContext.PublishRange(messages, _ => { });
         }
 
         var sessionData = await agent.SerializeSessionAsync(session, cancellationToken: cancellationToken);

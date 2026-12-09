@@ -214,8 +214,8 @@ namespace Stateflows.Common
                     var responseHolder = eventHolder.GetResponseHolder();
                     if (responseHolder != null)
                     {
-                        responseHolder.SenderId = id;
-                        responseHolder.SentAt = DateTime.Now;
+                        responseHolder.Headers[EventHeaderNames.SenderId] = id;
+                        responseHolder.Headers[EventHeaderNames.SentAt] = DateTime.Now;
                     }
                 }
             }

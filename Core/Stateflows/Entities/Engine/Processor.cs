@@ -117,8 +117,8 @@ namespace Stateflows.Entities.Engine
                 if (executor.ReportedStatus != reportedStatus)
                 {
                     var entityInfo = executor.GetEntityInfo();
-                    ((IBehaviorContext)behaviorContext).Publish(entityInfo);
-                    ((IBehaviorContext)behaviorContext).Publish<BehaviorInfo>(entityInfo);
+                    ((IBehaviorContext)behaviorContext).Publish(entityInfo, _ => { });
+                    ((IBehaviorContext)behaviorContext).Publish<BehaviorInfo>(entityInfo, _ => { });
                 }
 
                 return result;

@@ -480,7 +480,7 @@ namespace Stateflows.StateMachines.Engine
                                 ParentId = Context.Context.Id,
                             };
                             var delivery = eventHolder.Payload.ToTypedEventHolder();
-                            delivery.Id = eventHolder.Id;
+                            delivery.Headers[EventHeaderNames.EventId] = eventHolder.Id;
                             delivery.Headers = headers;
                             await Inspector.OnHostedBehaviorEventForwardAsync(
                                 new HostedBehaviorObservationContext(Context, vertex, behaviorId, delivery), () =>

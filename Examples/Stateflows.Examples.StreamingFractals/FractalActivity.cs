@@ -67,7 +67,7 @@ public sealed class PublishTileResultAction(
         foreach (var tile in input)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            activity.Publish(tile);
+            activity.Publish(tile, _ => { });
             output.Add(tile);
         }
         return Task.CompletedTask;

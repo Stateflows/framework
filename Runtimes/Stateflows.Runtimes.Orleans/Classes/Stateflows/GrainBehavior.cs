@@ -24,7 +24,7 @@ public class GrainBehavior :
     private readonly ILogger<GrainBehavior> logger;
     private readonly TimeSpan renewalInterval;
     private readonly SemaphoreSlim watchGate = new(1, 1);
-    private CancellationTokenSource? renewal;
+    private PeriodicTimer? renewal;
     private bool disposed;
     private Task? disposal;
 
@@ -145,7 +145,7 @@ public class GrainBehavior :
 
     private void StopRenewal()
     {
-        renewal?.Cancel();
+        renewal?.Dispose();
         renewal = null;
     }
 
@@ -154,53 +154,47 @@ public class GrainBehavior :
         lock (handlers)
         {
             if (disposed || handlers.Count == 0 || renewal != null) return;
-            renewal = new CancellationTokenSource();
-            var cancellation = renewal;
-            _ = Task.Run(() => RenewAsync(cancellation));
+            renewal = new PeriodicTimer(renewalInterval);
+            var timer = renewal;
+            _ = Task.Run(() => RenewAsync(timer));
         }
     }
 
-    private async Task RenewAsync(CancellationTokenSource cancellation)
+    private async Task RenewAsync(PeriodicTimer timer)
     {
-        using (cancellation)
+        using (timer)
         {
-            try
+            while (await timer.WaitForNextTickAsync())
             {
-                using var timer = new PeriodicTimer(renewalInterval);
-                while (await timer.WaitForNextTickAsync(cancellation.Token))
+                await watchGate.WaitAsync();
+                try
                 {
-                    await watchGate.WaitAsync(cancellation.Token);
-                    try
+                    string[] names;
+                    Registration[] topicRegistrations;
+                    DateTime replaySince;
+                    lock (handlers)
                     {
-                        string[] names;
-                        Registration[] topicRegistrations;
-                        DateTime replaySince;
-                        lock (handlers)
-                        {
-                            if (disposed || cancellation.IsCancellationRequested) return;
-                            var registrations = handlersByWatcher.Values.ToArray();
-                            var legacy = registrations.Where(r => r.Selection == null).ToArray();
-                            names = legacy.SelectMany(r => r.Names).Distinct().ToArray();
-                            replaySince = legacy.Select(r => r.ReplaySince).DefaultIfEmpty(DateTime.Now).Min();
-                            topicRegistrations = registrations.Where(r => r.Selection != null).ToArray();
-                        }
-                        if (names.Length > 0)
-                            await SubscriptionsGrain.AddWatchAsync(ObserverReference, names, replaySince, renewal: true);
-                        foreach (var registration in topicRegistrations)
-                            await RegisterTopicWatchAsync(registration, registration.ReplaySince);
+                        if (disposed || !ReferenceEquals(renewal, timer)) return;
+                        var registrations = handlersByWatcher.Values.ToArray();
+                        var legacy = registrations.Where(r => r.Selection == null).ToArray();
+                        names = legacy.SelectMany(r => r.Names).Distinct().ToArray();
+                        replaySince = legacy.Select(r => r.ReplaySince).DefaultIfEmpty(DateTime.Now).Min();
+                        topicRegistrations = registrations.Where(r => r.Selection != null).ToArray();
                     }
-                    catch (Exception exception)
-                    {
-                        logger.LogError(exception, "Failed to renew notification watches for {BehaviorId}.", Id);
-                    }
-                    finally
-                    {
-                        watchGate.Release();
-                    }
+                    if (names.Length > 0)
+                        await SubscriptionsGrain.AddWatchAsync(ObserverReference, names, replaySince, renewal: true);
+                    foreach (var registration in topicRegistrations)
+                        await RegisterTopicWatchAsync(registration, registration.ReplaySince);
+                }
+                catch (Exception exception)
+                {
+                    logger.LogError(exception, "Failed to renew notification watches for {BehaviorId}.", Id);
+                }
+                finally
+                {
+                    watchGate.Release();
                 }
             }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-            { }
         }
     }
 

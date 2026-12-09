@@ -31,8 +31,8 @@ public sealed class OpenSubscriptionWithoutMachines : StateflowsTestClass
         builder.AddResource("publisher-permit", resource => resource.SetMaxConcurrentBehaviorExecutions(1));
         builder.AddActions(actions => actions.AddAction("only-action", context =>
         {
-            context.Behavior.PublishRetained(42,
-                new Dictionary<string, object> { [EventHeaderNames.GlobalPublish] = true });
+            context.Behavior.Publish(42,
+                builder => builder.Retain(), new Dictionary<string, object> { [EventHeaderNames.GlobalPublish] = true });
             return Task.CompletedTask;
         }, action => action.SetResourceName("publisher-permit"))
             .AddAction("receiver-action", _ => Task.CompletedTask));

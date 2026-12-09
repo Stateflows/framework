@@ -20,6 +20,7 @@ using Stateflows;
 using Stateflows.Actions;
 using Stateflows.Activities;
 using Stateflows.Common;
+using Stateflows.Common.Classes;
 using Stateflows.Common.Interfaces;
 using Stateflows.Common.Utilities;
 using Stateflows.Interfaces;
@@ -105,7 +106,7 @@ public sealed class ActivityPinMinimalApiTests
                             await release.Task;
                         }
                         foreach (var value in values)
-                            context.Behavior.Publish(value, new Dictionary<string, object>
+                            context.Behavior.Publish(value, _ => { }, new Dictionary<string, object>
                             {
                                 [EventHeaderNames.Topic] = value % 2 == 0 ? "numbers:even" : "numbers:odd"
                             });
@@ -116,7 +117,7 @@ public sealed class ActivityPinMinimalApiTests
                     .AddInputPin<int>(pin => pin.AddFlow("publish"))
                     .AddAction("publish", context =>
                     {
-                        foreach (var value in context.GetTokensOfType<int>()) context.Behavior.Publish(value);
+                        foreach (var value in context.GetTokensOfType<int>()) context.Behavior.Publish(value, _ => { });
                         context.PassAllTokensOn();
                         return Task.CompletedTask;
                     }, node => node.AddFlow<int, OutputPin<int>>()).AddOutputPin<int>())
@@ -162,7 +163,7 @@ public sealed class ActivityPinMinimalApiTests
                     .AddInputPin<SecurePin>(pin => pin.AddFlow("publish"))
                     .AddAction("publish", context =>
                     {
-                        foreach (var value in context.GetTokensOfType<SecurePin>()) context.Behavior.Publish(value);
+                        foreach (var value in context.GetTokensOfType<SecurePin>()) context.Behavior.Publish(value, _ => { });
                         context.PassAllTokensOn();
                         return Task.CompletedTask;
                     }, node => node.AddFlow<SecurePin, OutputPin<SecurePin>>()).AddOutputPin<SecurePin>())
@@ -183,7 +184,7 @@ public sealed class ActivityPinMinimalApiTests
                     .AddAction("publish", context =>
                     {
                         foreach (var value in context.GetTokensOfType<Payload>())
-                            context.Behavior.Publish(value, new Dictionary<string, object>
+                            context.Behavior.Publish(value, _ => { }, new Dictionary<string, object>
                             {
                                 [EventHeaderNames.Topic] = "payload:message"
                             });
@@ -355,6 +356,49 @@ public sealed class ActivityPinMinimalApiTests
         using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         Assert.IsFalse(body.RootElement.TryGetProperty("tokens", out _));
         Assert.IsFalse(body.RootElement.TryGetProperty("notifications", out _));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [DoNotParallelize]
+    public async Task NotificationExamplesUseConfiguredEventNames(bool fullNames)
+    {
+        var previousNames = StateflowsSettings.FullNames;
+        try
+        {
+            StateflowsSettings.FullNames = fullNames ? TypedElements.All : TypedElements.None;
+            using var openApi = JsonDocument.Parse(await http.GetStringAsync("/openapi/v1.json"));
+            foreach (var (path, body) in new[]
+            {
+                ("/stateflows/activities/pin-http/{instance}/input/int32", "{\"tokens\":[3]}"),
+                ("/stateflows/activities/pin-payload/{instance}/input/pinMessage", "{\"event\":{\"value\":3}}")
+            })
+            {
+                var schema = openApi.RootElement.GetProperty("paths").GetProperty(path).GetProperty("post")
+                    .GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+                if (schema.TryGetProperty("$ref", out var reference))
+                    schema = openApi.RootElement.GetProperty("components").GetProperty("schemas")
+                        .GetProperty(reference.GetString()!.Split('/').Last());
+                var notifications = schema.GetProperty("properties").GetProperty("requestedNotifications");
+                var name = notifications.GetProperty("example")[0].GetString();
+                Assert.AreEqual(fullNames ? typeof(BehaviorInfo).FullName : nameof(BehaviorInfo), name);
+                var alternatives = notifications.GetProperty("items").GetProperty("oneOf");
+                Assert.AreEqual(name, alternatives[0].GetProperty("example").GetString());
+                Assert.AreEqual(name, alternatives[1].GetProperty("properties").GetProperty("name").GetProperty("example").GetString());
+                Assert.AreEqual("*", alternatives[1].GetProperty("properties").GetProperty("topic").GetProperty("example").GetString());
+
+                var request = System.Text.Json.Nodes.JsonNode.Parse(body)!.AsObject();
+                request["requestedNotifications"] = new System.Text.Json.Nodes.JsonArray(name);
+                using var response = await http.PostAsync(path.Replace("{instance}", "example"),
+                    new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json"));
+                Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+            }
+        }
+        finally
+        {
+            StateflowsSettings.FullNames = previousNames;
+        }
     }
 
     [TestMethod]

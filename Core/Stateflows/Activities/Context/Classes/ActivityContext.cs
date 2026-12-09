@@ -1,8 +1,10 @@
+using System;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using Microsoft.Extensions.DependencyInjection;
 using Stateflows.Common;
 using Stateflows.Common.Classes;
+using Stateflows.Common.Context.Classes;
 using Stateflows.Common.Utilities;
 using Stateflows.Common.Engine;
 using Stateflows.Common.Interfaces;
@@ -34,17 +36,17 @@ internal class ActivityContext(RootContext context, NodeScope nodeScope) : BaseC
 
     BehaviorId IOwnerBehaviorContext.Id => Context.Context.ContextOwnerId!.Value;
 
-    private void PublishRange<TNotification>(BehaviorId behaviorId, IEnumerable<TNotification> notifications, IDictionary<string, object>? headers = null)
-        => Context.Executor.AddPendingTask(Subscriber.PublishRangeAsync(behaviorId, notifications, Context.Context, headers));
+    private void PublishRange<TNotification>(BehaviorId behaviorId, IEnumerable<TNotification> notifications, Action<IPublishBuilder> buildAction, IDictionary<string, object>? headers)
+        => Context.Executor.AddPendingTask(Subscriber.PublishRangeAsync(behaviorId, notifications, Context.Context, PublishBuilder.BuildHeaders(buildAction, headers)));
 
-    void IPublishes<IBehaviorContext>.PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, object>? headers)
-        => PublishRange(Id, notifications, headers);
+    void IPublishes<IBehaviorContext>.PublishRange<TNotification>(IEnumerable<TNotification> notifications, Action<IPublishBuilder> buildAction, IDictionary<string, object>? headers)
+        => PublishRange(Id, notifications, buildAction, headers);
 
-    void IPublishes<IParentBehaviorContext>.PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, object>? headers)
-        => PublishRange(Context.Context.ContextParentId!.Value, notifications, headers);
+    void IPublishes<IParentBehaviorContext>.PublishRange<TNotification>(IEnumerable<TNotification> notifications, Action<IPublishBuilder> buildAction, IDictionary<string, object>? headers)
+        => PublishRange(Context.Context.ContextParentId!.Value, notifications, buildAction, headers);
 
-    void IPublishes<IOwnerBehaviorContext>.PublishRange<TNotification>(IEnumerable<TNotification> notifications, IDictionary<string, object>? headers)
-        => PublishRange(Context.Context.ContextOwnerId!.Value, notifications, headers);
+    void IPublishes<IOwnerBehaviorContext>.PublishRange<TNotification>(IEnumerable<TNotification> notifications, Action<IPublishBuilder> buildAction, IDictionary<string, object>? headers)
+        => PublishRange(Context.Context.ContextOwnerId!.Value, notifications, buildAction, headers);
 
     private Task<bool> TrySetFieldAsync<T>(BehaviorId? behaviorId, string entityName, string fieldName, T fieldValue, IDictionary<string, object>? headers)
         => EntityOperations.SetFieldAsync(this, behaviorId, entityName, fieldName, fieldValue, headers);

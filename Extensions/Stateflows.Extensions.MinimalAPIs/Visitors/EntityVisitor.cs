@@ -745,9 +745,6 @@ internal class EntityVisitor(
                     if (owner != null && eventHolder is EventHolder<TProjection> projection)
                     {
                         var forwarded = projection.Payload.ToEventHolder(projection.Headers, owner.Id);
-                        forwarded.SentAt = projection.SentAt;
-                        forwarded.TimeToLive = projection.TimeToLive;
-                        forwarded.Retained = projection.Retained;
                         await httpContext.WriteEventAsync(forwarded);
                     }
                     else

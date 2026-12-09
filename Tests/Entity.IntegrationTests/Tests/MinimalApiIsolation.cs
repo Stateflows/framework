@@ -183,11 +183,11 @@ public sealed class MinimalApiIsolation
             Assert.AreEqual("text/event-stream", stream.Content.Headers.ContentType?.MediaType);
             var first = await ReadStreamEvent(reader, timeout.Token);
             Assert.AreEqual(11, first.GetProperty("payload").GetProperty("count").GetInt32());
-            Assert.IsFalse(first.GetProperty("senderId").ToString().Contains(".entity.", StringComparison.Ordinal));
+            Assert.AreEqual(new StateMachineId("expose", "one").BehaviorId, StreamSender(first));
             Assert.AreEqual(HttpStatusCode.OK, (await client.PostAsync(root + "/settings/adjustCount", JsonBody(new { amount = 1 }))).StatusCode);
             var next = await ReadStreamEvent(reader, timeout.Token);
             Assert.AreEqual(12, next.GetProperty("payload").GetProperty("count").GetInt32());
-            Assert.IsFalse(next.GetProperty("senderId").ToString().Contains(".entity.", StringComparison.Ordinal));
+            Assert.AreEqual(new StateMachineId("expose", "one").BehaviorId, StreamSender(next));
         }
         Assert.AreEqual(HttpStatusCode.OK, (await client.PostAsync(root + "/nextState", JsonBody(new { }))).StatusCode);
         Assert.AreEqual(12, (await GetJson(client, root + "/settings/count")).GetProperty("response").GetProperty("value").GetInt32());
@@ -198,6 +198,10 @@ public sealed class MinimalApiIsolation
             link.GetProperty("method").GetString() == "GET" &&
             link.GetProperty("href").GetString()!.EndsWith("/settings/count", StringComparison.Ordinal)));
     }
+
+    private static BehaviorId StreamSender(JsonElement notification)
+        => notification.GetProperty("headers").GetProperty(EventHeaderNames.SenderId)
+            .Deserialize<BehaviorId>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
     private static async Task<JsonElement> ReadStreamEvent(StreamReader reader, CancellationToken cancellationToken)
     {

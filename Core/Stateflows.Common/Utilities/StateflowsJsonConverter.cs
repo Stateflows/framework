@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Diagnostics;
+using JsonElement = System.Text.Json.JsonElement;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
@@ -19,27 +20,27 @@ namespace Stateflows.Common.Utilities
             TypeNameHandling = TypeNameHandling.All,
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
             ContractResolver = new CamelCasePropertyNamesContractResolver(),
-            Converters = { new EntityValueJsonConverter() }
+            Converters = { new EntityValueJsonConverter(), new JsonElementConverter() }
         };
 
         private static readonly JsonSerializerSettings PolymorphicSettings = new JsonSerializerSettings()
         {
             TypeNameHandling = TypeNameHandling.All,
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
-            Converters = { new EntityValueJsonConverter() }
+            Converters = { new EntityValueJsonConverter(), new JsonElementConverter() }
         };
 
         private static readonly JsonSerializerSettings CamelSettings = new JsonSerializerSettings()
         {
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
             ContractResolver = new CamelCasePropertyNamesContractResolver(),
-            Converters = { new EntityValueJsonConverter() }
+            Converters = { new EntityValueJsonConverter(), new JsonElementConverter() }
         };
 
         private static readonly JsonSerializerSettings Settings = new JsonSerializerSettings()
         {
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
-            Converters = { new EntityValueJsonConverter() }
+            Converters = { new EntityValueJsonConverter(), new JsonElementConverter() }
         };
 
         /// <summary>Clones a reference value through a polymorphic JSON round trip.</summary>
@@ -160,5 +161,19 @@ namespace Stateflows.Common.Utilities
                 : typeof(T) == typeof(string)
                     ? JToken.Parse($"\"{value}\"").Value<T>()
                     : JToken.Parse(value).Value<T>();
+    }
+
+    internal sealed class JsonElementConverter : JsonConverter
+    {
+        public override bool CanConvert(Type objectType) => objectType == typeof(JsonElement);
+
+        public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer)
+            => writer.WriteRawValue(((JsonElement)value).GetRawText());
+
+        public override object ReadJson(JsonReader reader, Type objectType, object existingValue, JsonSerializer serializer)
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(JToken.ReadFrom(reader).ToString(Formatting.None));
+            return document.RootElement.Clone();
+        }
     }
 }

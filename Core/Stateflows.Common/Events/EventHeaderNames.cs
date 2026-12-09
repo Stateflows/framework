@@ -27,6 +27,10 @@ public static class EventHeaderNames
     public const string NotificationWatch = "x-stateflows-notification-watch";
     public const string OriginalExecutionTrigger = "x-stateflows-original-execution-trigger";
     public const string Retain = "x-stateflows-retain";
+    /// <summary>Identifies the behavior that sent an event or notification.</summary>
+    public const string SenderId = "x-stateflows-sender-id";
+    /// <summary>Records when an event or notification was sent.</summary>
+    public const string SentAt = "x-stateflows-sent-at";
     public const string Stream = "x-stateflows-stream";
     public const string StreamedActivityExecution = "x-stateflows-streamed-activity-execution";
     public const string TimeToLive = "x-stateflows-time-to-live";

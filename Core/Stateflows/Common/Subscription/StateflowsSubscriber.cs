@@ -33,9 +33,7 @@ internal class StateflowsSubscriber(
         foreach (var notificationEvent in notificationEvents)
         {
             var holder = notificationEvent.ToEventHolder(headers, publisherBehaviorId);
-            holder.SentAt = DateTime.Now;
-            holder.TimeToLive = EventHeaderValues.GetInt32(holder.Headers, EventHeaderNames.TimeToLive);
-            holder.Retained = EventHeaderValues.IsEnabled(holder.Headers, EventHeaderNames.Retain);
+            holder.Headers[EventHeaderNames.SentAt] = DateTime.Now;
 
             using var context = new BehaviorActionContext(senderContext, serviceProvider);
             await commonInterceptor.NotificationPublishedAsync(senderContext, context, notificationEvent, holder.Headers);

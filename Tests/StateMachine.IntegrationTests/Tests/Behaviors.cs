@@ -231,11 +231,11 @@ namespace StateMachine.IntegrationTests.Tests
                                         executionCount++;
                                         if (executionCount == 1)
                                         {
-                                            c.Behavior.Publish(new SomeNotification());
+                                            c.Behavior.Publish(new SomeNotification(), _ => { });
                                         }
                                         if (executionCount == 2)
                                         {
-                                            c.Behavior.Publish(new OtherNotification());
+                                            c.Behavior.Publish(new OtherNotification(), _ => { });
                                         }
                                     }
                                     else
@@ -270,7 +270,8 @@ namespace StateMachine.IntegrationTests.Tests
                                                 await ownerBehavior.DispatchAsync(new SomeNotification());
                                             }
                                         }
-                                    )
+                                    ),
+                                    async c => c.Event.TheresSomethingHappeningHere
                                 )
                             )
                             .AddTransition<SomeNotification>("state2")

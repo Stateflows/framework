@@ -49,7 +49,7 @@ public sealed class RuntimeConfigurationTests
             var grain = host.Services.GetRequiredService<IGrainFactory>().GetGrain<IBehaviorGrain>(
                 StateflowsGrainKeys.ForBehavior("host", new BehaviorId(BehaviorType.StateMachine, "storage-test", "instance")));
             EventHolder input = new Initialize().ToEventHolder();
-            input.SentAt = DateTime.UtcNow;
+            input.Headers[EventHeaderNames.SentAt] = DateTime.UtcNow;
             Assert.AreEqual(EventStatus.Initialized, (await grain.ProcessEventAsync(input, default)).Status);
             CollectionAssert.AreEquivalent(new[]
             {
@@ -133,7 +133,7 @@ public sealed class RuntimeConfigurationTests
             {
                 services.AddStateflows(sf => sf.AddStateMachines(machines =>
                     machines.AddStateMachine("storage-test", machine => machine.AddInitialState("idle", state =>
-                        state.AddOnEntry(c => c.Behavior.Publish(new StorageNotification()))))));
+                        state.AddOnEntry(c => c.Behavior.Publish(new StorageNotification(), _ => { }))))));
             })
             .ConfigureLogging(logging => logging.SetMinimumLevel(LogLevel.Error))
             .UseOrleans(silo =>

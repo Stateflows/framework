@@ -71,9 +71,9 @@ public sealed class OpenSubscriptionLegacy : StateflowsTestClass
                         if (context.Event.Flag is { } flag)
                             headers[EventHeaderNames.GlobalPublish] = flag;
                         if (context.Event.Attributed)
-                            context.Behavior.Publish(new Notice("opt-in"), headers);
+                            context.Behavior.Publish(new Notice("opt-in"), _ => { }, headers);
                         else
-                            context.Behavior.Publish(new LocalNotice("opt-in"), headers);
+                            context.Behavior.Publish(new LocalNotice("opt-in"), _ => { }, headers);
                         return Task.CompletedTask;
                     }))
                     .AddInternalTransition<Emit>(transition => transition.AddEffect(context =>
@@ -86,7 +86,7 @@ public sealed class OpenSubscriptionLegacy : StateflowsTestClass
                         };
                         if (context.Event.Id is { } id)
                             headers[EventHeaderNames.EventId] = id;
-                        context.Behavior.Publish(new Notice(context.Event.Value), headers);
+                        context.Behavior.Publish(new Notice(context.Event.Value), _ => { }, headers);
                         return Task.CompletedTask;
                     }))
                     .AddInternalTransition<EmitPayloads>(transition => transition.AddEffect(context =>
@@ -96,17 +96,17 @@ public sealed class OpenSubscriptionLegacy : StateflowsTestClass
                         {
                             factory.Create("open-first", _ => { }),
                             factory.Create("open-second", _ => { })
-                        }, new Dictionary<string, object> { [EventHeaderNames.GlobalPublish] = true });
+                        }, builder => builder.PublishGlobally());
                         return Task.CompletedTask;
                     }))
                     .AddInternalTransition<EmitFromEmbeddedAction>(transition => transition.AddEffectAction(context =>
                     {
                         if (context.TryGetParentBehaviorContext(out var parent))
-                            parent.PublishRetained(new Notice("parent"),
-                                new Dictionary<string, object> { [EventHeaderNames.Topic] = "foo:42" });
+                            parent.Publish(new Notice("parent"),
+                                builder => builder.Retain().WithTopic("foo:42"));
                         if (context.TryGetOwnerBehaviorContext(out var owner))
-                            owner.PublishRetained(new Notice("owner"),
-                                new Dictionary<string, object> { [EventHeaderNames.Topic] = "orders:created" });
+                            owner.Publish(new Notice("owner"),
+                                builder => builder.Retain().WithTopic("orders:created"));
                         return Task.CompletedTask;
                     }))))
             .AddStateMachine("open-test-receiver", machine => machine
@@ -128,8 +128,8 @@ public sealed class OpenSubscriptionLegacy : StateflowsTestClass
                     })))))
           .AddActions(actions => actions.AddAction("open-test-stateless", context =>
           {
-              context.Behavior.PublishRetained(new Notice("stateless"),
-                  new Dictionary<string, object> { [EventHeaderNames.Topic] = "actions:run" });
+              context.Behavior.Publish(new Notice("stateless"),
+                  builder => builder.Retain().WithTopic("actions:run"));
               return Task.CompletedTask;
           }, action => action.SetIsStateless(true)));
     }

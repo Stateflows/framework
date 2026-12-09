@@ -129,7 +129,7 @@ namespace Stateflows.Activities.Registration.Builders
                     else if (!ImplicitConverter.TryConvert(source.BoxedPayload, out payload))
                         throw new StateflowsRuntimeException(
                             $"Failed to convert event of type {source.BoxedPayload.GetType()} to {typeof(TInitializationEvent)}");
-                    holder = new EventHolder<TInitializationEvent> { Payload = payload, Id = source.Id, Headers = source.Headers };
+                    holder = new EventHolder<TInitializationEvent> { Payload = payload, Headers = source.Headers };
                 }
 
                 var context = new ActivityInitializationContext<TInitializationEvent>(

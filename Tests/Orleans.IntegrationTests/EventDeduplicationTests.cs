@@ -63,7 +63,7 @@ public sealed partial class BehaviorNotificationTests
         Assert.AreNotEqual(payload.ToTypedEventHolder().Id, payload.ToTypedEventHolder().Id);
 
         var envelopeId = Guid.NewGuid();
-        holder.Id = envelopeId;
+        holder.Headers[EventHeaderNames.EventId] = envelopeId;
         Assert.AreEqual(envelopeId, holder.ToTypedEventHolder().Id);
         Assert.AreEqual(id, holder.ToTypedEventHolder(headers).Id);
         Assert.AreEqual(envelopeId, holder.ToTypedEventHolder().Id);
@@ -161,11 +161,14 @@ public sealed partial class BehaviorNotificationTests
                 var sentAt = DateTime.UtcNow;
                 var envelope = new EventHolder<RecordValue>
                 {
-                    Id = Guid.NewGuid(),
                     Payload = new RecordValue { Value = 31 },
-                    SentAt = sentAt,
-                    TimeToLive = 300,
-                    Headers = new Dictionary<string, object> { ["initial"] = true }
+                    Headers = new Dictionary<string, object>
+                    {
+                        [EventHeaderNames.EventId] = Guid.NewGuid(),
+                        [EventHeaderNames.SentAt] = sentAt,
+                        [EventHeaderNames.TimeToLive] = 300,
+                        ["initial"] = true
+                    }
                 };
                 // Initialize separately because the header above intentionally disallows implicit initialization.
                 Assert.AreEqual(EventStatus.Initialized, (await behavior.SendAsync(new Initialize())).Status);
@@ -174,7 +177,7 @@ public sealed partial class BehaviorNotificationTests
                 Assert.AreEqual(EventStatus.Duplicated, (await envelope.SendAsync(behavior)).Status);
                 Assert.AreEqual(EventStatus.Duplicated,
                     (await behavior.SendAsync(envelope, new Dictionary<string, object> { ["extra"] = true })).Status);
-                Assert.AreEqual(2, envelope.Headers.Count, "Extra delivery headers must not mutate the source envelope.");
+                Assert.AreEqual(4, envelope.Headers.Count, "Extra delivery headers must not mutate the source envelope.");
 
                 var management = host.Services.GetRequiredService<IGrainFactory>().GetGrain<IManagementGrain>(0);
                 await management.ForceActivationCollection(TimeSpan.Zero);
@@ -186,8 +189,11 @@ public sealed partial class BehaviorNotificationTests
                 var expired = new EventHolder<RecordValue>
                 {
                     Payload = new RecordValue { Value = 33 },
-                    SentAt = DateTime.UtcNow.AddMinutes(-1),
-                    TimeToLive = 1
+                    Headers = new Dictionary<string, object>
+                    {
+                        [EventHeaderNames.SentAt] = DateTime.UtcNow.AddMinutes(-1),
+                        [EventHeaderNames.TimeToLive] = 1
+                    }
                 };
                 Assert.AreEqual(EventStatus.Invalid, (await expired.SendAsync(behavior)).Status);
                 Assert.IsFalse(values.Reader.TryRead(out _), "Envelope TTL must survive the public send path.");
@@ -288,6 +294,7 @@ public sealed partial class BehaviorNotificationTests
             await management.ForceActivationCollection(TimeSpan.Zero);
             Assert.AreEqual(EventStatus.Duplicated, (await grain.ProcessEventAsync(notification, default)).Status);
             notification.Id = Guid.NewGuid();
+            notification.Headers[EventHeaderNames.EventId] = StateflowsJsonConverter.SerializePolymorphicObject(notification.Id);
             Assert.AreEqual(EventStatus.Consumed, (await grain.ProcessEventAsync(notification, default)).Status);
             Assert.AreEqual(42, await values.Reader.ReadAsync().AsTask().WaitAsync(DeliveryTimeout));
             Assert.IsFalse(values.Reader.TryRead(out _));
@@ -355,6 +362,7 @@ public sealed partial class BehaviorNotificationTests
             Assert.AreEqual(EventStatus.Consumed, (await grain.ProcessEventAsync(zero, default)).Status);
 
             positive.SentAt = DateTime.UtcNow.AddMinutes(-5);
+            positive.Headers[EventHeaderNames.SentAt] = StateflowsJsonConverter.SerializePolymorphicObject(positive.SentAt);
             Assert.AreEqual(EventStatus.Invalid, (await grain.ProcessEventAsync(positive, default)).Status);
             var expiredUnseen = CreateNotification(new RetainedCustomNotification { Value = 3 }, CreatePublisherId("source"),
                 timeToLive: 1, sentAt: DateTime.UtcNow.AddMinutes(-1));
@@ -490,6 +498,7 @@ public sealed partial class BehaviorNotificationTests
             Assert.AreEqual(EventStatus.Failed, (await grain.ProcessEventAsync(notification, default)).Status);
             var retry = CreateNotification(new RetainedCustomNotification { Value = 8 }, CreatePublisherId("source"));
             retry.Id = notification.Id;
+            retry.Headers[EventHeaderNames.EventId] = StateflowsJsonConverter.SerializePolymorphicObject(retry.Id);
             Assert.AreEqual(EventStatus.Consumed, (await grain.ProcessEventAsync(retry, default)).Status);
             Assert.AreEqual(EventStatus.Duplicated, (await grain.ProcessEventAsync(retry, default)).Status);
             CollectionAssert.AreEqual(new[] { 8 }, DrainValues(values.Reader));

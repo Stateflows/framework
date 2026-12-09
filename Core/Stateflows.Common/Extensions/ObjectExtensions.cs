@@ -34,14 +34,16 @@ namespace Stateflows.Common.Utilities
         /// <param name="payload">The payload to wrap.</param>
         /// <param name="senderId">Optional identifier of the sender.</param>
         /// <returns>A new event envelope with a generated delivery identifier.</returns>
+        /// <remarks>A positive time-to-live without a send time is stamped when the envelope is prepared.</remarks>
         [DebuggerHidden]
         public static EventHolder<TEvent> ToEventHolder<TEvent>(this TEvent payload, BehaviorId? senderId = null)
         {
             var holder = new EventHolder<TEvent>()
            {
                Payload = payload,
-               SenderId = senderId,
            };
+            if (senderId.HasValue)
+                holder.Headers[EventHeaderNames.SenderId] = senderId.Value;
             PopulateEventHeaders(holder, typeof(TEvent), holder.Headers);
             return holder;
         }
@@ -52,6 +54,7 @@ namespace Stateflows.Common.Utilities
         /// <param name="headers">Headers copied into the envelope; a supplied event-ID header is preserved.</param>
         /// <param name="senderId">Optional identifier of the sender.</param>
         /// <returns>A new envelope carrying the supplied payload and header values.</returns>
+        /// <remarks>A positive time-to-live without a send time is stamped when the envelope is prepared.</remarks>
         [DebuggerHidden]
         public static EventHolder<TEvent> ToEventHolder<TEvent>(this TEvent payload, IDictionary<string, object> headers, BehaviorId? senderId = null)
         {
@@ -59,8 +62,9 @@ namespace Stateflows.Common.Utilities
             {
                 Payload = payload,
                 Headers = headers?.ToDictionary() ?? new Dictionary<string, object>(),
-                SenderId = senderId,
             };
+            if (senderId.HasValue)
+                holder.Headers[EventHeaderNames.SenderId] = senderId.Value;
             PopulateEventHeaders(holder, typeof(TEvent), holder.Headers);
             return holder;
         }
@@ -70,6 +74,7 @@ namespace Stateflows.Common.Utilities
         /// <param name="payload">The non-null payload or existing envelope.</param>
         /// <param name="senderId">The sender assigned to a newly created envelope.</param>
         /// <returns>The existing envelope, or a new envelope specialized for the runtime payload type.</returns>
+        /// <remarks>A positive time-to-live without a send time is stamped when the envelope is prepared.</remarks>
         [DebuggerHidden]
         public static EventHolder ToTypedEventHolder<TEvent>(this TEvent payload, BehaviorId? senderId = null)
         {
@@ -81,7 +86,8 @@ namespace Stateflows.Common.Utilities
 
             var eventType = payload.GetType();
             var holder = CreateTypedEventHolder(payload, eventType);
-            holder.SenderId = senderId;
+            if (senderId.HasValue)
+                holder.Headers[EventHeaderNames.SenderId] = senderId.Value;
 
             PopulateEventHeaders(holder, eventType, holder.Headers);
             return holder;
@@ -93,7 +99,8 @@ namespace Stateflows.Common.Utilities
         /// <param name="headers">Headers copied into a new envelope or merged by key into an existing envelope's clone.</param>
         /// <param name="senderId">The sender assigned only when creating an envelope for a raw payload.</param>
         /// <returns>A new runtime-typed envelope, a clone when headers are merged, or the original envelope when headers are null.</returns>
-        /// <remarks>A supplied event-ID header is preserved; otherwise an identifier is generated once.</remarks>
+        /// <remarks>A supplied event-ID header is preserved; otherwise an identifier is generated once.
+        /// A positive time-to-live without a send time is stamped when the envelope is prepared.</remarks>
         [DebuggerHidden]
         public static EventHolder ToTypedEventHolder<TEvent>(this TEvent payload, IDictionary<string, object> headers, BehaviorId? senderId = null)
         {
@@ -113,7 +120,8 @@ namespace Stateflows.Common.Utilities
             var payloadType = payload.GetType();
             var holderForPayload = CreateTypedEventHolder(payload, payloadType);
             holderForPayload.Headers = headers?.ToDictionary() ?? new Dictionary<string, object>();
-            holderForPayload.SenderId = senderId;
+            if (senderId.HasValue)
+                holderForPayload.Headers[EventHeaderNames.SenderId] = senderId.Value;
             PopulateEventHeaders(holderForPayload, payloadType, holderForPayload.Headers);
 
             return holderForPayload;
@@ -143,6 +151,9 @@ namespace Stateflows.Common.Utilities
             if (!headers.ContainsKey(EventHeaderNames.TimeToLive) &&
                 eventType.GetCustomAttribute<TimeToLiveAttribute>(true) is { } timeToLive)
                 headers[EventHeaderNames.TimeToLive] = timeToLive.SecondsToLive;
+            if (!headers.ContainsKey(EventHeaderNames.SentAt) &&
+                EventHeaderValues.GetInt32(headers, EventHeaderNames.TimeToLive) > 0)
+                headers[EventHeaderNames.SentAt] = DateTime.Now;
             if (!headers.ContainsKey(EventHeaderNames.NoDeduplication) && eventType.GetCustomAttribute<NoDeduplicationAttribute>(true) != null)
                 headers[EventHeaderNames.NoDeduplication] = true;
             if (!headers.ContainsKey(EventHeaderNames.NoForwarding) && eventType.GetCustomAttribute<NoForwardingAttribute>(true) != null)

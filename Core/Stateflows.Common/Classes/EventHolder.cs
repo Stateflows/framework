@@ -2,18 +2,26 @@
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Stateflows.Common.Interfaces;
 
 namespace Stateflows.Common
 {
     /// <summary>Provides the transport envelope and delivery metadata for an event payload.</summary>
+    /// <remarks>
+    /// Identity, retention, time-to-live, send time and sender are read from <see cref="Headers"/>.
+    /// Persisted envelopes must contain these headers; separate legacy metadata fields are not restored.
+    /// </remarks>
     public abstract class EventHolder
     {
         private Dictionary<string, object> headers = [];
+        private static readonly JsonSerializerOptions headerJsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-        /// <summary>Gets or sets the identifier stored in the event-id header.</summary>
+        /// <summary>Gets the identifier stored in the event-id header.</summary>
         public Guid Id
         {
             get
@@ -25,14 +33,12 @@ namespace Stateflows.Common
                     return id;
 
                 if (value is string text && Guid.TryParse(text, out id))
-                {
-                    Headers[EventHeaderNames.EventId] = id;
                     return id;
-                }
+                if (value is JsonElement element && element.ValueKind == JsonValueKind.String && element.TryGetGuid(out id))
+                    return id;
 
                 throw new InvalidOperationException($"Header '{EventHeaderNames.EventId}' must contain a GUID.");
             }
-            set => Headers[EventHeaderNames.EventId] = value;
         }
 
         /// <summary>Gets the event name represented by this envelope.</summary>
@@ -53,17 +59,50 @@ namespace Stateflows.Common
             }
         }
         
-        /// <summary>Gets or sets the delivery time-to-live in seconds.</summary>
-        public int TimeToLive { get; set; }
+        /// <summary>Gets the delivery time-to-live in seconds from the headers.</summary>
+        [JsonIgnore]
+        public int TimeToLive => EventHeaderValues.GetInt32(Headers, EventHeaderNames.TimeToLive);
         
-        /// <summary>Gets or sets whether this event is retained by the notification store.</summary>
-        public bool Retained { get; set; }
+        /// <summary>Gets whether this event is retained by the notification store.</summary>
+        [JsonIgnore]
+        public bool Retained => EventHeaderValues.IsEnabled(Headers, EventHeaderNames.Retain);
 
-        /// <summary>Gets or sets the time at which the event was sent.</summary>
-        public DateTime SentAt { get; set; }
+        /// <summary>Gets the send time from the headers, or the default date when absent.</summary>
+        [JsonIgnore]
+        public DateTime SentAt
+        {
+            get
+            {
+                if (!Headers.TryGetValue(EventHeaderNames.SentAt, out var value))
+                    return default;
+                if (value is DateTime sentAt)
+                    return sentAt;
+                if (value is string text && DateTime.TryParse(text, CultureInfo.InvariantCulture,
+                        DateTimeStyles.RoundtripKind, out sentAt))
+                    return sentAt;
+                if (value is JsonElement element && element.ValueKind == JsonValueKind.String && element.TryGetDateTime(out sentAt))
+                    return sentAt;
+                throw new InvalidOperationException($"Header '{EventHeaderNames.SentAt}' must contain a date and time.");
+            }
+        }
 
-        /// <summary>Gets or sets the identifier of the sending behavior, when available.</summary>
-        public BehaviorId? SenderId { get; set; }
+        /// <summary>Gets the sending behavior identifier from the headers, when available.</summary>
+        [JsonIgnore]
+        public BehaviorId? SenderId
+        {
+            get
+            {
+                if (!Headers.TryGetValue(EventHeaderNames.SenderId, out var value))
+                    return null;
+                if (value is BehaviorId senderId)
+                    return senderId;
+                if (value is JObject jsonObject)
+                    return jsonObject.ToObject<BehaviorId>();
+                if (value is JsonElement element && element.ValueKind == JsonValueKind.Object)
+                    return element.Deserialize<BehaviorId>(headerJsonOptions);
+                throw new InvalidOperationException($"Header '{EventHeaderNames.SenderId}' must contain a behavior identifier.");
+            }
+        }
 
         /// <summary>Gets or sets the validation result for the current delivery.</summary>
         /// <remarks>The result includes payload validation performed before the event is processed.</remarks>

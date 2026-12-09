@@ -246,13 +246,13 @@ namespace Stateflows.Activities.Registration
                     if (publicationNode.Retain)
                         headers[EventHeaderNames.Retain] = true;
                     if (publicationNode.PublishScope.HasFlag(PublishScope.Self))
-                        c.Behavior.PublishRange(events, headers);
+                        c.Behavior.PublishRange(events, _ => { }, headers);
                     if (publicationNode.PublishScope.HasFlag(PublishScope.Parent) &&
                         c.TryGetParentBehaviorContext(out var parent))
-                        parent.PublishRange(events, headers);
+                        parent.PublishRange(events, _ => { }, headers);
                     if (publicationNode.PublishScope.HasFlag(PublishScope.Owner) &&
                         c.TryGetOwnerBehaviorContext(out var owner))
-                        owner.PublishRange(events, headers);
+                        owner.PublishRange(events, _ => { }, headers);
                 },
                 b =>
                 {

@@ -660,13 +660,7 @@ internal class StateflowsBehavior(
 
     private static EventHolder CopyEnvelope(EventHolder source, TokensInputEvent payload)
     {
-        var result = payload.ToTypedEventHolder(source.Headers);
-        result.Id = source.Id;
-        result.Retained = source.Retained;
-        result.SenderId = source.SenderId;
-        result.SentAt = source.SentAt;
-        result.TimeToLive = source.TimeToLive;
-        return result;
+        return payload.ToTypedEventHolder(source.Headers);
     }
 
     private async Task RecoverActivityAsync()
@@ -749,7 +743,7 @@ internal class StateflowsBehavior(
             try
             {
                 var holder = timeEvent.ToTypedEventHolder();
-                holder.Id = timeEvent.Id;
+                holder.Headers[EventHeaderNames.EventId] = timeEvent.Id;
                 // Live time events use transactional execution provenance even when delivered by the stream pump.
                 holder.Headers[EventHeaderNames.StreamedActivityExecution] = new StreamedActivityExecution { TransactionalSource = true };
                 var work = new AdmittedStreamEvent((OrleansEventHolder)holder, admission.Lease!, timeEvent.Id);
@@ -1236,8 +1230,8 @@ internal class StateflowsBehavior(
                     var response = eventHolder.GetResponseHolder();
                     if (response != null)
                     {
-                        response.SenderId = BehaviorId;
-                        response.SentAt = DateTime.Now;
+                        response.Headers[EventHeaderNames.SenderId] = BehaviorId;
+                        response.Headers[EventHeaderNames.SentAt] = DateTime.Now;
                     }
                     interceptor.AfterExecute(BehaviorId, eventHolder);
                 }
@@ -1817,7 +1811,7 @@ internal class StateflowsBehavior(
             attempted.Add(timeEvent.Id);
             var holder = timeEvent.ToTypedEventHolder();
             // The occurrence id makes duplicate ticks hit the event receipt instead of executing again.
-            holder.Id = timeEvent.Id;
+            holder.Headers[EventHeaderNames.EventId] = timeEvent.Id;
             var result = await ProcessEventAsync(holder, CancellationToken.None);
             if (result.Status is EventStatus.Failed or EventStatus.Overloaded)
             {
