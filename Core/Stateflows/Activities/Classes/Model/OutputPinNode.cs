@@ -1,15 +1,19 @@
-using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Stateflows.Common.Interfaces;
+using Stateflows.Activities.Context.Classes;
 
 namespace Stateflows.Activities;
 
-/// <summary>Publishes each input token as an output notification.</summary>
-/// <typeparam name="TEvent">The output notification type.</typeparam>
+/// <summary>Passes input tokens to an activity output boundary.</summary>
+/// <typeparam name="TEvent">The output token type.</typeparam>
 public sealed class OutputPinNode<TEvent>(IInputTokens<TEvent> tokens) :
-    IPublishEventActionNode<TEvent>, ITokenConsumer<TEvent>
+    IActionNode, ITokenConsumer<TEvent>
 {
     /// <inheritdoc />
-    public Task<IEnumerable<TEvent>> GenerateEventsAsync()
-        => Task.FromResult<IEnumerable<TEvent>>([.. tokens]);
+    public Task ExecuteAsync(CancellationToken cancellationToken)
+    {
+        ((Stateflows.Activities.Context.Interfaces.IActionContext)ActivityNodeContextAccessor.Context.Value).OutputRange(tokens);
+        return Task.CompletedTask;
+    }
 }

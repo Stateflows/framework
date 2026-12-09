@@ -14,7 +14,7 @@ namespace Stateflows.StateMachines.Engine
 {
     internal class Behaviors : StateMachinePlugin
     {
-        public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             var status = EventStatus.Failed;
             try
@@ -28,17 +28,17 @@ namespace Stateflows.StateMachines.Engine
                     if (status == EventStatus.NotConsumed)
                     {
                         var headers = context.Headers
-                            .Where(p => p.Value is not BehaviorEmbedding)
+                            .Where(p => p.Key != EventHeaderNames.BehaviorEmbedding)
                             .ToDictionary();
 
-                        var noBubblingAttribute = context.Event.GetType().GetCustomAttribute<NoBubblingAttribute>();
-                        if (!headers.Values.Any(h => h is NoBubbling) && noBubblingAttribute == null)
+                        if (!EventHeaderValues.IsEnabled(headers, EventHeaderNames.NoBubbling))
                         {
-                            var noForwardingAttribute = context.Event.GetType().GetCustomAttribute<NoForwardingAttribute>();
-                            if (!headers.Values.Any(h => h is NoForwarding) && noForwardingAttribute == null)
+                            if (!EventHeaderValues.IsEnabled(headers, EventHeaderNames.NoForwarding))
                             {
-                                headers[nameof(NoForwarding)] = new NoForwarding();
+                                headers[EventHeaderNames.NoForwarding] = true;
                             }
+                            if (LegacyExecutionScope.Current != null)
+                                headers[EventHeaderNames.EventId] = Guid.NewGuid();
 
                             if (context.TryGetParentBehaviorContext(out var parentBehaviorContext))
                             {
@@ -62,12 +62,12 @@ namespace Stateflows.StateMachines.Engine
             var behaviorId = vertex.GetBehaviorId(context.Behavior.Id);
             var initializationRequest = (vertex.BehaviorInitializationBuilder != null
                 ? vertex.BehaviorInitializationBuilder(context) : new Initialize()).ToTypedEventHolder();
-            initializationRequest.Headers[nameof(BehaviorEmbedding)] = new BehaviorEmbedding
+            initializationRequest.Headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding
             {
                 OwnerId = context.TryGetOwnerBehaviorContext(out var ownerBehavior) ? ownerBehavior.Id : context.Behavior.Id,
                 ParentId = context.Behavior.Id
             };
-            initializationRequest.Headers[nameof(ForcedReset)] = new ForcedReset();
+            initializationRequest.Headers[EventHeaderNames.ForcedReset] = true;
             var root = ((StateActionContext)context).Context;
             await root.Executor.Inspector.OnHostedBehaviorInitializeAsync(
                 new HostedBehaviorObservationContext(root, vertex, behaviorId, initializationRequest), () =>

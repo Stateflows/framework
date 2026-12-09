@@ -11,6 +11,7 @@ using Stateflows.StateMachines.Models;
 using Stateflows.StateMachines.Extensions;
 using Stateflows.StateMachines.Registration;
 using Stateflows.StateMachines.Context.Classes;
+using Stateflows.StateMachines.Context;
 using Stateflows.StateMachines.Inspection.Classes;
 using Stateflows.StateMachines.Registration.Interfaces;
 
@@ -41,15 +42,24 @@ namespace Stateflows.StateMachines.Engine
             ObserverFactories.AddRange(Executor.Graph.ObserverFactories);
         }
 
-        public async Task BuildAsync(IStateMachineActionContext context)
+        public async Task BuildAsync(StateMachineActionContext context)
         {
-            Observers = await Task.WhenAll(ObserverFactories.Select(t => t(Executor.ServiceProvider, context)));
-            
-            Interceptors = await Task.WhenAll(InterceptorFactories.Select(t => t(Executor.ServiceProvider, context)));
-            
-            ExceptionHandlers = await Task.WhenAll(ExceptionHandlerFactories.Select(t => t(Executor.ServiceProvider, context)));
-
-            Plugins = Executor.ServiceProvider.GetRequiredService<IEnumerable<IStateMachinePlugin>>().ToArray();
+            var previous = StateMachinesContextHolder.StateMachineContext.Value;
+            StateMachinesContextHolder.StateMachineContext.Value = context.StateMachine;
+            try
+            {
+                Observers = await Task.WhenAll(ObserverFactories.Select(t => t(Executor.ServiceProvider, context)));
+                Interceptors = await Task.WhenAll(InterceptorFactories.Select(t => t(Executor.ServiceProvider, context)));
+                CommonInterceptor.SetScopedInterceptors(Executor.Context.Context, Interceptors);
+                ExceptionHandlers = await Task.WhenAll(ExceptionHandlerFactories.Select(t => t(Executor.ServiceProvider, context)));
+                Plugins = Executor.ServiceProvider.GetRequiredService<IEnumerable<IStateMachinePlugin>>().ToArray();
+                foreach (var plugin in Plugins)
+                    plugin.BindExecutor(Executor);
+            }
+            finally
+            {
+                StateMachinesContextHolder.StateMachineContext.Value = previous;
+            }
         }
 
         public ActionInspection InitializeInspection;
@@ -70,7 +80,7 @@ namespace Stateflows.StateMachines.Engine
         private readonly List<StateMachineObserverFactoryAsync> ObserverFactories = [];
 
         private IStateMachineObserver[] Observers;
-        private IStateMachineInterceptor[] Interceptors;
+        private IBehaviorInterceptor[] Interceptors;
         private IStateMachineExceptionHandler[] ExceptionHandlers;
         private IStateMachinePlugin[] Plugins;
 
@@ -222,6 +232,7 @@ namespace Stateflows.StateMachines.Engine
                 if (context.Context.EventHolder.IsRespondedTo())
                 {
                     await GlobalInterceptor.DoRequestRespondedAsync(
+                        context.Context.Context,
                         context,
                         context.Context.EventHolder,
                         context.Context.EventHolder.GetResponseHolder());

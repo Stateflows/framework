@@ -38,9 +38,9 @@ public sealed partial class BehaviorNotificationTests
                     .AddInitialState("idle", state => state.AddInternalTransition<DispatchTurn>(transition =>
                         transition.AddEffect(async c =>
                         {
-                            c.Behavior.Publish(new DeferredNotice(1));
-                            c.Behavior.Publish(new HeaderProgress(2));
-                            c.Behavior.Publish(new AttributeProgress(3));
+                            c.Behavior.Publish(new DeferredNotice(1), _ => { });
+                            c.Behavior.Publish(new HeaderProgress(2), _ => { });
+                            c.Behavior.Publish(new AttributeProgress(3), _ => { });
                             probe.Entered.TrySetResult();
                             await probe.Release.Task;
                             if (c.Event.Fail)

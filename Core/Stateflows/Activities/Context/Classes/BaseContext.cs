@@ -42,7 +42,7 @@ namespace Stateflows.Activities.Context.Classes
         public virtual ExecutionMode ExecutionMode { get; }
         public object? ExecutionTrigger => ExecutionMode == ExecutionMode.Streamed ? null : executionTriggerHolder?.BoxedPayload;
         public Guid? ExecutionTriggerId => ExecutionMode == ExecutionMode.Streamed ? null : executionTriggerHolder?.Id;
-        public IDictionary<string, EventHeader>? Headers => ExecutionMode == ExecutionMode.Streamed ? null : executionTriggerHolder?.Headers;
+        public IDictionary<string, object>? Headers => ExecutionMode == ExecutionMode.Streamed ? null : executionTriggerHolder?.Headers;
 
         private ActivityContext? activity;
         public ActivityContext Activity

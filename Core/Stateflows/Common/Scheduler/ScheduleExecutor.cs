@@ -38,11 +38,34 @@ namespace Stateflows.Common.Scheduler
 
                         if (timeEvents.Length != 0 && behaviorLocator.TryLocateBehavior(context.Id, out var behavior))
                         {
-                            foreach (var timeEvent in timeEvents)
+                            using (behavior)
                             {
-                                _ = SendAsyncMethod
-                                    .MakeGenericMethod(timeEvent.GetType())
-                                    .Invoke(behavior, [timeEvent, null]);
+                                foreach (var timeEvent in timeEvents)
+                                {
+                                    if (timeEvent is RecurringEvent && DateTime.UtcNow - timeEvent.TriggerTime > TimeSpan.FromMinutes(1))
+                                    {
+                                        await using var behaviorLock = await @lock.AquireLockAsync(context.Id);
+                                        var current = await storage.HydrateAsync(context.Id);
+                                        if (current.PendingTimeEvents.TryGetValue(timeEvent.Id, out var pending) &&
+                                            pending is RecurringEvent recurring &&
+                                            DateTime.UtcNow - recurring.TriggerTime > TimeSpan.FromMinutes(1))
+                                        {
+                                            recurring.SetTriggerTime(DateTime.UtcNow);
+                                            if (recurring.TriggerTime <= DateTime.UtcNow)
+                                                throw new InvalidOperationException($"Recurring event {recurring.Id} did not advance to a future trigger time.");
+                                            current.TriggerTime = current.PendingTimeEvents.Values.Min(item => item.TriggerTime);
+                                            await storage.DehydrateAsync(current);
+                                        }
+                                        continue;
+                                    }
+
+                                    var result = await (Task<SendResult>)SendAsyncMethod
+                                        .MakeGenericMethod(timeEvent.GetType())
+                                        .Invoke(behavior, [timeEvent, null]);
+                                    if (result.Status is EventStatus.Failed or EventStatus.Overloaded or EventStatus.Undelivered)
+                                        logger.LogWarning("Scheduled event {EventId} for {BehaviorId} returned {Status}.",
+                                            timeEvent.Id, context.Id, result.Status);
+                                }
                             }
                         }
                     }

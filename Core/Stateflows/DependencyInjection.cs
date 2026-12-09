@@ -37,8 +37,15 @@ namespace Stateflows
         {
             if (!stateflowsBuilder.ServiceCollection.Any(x => x.ServiceType == typeof(StateflowsEngine)))
             {
+                stateflowsBuilder.EnsureStateflowServices();
                 stateflowsBuilder
                     .ServiceCollection
+                    .AddScoped<IStateflowsTenantExecutor>(services => new TenantExecutor(
+                        services.GetRequiredService<IStateflowsTenantProvider>(),
+                        services.GetRequiredService<ITenantAccessor>(),
+                        services.GetRequiredService<CommonInterceptor>(),
+                        services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<TenantExecutor>>(),
+                        validateTenant: true))
                     .AddSingleton<StateflowsEngine>(serviceProvider =>
                         new StateflowsEngine(serviceProvider, (StateflowsBuilder)stateflowsBuilder))
                     .AddSingleton<StateflowsService>()
@@ -66,6 +73,8 @@ namespace Stateflows
                     .AddScoped<CommonInterceptor>()
                     .AddSingleton<IBehaviorDispatchObserver, BehaviorObservation>()
                     .AddScoped<IStateflowsInterceptor, CommonInterceptor>()
+                    .AddScoped<IEventProcessor, Systems.Engine.Processor>()
+                    .AddTransient<IBehaviorProvider, Systems.Engine.Provider>()
                     .AddScoped<IStateflowsTenantExecutor, TenantExecutor>()
                     .AddTransient(provider =>
                         CommonContextHolder.ExecutionContext.Value ??
@@ -84,6 +93,10 @@ namespace Stateflows
                         throw new InvalidOperationException($"No service for type '{typeof(IOwnerBehaviorContext).FullName}' is available in this context.")
                     )
                     ;
+                var builder = (StateflowsBuilder)stateflowsBuilder;
+                builder.AddResource(Systems.Engine.Provider.ResourceName, _ => { });
+                foreach (var behaviorClass in Systems.Engine.Provider.Classes)
+                    builder.ResourcesByBehaviorClass[behaviorClass] = builder.ResourceNames[Systems.Engine.Provider.ResourceName];
             }
 
             return stateflowsBuilder;

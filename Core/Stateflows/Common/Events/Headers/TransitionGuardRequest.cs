@@ -2,7 +2,7 @@ using Stateflows.StateMachines.Models;
 
 namespace Stateflows.Common;
 
-internal sealed class TransitionGuardRequest : EventHeader
+internal sealed class TransitionGuardRequest
 {
     public string GuardIdentifier { get; set; }
     public EdgeType EdgeType { get; set; }
@@ -10,7 +10,7 @@ internal sealed class TransitionGuardRequest : EventHeader
     public string TargetName { get; set; }
 }
 
-internal sealed class TransitionGuardResponse : EventHeader
+internal sealed class TransitionGuardResponse
 {
     public string GuardIdentifier { get; set; }
 }

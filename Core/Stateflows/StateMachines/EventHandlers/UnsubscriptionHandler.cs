@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Threading.Tasks;
 using Stateflows.Common;
+using Stateflows.Common.Subscription;
 using Stateflows.StateMachines.Extensions;
 using Stateflows.StateMachines.Context.Interfaces;
 
@@ -10,17 +11,17 @@ namespace Stateflows.StateMachines.EventHandlers
     {
         public Type EventType => typeof(Unsubscribe);
 
-        public Task<EventStatus> TryHandleEventAsync<TEvent>(IEventContext<TEvent> context)
+        public async Task<EventStatus> TryHandleEventAsync<TEvent>(IEventContext<TEvent> context)
 
         {
             if (context.Event is Unsubscribe request)
             {
-                var result = context.Behavior.GetExecutor().Context.Context.RemoveSubscribers(request.BehaviorId, request.NotificationNames);
-
-                return Task.FromResult(EventStatus.Consumed);
+                var executor = context.Behavior.GetExecutor();
+                await StateflowsSubscriber.HandleUnsubscriptionAsync(executor.Context.Context, request, executor.ServiceProvider);
+                return EventStatus.Consumed;
             }
 
-            return Task.FromResult(EventStatus.NotConsumed);
+            return EventStatus.NotConsumed;
         }
     }
 }

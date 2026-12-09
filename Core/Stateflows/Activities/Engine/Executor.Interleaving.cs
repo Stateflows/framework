@@ -206,9 +206,10 @@ internal partial class Executor
             return [DoExecuteStructureAsync(node, scope, resuming ? null : frame.InputTokens, resume: resuming)];
         });
 
-        context.OutputTokens.AddRange(node.OutputPins.SelectMany(pin => Context.TakeOutputTokens(pin.Identifier, scope.ThreadId)));
-        context.OutputTokens.AddRange(node.ExceptionHandlers.SelectMany(handler => Context.GetOutputTokens(handler.Identifier, scope.ThreadId)));
         var finalized = Context.IsNodeCompleted(node, scope);
+        if (finalized)
+            context.OutputTokens.AddRange(node.OutputPins.SelectMany(pin => Context.TakeOutputTokens(pin.Identifier, scope.ThreadId)));
+        context.OutputTokens.AddRange(node.ExceptionHandlers.SelectMany(handler => Context.GetOutputTokens(handler.Identifier, scope.ThreadId)));
         Context.SetInterleavedIdleFrame(frame, !finalized);
         GetInterleaving(context).Finalized = finalized;
         if (finalized)

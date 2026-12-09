@@ -53,11 +53,13 @@ namespace Stateflows.Entities
 
         /// <summary>Visits all registered entity definitions and their elements.</summary>
         /// <param name="visitor">The visitor that receives registration callbacks.</param>
+        /// <returns>A task that completes when the requested definition traversal finishes.</returns>
         Task VisitEntitiesAsync(IEntityVisitor visitor);
         /// <summary>Visits one registered entity definition and its elements.</summary>
         /// <param name="entityName">The registered entity name.</param>
         /// <param name="version">The entity definition version.</param>
         /// <param name="visitor">The visitor that receives registration callbacks.</param>
+        /// <returns>A task that completes when the requested definition traversal finishes.</returns>
         Task VisitEntityAsync(string entityName, int version, IEntityVisitor visitor);
     }
 }

@@ -27,6 +27,7 @@ export interface EmbeddedBehavior {
 export interface BreakpointTarget {
   elementId: string;
   operation: string;
+  actionIndex?: number | null;
 }
 
 export interface LabelParts {
@@ -35,7 +36,6 @@ export interface LabelParts {
   effect?: string;
 }
 
-/** Lines with the same selectionId represent one state operation, not individual C# handlers. */
 export interface DiagramOperation {
   id: string;
   selectionId: string;
@@ -93,6 +93,7 @@ export interface DiagramSelection {
   elementId: string;
   kind: 'node' | 'edge' | 'operation';
   operation?: string;
+  actionIndex?: number | null;
   ownerId?: string;
 }
 

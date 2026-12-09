@@ -1,5 +1,6 @@
 using Stateflows.Common;
 using StateMachine.IntegrationTests.Utils;
+using System.Collections.Concurrent;
 
 namespace Activity.IntegrationTests.Tests;
 
@@ -7,7 +8,8 @@ namespace Activity.IntegrationTests.Tests;
 public sealed class FluentApiCoverage : StateflowsTestClass
 {
     private readonly TaskCompletionSource<int> receivedEvent = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource<int> publishedEvent = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly ConcurrentQueue<int> publishedEvents = new();
+    private readonly TaskCompletionSource publishedBatch = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int resetActivityExecutions;
 
     [TestInitialize]
@@ -41,7 +43,17 @@ public sealed class FluentApiCoverage : StateflowsTestClass
                 .AddInitial(initial => initial.AddControlFlow("publish"))
                 .AddPublishEventAction<FluentEvent>(
                     "publish",
-                    _ => Task.FromResult(new FluentEvent { Value = 42 }),
+                    _ => Task.FromResult<IEnumerable<FluentEvent>>(
+                        [new FluentEvent { Value = 42 }, new FluentEvent { Value = 43 }]),
+                    action => action.AddControlFlow<FinalNode>()
+                )
+                .AddFinal()
+            )
+            .AddActivity("fluent-publish-empty", activity => activity
+                .AddInitial(initial => initial.AddControlFlow("publish"))
+                .AddPublishEventAction<FluentEvent>(
+                    "publish",
+                    _ => Task.FromResult<IEnumerable<FluentEvent>>([]),
                     action => action.AddControlFlow<FinalNode>()
                 )
                 .AddFinal()
@@ -78,18 +90,41 @@ public sealed class FluentApiCoverage : StateflowsTestClass
     }
 
     [TestMethod]
-    public async Task FluentPublishEventActionEmitsItsEvent()
+    public async Task FluentPublishEventActionEmitsItsBatch()
     {
         Assert.IsTrue(ActivityLocator.TryLocateActivity(
             new ActivityId("fluent-publish-event", "publisher"),
             out var publisher
         ));
         await using var watcher = await publisher.WatchAsync<FluentEvent>(
-            @event => publishedEvent.TrySetResult(@event.Value)
+            @event =>
+            {
+                publishedEvents.Enqueue(@event.Value);
+                if (publishedEvents.Count == 2)
+                    publishedBatch.TrySetResult();
+            }
         );
 
         Assert.AreEqual(EventStatus.Initialized, (await publisher.SendAsync(new Initialize())).Status);
-        Assert.AreEqual(42, await publishedEvent.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        await publishedBatch.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        CollectionAssert.AreEquivalent(new[] { 42, 43 }, publishedEvents.ToArray());
+        Assert.AreEqual(BehaviorStatus.Finalized, (await publisher.GetStatusAsync()).Response.BehaviorStatus);
+    }
+
+    [TestMethod]
+    public async Task FluentPublishEventActionAcceptsAnEmptyBatch()
+    {
+        Assert.IsTrue(ActivityLocator.TryLocateActivity(
+            new ActivityId("fluent-publish-empty", "publisher"),
+            out var publisher
+        ));
+        await using var watcher = await publisher.WatchAsync<FluentEvent>(
+            @event => publishedEvents.Enqueue(@event.Value)
+        );
+
+        Assert.AreEqual(EventStatus.Initialized, (await publisher.SendAsync(new Initialize())).Status);
+        await watcher.WaitForDeliveryAsync();
+        Assert.IsEmpty(publishedEvents);
         Assert.AreEqual(BehaviorStatus.Finalized, (await publisher.GetStatusAsync()).Response.BehaviorStatus);
     }
 

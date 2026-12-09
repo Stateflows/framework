@@ -68,7 +68,9 @@ internal static class EntityContextValues
         {
             projection = ReferenceEquals(storedProjection, NullProjectionValue)
                 ? null
-                : storedProjection;
+                : storedProjection is EntityValueData data && EntityValue.IsFieldInterface(projectionType)
+                    ? EntityValue.Create(projectionType, data, readOnly: true)
+                    : storedProjection;
             return true;
         }
 
@@ -130,27 +132,27 @@ internal static class EntityContextValues
 
     private static void PublishProjectionValue(BehaviorContext behaviorContext, Type projectionType, object? projectionValue, PublishScope publishScope)
     {
-        IDictionary<string, EventHeader> headers = new Dictionary<string, EventHeader>();
+        Action<IPublishBuilder> buildAction = _ => { };
 
         if (publishScope.HasFlag(PublishScope.Self))
         {
             BehaviorPublishClosedMethods
                 .GetOrAdd(projectionType, t => BehaviorPublishMethod.MakeGenericMethod(t))
-                .Invoke(behaviorContext, [projectionValue, headers]);
+                .Invoke(behaviorContext, [projectionValue, buildAction, null]);
         }
         
         if (publishScope.HasFlag(PublishScope.Parent) && behaviorContext.Context.ContextParentId != null)
         {
             ParentPublishClosedMethods
                 .GetOrAdd(projectionType, t => ParentPublishMethod.MakeGenericMethod(t))
-                .Invoke(behaviorContext, [projectionValue, headers]);
+                .Invoke(behaviorContext, [projectionValue, buildAction, null]);
         }
         
         if (publishScope.HasFlag(PublishScope.Owner) && behaviorContext.Context.ContextOwnerId != null)
         {
             OwnerPublishClosedMethods
                 .GetOrAdd(projectionType, t => OwnerPublishMethod.MakeGenericMethod(t))
-                .Invoke(behaviorContext, [projectionValue, headers]);
+                .Invoke(behaviorContext, [projectionValue, buildAction, null]);
         }
     }
 

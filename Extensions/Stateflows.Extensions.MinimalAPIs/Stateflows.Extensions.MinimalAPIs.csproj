@@ -40,7 +40,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Authorization" Version="[10.0.15,)" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="[10.0.15,)" />
   </ItemGroup>
 

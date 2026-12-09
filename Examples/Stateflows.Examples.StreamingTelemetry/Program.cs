@@ -51,17 +51,7 @@ app.MapStateflowsMinimalAPIsEndpoints(api => api
         .ConfigureEventEndpoint<Stateflows.Common.Finalize>(endpoint => endpoint.Disable())
         .ConfigureEventEndpoint<TokensInput<SensorSample>>(endpoint => endpoint.ConfigureHandler(handler => handler
             .WithSummary("Submit samples: sendAsStream=true admits without waiting for processing.")
-            .WithDescription("Batch of 1-64 samples. Ordinary input waits for processing; streamed input returns 202 after volatile admission. Open output SSE watches first.")))
-        .ConfigureEventEndpoint<TokensOutput<ProcessedReading>>(endpoint => endpoint.ConfigureHandler(handler => handler
-            .WithSummary("Watch calibrated readings: stream=true selects SSE.")
-            .WithDescription("Without stream, waits for one future batch. With stream, SSE data contains a notification envelope, with readings under payload.tokens[].payload.")
-            .WithMetadata(new ProducesResponseTypeMetadata(200, typeof(ActivityInputBody<ProcessedReading>), ["application/json", "text/event-stream"]))))
-        .ConfigureEventEndpoint<TokensOutput<TelemetryAlert>>(endpoint => endpoint.ConfigureHandler(handler => handler
-            .WithSummary("Watch readings at or above the configured threshold.")
-            .WithMetadata(new ProducesResponseTypeMetadata(200, typeof(ActivityInputBody<TelemetryAlert>), ["application/json", "text/event-stream"]))))
-        .ConfigureEventEndpoint<TokensOutput<RejectedSample>>(endpoint => endpoint.ConfigureHandler(handler => handler
-            .WithSummary("Watch rejected samples, independently of valid readings.")
-            .WithMetadata(new ProducesResponseTypeMetadata(200, typeof(ActivityInputBody<RejectedSample>), ["application/json", "text/event-stream"]))))));
+            .WithDescription("Batch of 1-64 samples. Ordinary input can request output tokens; streamed input returns 202 after volatile admission. Open notification SSE watches first.")))));
 app.MapPost("/stateflows/activities/Telemetry/{instance}/checkpoint",
     (string instance, IBehaviorLocator locator) =>
         TelemetryEndpoints.SendAsync(instance, new ActivityCheckpoint(), locator))

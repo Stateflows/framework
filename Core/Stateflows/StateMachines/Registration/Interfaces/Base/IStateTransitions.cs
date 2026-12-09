@@ -82,11 +82,27 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         }
 
         /// <summary>Adds a payload transition to the vertex identified by its type.</summary>
+        /// <typeparam name="TTargetState">Vertex implementation whose registered name identifies the transition
+        /// target.</typeparam>
+        /// <param name="eventNames">Registered payload event names to match. The set must be nonempty, contain distinct
+        /// names, and contain no null, empty, or whitespace names.</param>
+        /// <param name="transitionBuildAction">Optional callback configuring the selected transition's guards and
+        /// effects where supported.</param>
+        /// <returns>The source-state builder for continued configuration.</returns>
         TReturn AddPayloadTransition<TTargetState>(IReadOnlyList<string> eventNames, TransitionBuildAction<Payload> transitionBuildAction = null)
             where TTargetState : class, IVertex
             => AddPayloadTransition(eventNames, State<TTargetState>.Name, transitionBuildAction);
 
-        /// <summary>Adds a payload transition using a transition implementation's definition, guard, and effect hooks.</summary>
+        /// <summary>Adds a payload transition using a transition implementation's definition, guard, and effect
+        /// hooks.</summary>
+        /// <typeparam name="TTransition">Transition implementation providing definition, guard, and effect hooks for
+        /// the named payload trigger.</typeparam>
+        /// <param name="eventNames">Registered payload event names to match. The set must be nonempty, contain distinct
+        /// names, and contain no null, empty, or whitespace names.</param>
+        /// <param name="targetStateName">Registered name of the transition's target vertex.</param>
+        /// <param name="transitionBuildAction">Optional callback configuring the selected transition's guards and
+        /// effects where supported.</param>
+        /// <returns>The source-state builder for continued configuration.</returns>
         TReturn AddPayloadTransition<TTransition>(IReadOnlyList<string> eventNames, string targetStateName,
             TransitionBuildAction<Payload> transitionBuildAction = null)
             where TTransition : class, ITransition<Payload>
@@ -97,12 +113,28 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             });
 
         /// <summary>Adds a typed payload transition to the vertex identified by its type.</summary>
+        /// <typeparam name="TTransition">Transition implementation providing definition, guard, and effect hooks for
+        /// the named payload trigger.</typeparam>
+        /// <typeparam name="TTargetState">Vertex implementation whose registered name identifies the transition
+        /// target.</typeparam>
+        /// <param name="eventNames">Registered payload event names to match. The set must be nonempty, contain distinct
+        /// names, and contain no null, empty, or whitespace names.</param>
+        /// <param name="transitionBuildAction">Optional callback configuring the selected transition's guards and
+        /// effects where supported.</param>
+        /// <returns>The source-state builder for continued configuration.</returns>
         TReturn AddPayloadTransition<TTransition, TTargetState>(IReadOnlyList<string> eventNames, TransitionBuildAction<Payload> transitionBuildAction = null)
             where TTransition : class, ITransition<Payload>
             where TTargetState : class, IVertex
             => AddPayloadTransition<TTransition>(eventNames, State<TTargetState>.Name, transitionBuildAction);
 
         /// <summary>Adds an internal payload transition using a transition implementation's hooks.</summary>
+        /// <typeparam name="TTransition">Transition implementation providing definition, guard, and effect hooks for
+        /// the named payload trigger.</typeparam>
+        /// <param name="eventNames">Registered payload event names to match. The set must be nonempty, contain distinct
+        /// names, and contain no null, empty, or whitespace names.</param>
+        /// <param name="transitionBuildAction">Optional callback configuring the selected transition's guards and
+        /// effects where supported.</param>
+        /// <returns>The source-state builder for continued configuration.</returns>
         TReturn AddInternalPayloadTransition<TTransition>(IReadOnlyList<string> eventNames, InternalTransitionBuildAction<Payload> transitionBuildAction = null)
             where TTransition : class, ITransition<Payload>
             => AddInternalPayloadTransition(eventNames, b =>
@@ -112,11 +144,26 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             });
 
         /// <summary>Adds a fallback payload transition to the vertex identified by its type.</summary>
+        /// <typeparam name="TTargetState">Vertex implementation whose registered name identifies the transition
+        /// target.</typeparam>
+        /// <param name="eventNames">Registered payload event names to match. The set must be nonempty, contain distinct
+        /// names, and contain no null, empty, or whitespace names.</param>
+        /// <param name="transitionBuildAction">Optional callback configuring the selected transition's guards and
+        /// effects where supported.</param>
+        /// <returns>The source-state builder for continued configuration.</returns>
         TReturn AddElsePayloadTransition<TTargetState>(IReadOnlyList<string> eventNames, ElseTransitionBuildAction<Payload> transitionBuildAction = null)
             where TTargetState : class, IVertex
             => AddElsePayloadTransition(eventNames, State<TTargetState>.Name, transitionBuildAction);
 
         /// <summary>Adds a fallback payload transition using an effect implementation.</summary>
+        /// <typeparam name="TTransition">Transition implementation providing the fallback effect for the named payload
+        /// trigger.</typeparam>
+        /// <param name="eventNames">Registered payload event names to match. The set must be nonempty, contain distinct
+        /// names, and contain no null, empty, or whitespace names.</param>
+        /// <param name="targetStateName">Registered name of the transition's target vertex.</param>
+        /// <param name="transitionBuildAction">Optional callback configuring the selected transition's guards and
+        /// effects where supported.</param>
+        /// <returns>The source-state builder for continued configuration.</returns>
         TReturn AddElsePayloadTransition<TTransition>(IReadOnlyList<string> eventNames, string targetStateName,
             ElseTransitionBuildAction<Payload> transitionBuildAction = null)
             where TTransition : class, ITransitionEffect<Payload>
@@ -127,12 +174,28 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             });
 
         /// <summary>Adds a typed fallback payload transition to the vertex identified by its type.</summary>
+        /// <typeparam name="TTransition">Transition implementation providing the fallback effect for the named payload
+        /// trigger.</typeparam>
+        /// <typeparam name="TTargetState">Vertex implementation whose registered name identifies the transition
+        /// target.</typeparam>
+        /// <param name="eventNames">Registered payload event names to match. The set must be nonempty, contain distinct
+        /// names, and contain no null, empty, or whitespace names.</param>
+        /// <param name="transitionBuildAction">Optional callback configuring the selected transition's guards and
+        /// effects where supported.</param>
+        /// <returns>The source-state builder for continued configuration.</returns>
         TReturn AddElsePayloadTransition<TTransition, TTargetState>(IReadOnlyList<string> eventNames, ElseTransitionBuildAction<Payload> transitionBuildAction = null)
             where TTransition : class, ITransitionEffect<Payload>
             where TTargetState : class, IVertex
             => AddElsePayloadTransition<TTransition>(eventNames, State<TTargetState>.Name, transitionBuildAction);
 
         /// <summary>Adds an internal fallback payload transition using an effect implementation.</summary>
+        /// <typeparam name="TTransition">Transition implementation providing the fallback effect for the named payload
+        /// trigger.</typeparam>
+        /// <param name="eventNames">Registered payload event names to match. The set must be nonempty, contain distinct
+        /// names, and contain no null, empty, or whitespace names.</param>
+        /// <param name="transitionBuildAction">Optional callback configuring the selected transition's guards and
+        /// effects where supported.</param>
+        /// <returns>The source-state builder for continued configuration.</returns>
         TReturn AddElseInternalPayloadTransition<TTransition>(IReadOnlyList<string> eventNames, ElseInternalTransitionBuildAction<Payload> transitionBuildAction = null)
             where TTransition : class, ITransitionEffect<Payload>
             => AddElseInternalPayloadTransition(eventNames, b =>

@@ -28,6 +28,12 @@ public class PendingPublications : StateflowsTestClass
     private bool failProcessing;
     private bool cascade;
     private int completed;
+    private bool configurePublication;
+    private bool publishRange;
+    private int builderCalls;
+    private readonly List<Dictionary<string, object>> publishedHeaders = [];
+    private readonly Guid builderId = Guid.NewGuid();
+    private readonly Guid overrideId = Guid.NewGuid();
 
     public record Notification;
     public record NestedNotification;
@@ -79,8 +85,38 @@ public class PendingPublications : StateflowsTestClass
         if (!specialized)
             return;
 
-        context.Publish(new Notification());
+        PublishNotification(context);
         published.TrySetResult();
+    }
+
+    private void PublishNotification(IBehaviorContext context)
+    {
+        if (!configurePublication)
+        {
+            context.Publish(new Notification(), _ => { });
+            return;
+        }
+
+        void Configure(IPublishBuilder builder)
+        {
+            builderCalls++;
+            builder.WithEventId(builderId).WithTimeToLive().Retain().PublishGlobally().WithTopic("builder");
+        }
+
+        var overrides = new Dictionary<string, object>
+        {
+            [EventHeaderNames.EventId] = overrideId,
+            [EventHeaderNames.TimeToLive] = 123,
+            [EventHeaderNames.Retain] = false,
+            [EventHeaderNames.GlobalPublish] = false,
+            [EventHeaderNames.Topic] = "override",
+            ["custom"] = "value"
+        };
+        if (publishRange)
+            context.PublishRange([new Notification(), new Notification()], Configure, overrides);
+        else
+            context.Publish(new Notification(), Configure, overrides);
+        Assert.AreEqual(6, overrides.Count);
     }
 
     private async Task<(EventStatus Status, List<Exception> Exceptions)> ExecuteAsync(string type)
@@ -93,6 +129,38 @@ public class PendingPublications : StateflowsTestClass
         var status = await processor.ProcessEventAsync(new BehaviorId(type, "publishing", "x"),
             new Initialize().ToEventHolder(), exceptions);
         return (status, exceptions);
+    }
+
+    [TestMethod]
+    [DataRow(BehaviorType.Action, false)]
+    [DataRow(BehaviorType.Activity, false)]
+    [DataRow(BehaviorType.StateMachine, false)]
+    [DataRow(BehaviorType.Entity, false)]
+    [DataRow(BehaviorType.Action, true)]
+    [DataRow(BehaviorType.Activity, true)]
+    [DataRow(BehaviorType.StateMachine, true)]
+    [DataRow(BehaviorType.Entity, true)]
+    public async Task BuilderHeadersAreOverriddenForEachPublishedNotification(string type, bool range)
+    {
+        configurePublication = true;
+        publishRange = range;
+        specialized = type != BehaviorType.Entity;
+        release.SetResult();
+
+        var (status, exceptions) = await ExecuteAsync(type).WaitAsync(Timeout);
+        Assert.AreNotEqual(EventStatus.Failed, status);
+        Assert.AreEqual(0, exceptions.Count);
+        Assert.AreEqual(1, builderCalls);
+        Assert.AreEqual(range ? 2 : 1, publishedHeaders.Count);
+        foreach (var headers in publishedHeaders)
+        {
+            Assert.AreEqual(overrideId, headers[EventHeaderNames.EventId]);
+            Assert.AreEqual(123, headers[EventHeaderNames.TimeToLive]);
+            Assert.AreEqual(false, headers[EventHeaderNames.Retain]);
+            Assert.AreEqual(false, headers[EventHeaderNames.GlobalPublish]);
+            Assert.AreEqual("override", headers[EventHeaderNames.Topic]);
+            Assert.AreEqual("value", headers["custom"]);
+        }
     }
 
     [TestMethod]
@@ -267,7 +335,7 @@ public class PendingPublications : StateflowsTestClass
         {
             if (!owner.specialized)
             {
-                context.Behavior.Publish(new Notification());
+                owner.PublishNotification(context.Behavior);
                 owner.published.TrySetResult();
             }
             if (owner.failProcessing)
@@ -276,16 +344,18 @@ public class PendingPublications : StateflowsTestClass
         }
 
         public override async Task NotificationPublishedAsync<TNotification>(
-            IBehaviorActionContext context, TNotification notification, IDictionary<string, EventHeader> headers)
+            IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
         {
             if (notification is Notification)
             {
+                if (owner.configurePublication)
+                    owner.publishedHeaders.Add(new Dictionary<string, object>(headers));
                 await owner.release.Task;
                 Assert.IsFalse(probe.Disposed, "Publication must complete before its service scope is disposed.");
                 if (owner.failPublication)
                     throw owner.publicationFailure;
                 if (owner.cascade)
-                    context.Behavior.Publish(new NestedNotification());
+                    context.Behavior.Publish(new NestedNotification(), _ => { });
             }
             else if (notification is NestedNotification)
             {

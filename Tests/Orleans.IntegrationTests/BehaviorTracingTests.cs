@@ -83,21 +83,9 @@ public sealed class BehaviorTracingTests
         int Value { get; set; }
     }
 
-    private sealed class FailingInterceptor : IActionInterceptor, IActivityInterceptor, IStateMachineInterceptor, IEntityInterceptor
+    private sealed class FailingInterceptor : global::Stateflows.Common.Classes.BehaviorInterceptor
     {
-        public Task<EventStatus> ProcessEventAsync<TEvent>(
-            Stateflows.Actions.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
-            => Task.FromException<EventStatus>(new InvalidOperationException("interceptor failure"));
-
-        public Task<EventStatus> ProcessEventAsync<TEvent>(
-            Stateflows.Activities.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
-            => Task.FromException<EventStatus>(new InvalidOperationException("interceptor failure"));
-
-        public Task<EventStatus> ProcessEventAsync<TEvent>(
-            Stateflows.StateMachines.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
-            => Task.FromException<EventStatus>(new InvalidOperationException("interceptor failure"));
-
-        public Task<EventStatus> ProcessEventAsync<TEvent>(
+        public override Task<EventStatus> ProcessEventAsync<TEvent>(
             Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
             => Task.FromException<EventStatus>(new InvalidOperationException("interceptor failure"));
     }
@@ -288,7 +276,7 @@ public sealed class BehaviorTracingTests
                     .AddPayloads(events => events.AddPayload("tracePayload", _ => { }))
                     .AddActivities(activities => activities.AddActivity("payload-traced", activity => activity
                         .AddPayloadInputPin(["tracePayload"], pin => pin.AddFlow("payload-output"))
-                        .AddPayloadOutputPin(["tracePayload"], "payload-output", pin => pin.SetTimeToLive(300))))
+                        .AddPayloadOutputPin(["tracePayload"], "payload-output")))
                 )
                 .AddOpenTelemetry().WithTracing(tracing =>
                     tracing.AddProcessor(new CapturingProcessor(spans, instance, captureAll))

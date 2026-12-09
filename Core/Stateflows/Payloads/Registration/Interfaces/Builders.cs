@@ -13,15 +13,15 @@ namespace Stateflows.Payloads
     /// <summary>Configures validation and allowed values for a scalar field.</summary>
     /// <param name="builder">The scalar field builder.</param>
     public delegate void FieldBuildAction(IFieldBuilder builder);
-    /// <summary>Configures nested fields and validation for an object field.</summary>
-    /// <param name="builder">The object field builder.</param>
-    public delegate void ObjectFieldBuildAction(IObjectFieldBuilder builder);
+    /// <summary>Configures child fields and validation for a structured field.</summary>
+    /// <param name="builder">The structured field builder.</param>
+    public delegate void StructuredFieldBuildAction(IStructuredFieldBuilder builder);
     /// <summary>Configures validation for a collection of scalar values.</summary>
     /// <param name="builder">The scalar collection field builder.</param>
     public delegate void CollectionFieldBuildAction(ICollectionFieldBuilder builder);
-    /// <summary>Configures nested fields and validation for a collection of objects.</summary>
-    /// <param name="builder">The object collection field builder.</param>
-    public delegate void ObjectCollectionFieldBuildAction(IObjectCollectionFieldBuilder builder);
+    /// <summary>Configures child fields and validation for a collection of structured values.</summary>
+    /// <param name="builder">The structured collection field builder.</param>
+    public delegate void StructuredCollectionFieldBuildAction(IStructuredCollectionFieldBuilder builder);
 
     /// <summary>Registers payload and request schemas.</summary>
     public interface IPayloadsBuilder
@@ -55,22 +55,22 @@ namespace Stateflows.Payloads
         /// <param name="buildAction">Optional field validation and enum-value configuration.</param>
         /// <returns>The enclosing builder.</returns>
         TReturn AddField(string fieldName, FieldType fieldType, FieldBuildAction buildAction = null);
-        /// <summary>Adds a nested object field.</summary>
+        /// <summary>Adds a structured field.</summary>
         /// <param name="fieldName">Unique field name within the containing object.</param>
-        /// <param name="buildAction">Declares nested fields and validation.</param>
+        /// <param name="buildAction">Declares child fields and validation.</param>
         /// <returns>The enclosing builder.</returns>
-        TReturn AddObjectField(string fieldName, ObjectFieldBuildAction buildAction);
+        TReturn AddStructuredField(string fieldName, StructuredFieldBuildAction buildAction);
         /// <summary>Adds a collection of scalar values.</summary>
         /// <param name="fieldName">Unique field name within the containing object.</param>
         /// <param name="itemType">The scalar type of each collection item.</param>
         /// <param name="buildAction">Optional collection and item validation configuration.</param>
         /// <returns>The enclosing builder.</returns>
         TReturn AddCollectionField(string fieldName, FieldType itemType, CollectionFieldBuildAction buildAction = null);
-        /// <summary>Adds a collection of nested objects.</summary>
+        /// <summary>Adds a collection of structured values.</summary>
         /// <param name="fieldName">Unique field name within the containing object.</param>
-        /// <param name="buildAction">Declares the nested fields and validation for each item.</param>
+        /// <param name="buildAction">Declares child fields and validation for each item.</param>
         /// <returns>The enclosing builder.</returns>
-        TReturn AddCollectionField(string fieldName, ObjectCollectionFieldBuildAction buildAction);
+        TReturn AddCollectionField(string fieldName, StructuredCollectionFieldBuildAction buildAction);
     }
 
     /// <summary>Configures fields on a payload definition.</summary>
@@ -89,13 +89,13 @@ namespace Stateflows.Payloads
         IFieldBuilder AddEnumValues(params string[] values);
     }
 
-    /// <summary>Configures validation for a nested object field.</summary>
-    public interface IObjectFieldBuilder : IFieldsBuilder<IObjectFieldBuilder>
+    /// <summary>Configures fields and validation for a structured field.</summary>
+    public interface IStructuredFieldBuilder : IFieldsBuilder<IStructuredFieldBuilder>
     {
-        /// <summary>Adds a validation rule for the object field.</summary>
+        /// <summary>Adds a validation rule for the structured field.</summary>
         /// <param name="attribute">The data-annotation validation attribute.</param>
         /// <returns>This builder for fluent configuration.</returns>
-        IObjectFieldBuilder AddValidation(ValidationAttribute attribute);
+        IStructuredFieldBuilder AddValidation(ValidationAttribute attribute);
     }
 
     /// <summary>Configures validation for a collection of scalar values.</summary>
@@ -115,12 +115,12 @@ namespace Stateflows.Payloads
         ICollectionFieldBuilder AddEnumValues(params string[] values);
     }
 
-    /// <summary>Configures validation for a collection of nested objects.</summary>
-    public interface IObjectCollectionFieldBuilder : IFieldsBuilder<IObjectCollectionFieldBuilder>
+    /// <summary>Configures fields and validation for a collection of structured values.</summary>
+    public interface IStructuredCollectionFieldBuilder : IFieldsBuilder<IStructuredCollectionFieldBuilder>
     {
         /// <summary>Adds a validation rule for the collection itself.</summary>
         /// <param name="attribute">The data-annotation validation attribute.</param>
         /// <returns>This builder for fluent configuration.</returns>
-        IObjectCollectionFieldBuilder AddValidation(ValidationAttribute attribute);
+        IStructuredCollectionFieldBuilder AddValidation(ValidationAttribute attribute);
     }
 }

@@ -23,11 +23,12 @@ public sealed class ConfigureTelemetryAction(IActivityContext activity) : IAccep
     public async Task ExecuteAsync(ConfigureTelemetry @event, CancellationToken cancellationToken)
     {
         await activity.Values.SetAsync(TelemetryValues.SettingsKey, @event);
-        activity.Publish(new TelemetryConfigured(@event));
+        activity.Publish(new TelemetryConfigured(@event), _ => { });
     }
 }
 
 public sealed class ValidateSamplesAction(
+    IActivityContext activity,
     IInputTokens<SensorSample> samples,
     IOutputTokens<SensorSample> validSamples,
     IOutputTokens<RejectedSample> rejectedSamples) : IActionNode
@@ -52,7 +53,11 @@ public sealed class ValidateSamplesAction(
             if (reason is null)
                 validSamples.Add(sample);
             else
-                rejectedSamples.Add(new RejectedSample(sample?.SampleId, sample?.SensorId, reason));
+            {
+                var rejected = new RejectedSample(sample?.SampleId, sample?.SensorId, reason);
+                rejectedSamples.Add(rejected);
+                activity.Publish(rejected, _ => { });
+            }
         }
         return Task.CompletedTask;
     }
@@ -69,22 +74,30 @@ public sealed class CalibrateSamplesAction(
         // Read after the simulated I/O: ordinary configuration events can steer already admitted work.
         var settings = await activity.Values.GetOrDefaultAsync(TelemetryValues.SettingsKey, ConfigureTelemetry.Default);
         foreach (var sample in samples)
-            readings.Add(new ProcessedReading(
+        {
+            var reading = new ProcessedReading(
                 sample.SampleId, sample.SensorId, sample.Value, sample.Value * settings.Gain + settings.Offset,
                 sample.ObservedAt, DateTimeOffset.UtcNow, settings.AlertThreshold,
-                execution.ExecutionMode.ToString(), execution.ExecutionTriggerId));
+                execution.ExecutionMode.ToString(), execution.ExecutionTriggerId);
+            readings.Add(reading);
+            activity.Publish(reading, _ => { });
+        }
     }
 }
 
 public sealed class DetectAlertsAction(
-    IInputTokens<ProcessedReading> readings, IOutputTokens<TelemetryAlert> alerts) : IActionNode
+    IActivityContext activity, IInputTokens<ProcessedReading> readings, IOutputTokens<TelemetryAlert> alerts) : IActionNode
 {
     public Task ExecuteAsync(CancellationToken cancellationToken)
     {
         foreach (var reading in readings)
             if (reading.CalibratedValue >= reading.AlertThreshold)
-                alerts.Add(new TelemetryAlert(
-                    reading.SampleId, reading.SensorId, reading.CalibratedValue, reading.AlertThreshold, reading.ObservedAt));
+            {
+                var alert = new TelemetryAlert(
+                    reading.SampleId, reading.SensorId, reading.CalibratedValue, reading.AlertThreshold, reading.ObservedAt);
+                alerts.Add(alert);
+                activity.Publish(alert, _ => { });
+            }
         return Task.CompletedTask;
     }
 }

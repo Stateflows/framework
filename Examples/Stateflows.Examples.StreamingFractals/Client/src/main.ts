@@ -275,7 +275,7 @@ async function start(): Promise<void> {
     if (!response.ok) throw new Error(`Cannot load server contract: ${response.status}`);
     const contract = await response.json() as { outputEvent: string; activityPath: string };
     activityPath = `${contract.activityPath}/${session}`;
-    const source = new EventSource(`${activityPath}/output/tileResult?stream=true`);
+    const source = new EventSource(`${activityPath}/notifications?names=${encodeURIComponent(contract.outputEvent)}&stream=true`);
     stream = source;
     const currentSession = session;
     source.addEventListener(contract.outputEvent, event => {

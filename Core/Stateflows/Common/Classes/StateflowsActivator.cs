@@ -287,17 +287,17 @@ namespace Stateflows.Common.Classes
                         EntityScope.Self =>
                             LocalTryGetFieldAsyncMethod
                                 .MakeGenericMethod(parameter.ParameterType)
-                                .Invoke(serviceProvider.GetService<IBehaviorContext>(), [ fieldAttribute.EntityName, fieldAttribute.FieldName ?? parameter.Name, new Dictionary<string, EventHeader>() ]),
+                                .Invoke(serviceProvider.GetService<IBehaviorContext>(), [ fieldAttribute.EntityName, fieldAttribute.FieldName ?? parameter.Name, new Dictionary<string, object>() ]),
                         
                         EntityScope.Parent =>
                             ParentTryGetFieldAsyncMethod
                                 .MakeGenericMethod(parameter.ParameterType)
-                                .Invoke(serviceProvider.GetService<IParentBehaviorContext>(), [ fieldAttribute.EntityName, fieldAttribute.FieldName ?? parameter.Name, new Dictionary<string, EventHeader>() ]),
+                                .Invoke(serviceProvider.GetService<IParentBehaviorContext>(), [ fieldAttribute.EntityName, fieldAttribute.FieldName ?? parameter.Name, new Dictionary<string, object>() ]),
                         
                         EntityScope.Owner =>
                             OwnerTryGetFieldAsyncMethod
                                 .MakeGenericMethod(parameter.ParameterType)
-                                .Invoke(serviceProvider.GetService<IOwnerBehaviorContext>(), [ fieldAttribute.EntityName, fieldAttribute.FieldName ?? parameter.Name, new Dictionary<string, EventHeader>() ]),
+                                .Invoke(serviceProvider.GetService<IOwnerBehaviorContext>(), [ fieldAttribute.EntityName, fieldAttribute.FieldName ?? parameter.Name, new Dictionary<string, object>() ]),
                     });
                     
                     await task;
@@ -328,17 +328,17 @@ namespace Stateflows.Common.Classes
                         EntityScope.Self =>
                             LocalTryGetProjectionAsyncMethod
                                 .MakeGenericMethod(parameter.ParameterType)
-                                .Invoke(serviceProvider.GetService<IBehaviorContext>(), [ projectionAttribute.EntityName, new Dictionary<string, EventHeader>() ]),
+                                .Invoke(serviceProvider.GetService<IBehaviorContext>(), [ projectionAttribute.EntityName, new Dictionary<string, object>() ]),
                         
                         EntityScope.Parent =>
                             ParentTryGetProjectionAsyncMethod
                                 .MakeGenericMethod(parameter.ParameterType)
-                                .Invoke(serviceProvider.GetService<IParentBehaviorContext>(), [ projectionAttribute.EntityName, new Dictionary<string, EventHeader>() ]),
+                                .Invoke(serviceProvider.GetService<IParentBehaviorContext>(), [ projectionAttribute.EntityName, new Dictionary<string, object>() ]),
                         
                         EntityScope.Owner =>
                             OwnerTryGetProjectionAsyncMethod
                                 .MakeGenericMethod(parameter.ParameterType)
-                                .Invoke(serviceProvider.GetService<IOwnerBehaviorContext>(), [ projectionAttribute.EntityName, new Dictionary<string, EventHeader>() ]),
+                                .Invoke(serviceProvider.GetService<IOwnerBehaviorContext>(), [ projectionAttribute.EntityName, new Dictionary<string, object>() ]),
                     });
                     
                     await task;

@@ -20,6 +20,7 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
         TReturn UseInitial(OverridenInitialBuildAction buildAction);
         
         /// <summary>Overrides the inherited input pin for the specified token type and its outgoing flows.</summary>
+        /// <typeparam name="TToken">Type of tokens carried by the configured pin or flow.</typeparam>
         /// <param name="buildAction">Callback configuring the selected inherited element's replacement behavior. Its
         /// builder is scoped to that element.</param>
         /// <returns>The current builder.</returns>
@@ -30,6 +31,7 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
         /// <summary>Overrides the input pin for payload tokens with the specified names.</summary>
         /// <param name="tokenNames">Payload token names admitted by the pin.</param>
         /// <param name="buildAction">Callback configuring the pin's outgoing flows.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         TReturn UsePayloadInputPin(IReadOnlyList<string> tokenNames, System.Action<IOverridenInputPinBuilder<Payload>> buildAction)
             => PayloadFlowScope.With(tokenNames, nameof(tokenNames), () => UseInputPin<Payload>(buildAction));
 
@@ -145,12 +147,14 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
         /// <param name="tokenNames">Payload token names accepted by the decision.</param>
         /// <param name="decisionNodeName">Registered name of the decision node.</param>
         /// <param name="buildAction">Callback configuring the decision's outgoing flows.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         TReturn UsePayloadDecision(IReadOnlyList<string> tokenNames, string decisionNodeName, OverridenDecisionBuildAction<Payload> buildAction)
             => PayloadFlowScope.With(tokenNames, nameof(tokenNames), () => UseDecision<Payload>(decisionNodeName, buildAction));
 
         /// <summary>Overrides the default-named decision for payload tokens with the specified names.</summary>
         /// <param name="tokenNames">Payload token names accepted by the decision.</param>
         /// <param name="buildAction">Callback configuring the decision's outgoing flows.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         TReturn UsePayloadDecision(IReadOnlyList<string> tokenNames, OverridenDecisionBuildAction<Payload> buildAction)
             => UsePayloadDecision(tokenNames, DecisionNode.GetName(tokenNames), buildAction);
         #endregion

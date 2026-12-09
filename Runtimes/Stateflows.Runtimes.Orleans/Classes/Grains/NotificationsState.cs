@@ -11,7 +11,11 @@ namespace Stateflows;
 [Alias("Stateflows.NotificationsState")]
 internal sealed class NotificationsState
 {
-    public const int CurrentVersion = 1;
+    /// <summary>
+    /// Version 1 used <see cref="Subscriptions"/> and <see cref="LatestRetained"/> only. Version 2 stores memberships in
+    /// <see cref="PatternSubscriptions"/> and retained values in <see cref="LatestRetainedByTopic"/>.
+    /// </summary>
+    public const int CurrentVersion = 2;
 
     [Id(0)]
     public int Version { get; set; } = CurrentVersion;
@@ -26,7 +30,8 @@ internal sealed class NotificationsState
     public List<StoredNotification> History { get; set; } = [];
 
     /// <summary>
-    /// Subscriber behavior grain key -> subscribed notification names.
+    /// Version 1 only: subscriber behavior grain key -> subscribed notification names. Migrated to
+    /// <see cref="PatternSubscriptions"/> with the <c>"*"</c> pattern and cleared.
     /// </summary>
     [Id(3)]
     public Dictionary<string, HashSet<string>> Subscriptions { get; set; } = [];
@@ -50,6 +55,21 @@ internal sealed class NotificationsState
     [Id(6)]
     public Dictionary<string, long> LatestRetained { get; set; } = [];
 
+    // Id(7) is retired (unreleased subscriber-keyed topic layout) and must not be reused.
+
+    /// <summary>Notification name -> concrete topic -> latest retained sequence.</summary>
+    [Id(8)]
+    public Dictionary<string, Dictionary<string, long>> LatestRetainedByTopic { get; set; } = [];
+
+    /// <summary>
+    /// Notification name -> exact (non-canonicalized) topic pattern -> subscriber behavior grain keys.
+    /// </summary>
+    [Id(9)]
+    public Dictionary<string, Dictionary<string, HashSet<string>>> PatternSubscriptions { get; set; } = [];
+
+    [Id(10)]
+    public Dictionary<Guid, DateTime> SystemEventReceipts { get; set; } = [];
+
     [Flags]
     internal enum Collections
     {
@@ -58,10 +78,13 @@ internal sealed class NotificationsState
         Subscriptions = 2,
         Pending = 4,
         LatestRetained = 8,
+        PatternSubscriptions = 16,
+        LatestRetainedByTopic = 32,
     }
 
     // Unselected collections are shared and must not be mutated by the candidate.
-    // A subscriber key limits nested set/list copying to that subscriber.
+    // A subscriber key limits nested set/list copying of Subscriptions/Pending to that subscriber.
+    // PatternSubscriptions copies only the outer map; nested buckets are copied on write, see GetWritableSubscribers.
     public NotificationsState Clone(Collections collections, string? subscriberKey = null)
         => new()
         {
@@ -80,7 +103,59 @@ internal sealed class NotificationsState
             LegacyMigrated = LegacyMigrated,
             LatestRetained = collections.HasFlag(Collections.LatestRetained)
                 ? new Dictionary<string, long>(LatestRetained) : LatestRetained,
+            PatternSubscriptions = collections.HasFlag(Collections.PatternSubscriptions)
+                ? new Dictionary<string, Dictionary<string, HashSet<string>>>(PatternSubscriptions)
+                : PatternSubscriptions,
+            LatestRetainedByTopic = collections.HasFlag(Collections.LatestRetainedByTopic)
+                ? LatestRetainedByTopic.ToDictionary(p => p.Key, p => new Dictionary<string, long>(p.Value))
+                : LatestRetainedByTopic,
+            SystemEventReceipts = SystemEventReceipts,
         };
+
+    /// <summary>
+    /// Returns the candidate's subscriber set of a pattern bucket, copying buckets still shared with
+    /// <paramref name="source"/> (the state this candidate was cloned from with <see cref="Collections.PatternSubscriptions"/>).
+    /// </summary>
+    public HashSet<string> GetWritableSubscribers(NotificationsState source, string name, string pattern)
+    {
+        if (ReferenceEquals(PatternSubscriptions, source.PatternSubscriptions))
+            throw new InvalidOperationException("Pattern subscriptions were not copied for this candidate.");
+
+        source.PatternSubscriptions.TryGetValue(name, out var sourcePatterns);
+        if (!PatternSubscriptions.TryGetValue(name, out var patterns))
+            PatternSubscriptions[name] = patterns = [];
+        else if (ReferenceEquals(patterns, sourcePatterns))
+            PatternSubscriptions[name] = patterns = new Dictionary<string, HashSet<string>>(patterns);
+
+        if (!patterns.TryGetValue(pattern, out var subscribers))
+            patterns[pattern] = subscribers = [];
+        else if (sourcePatterns != null && sourcePatterns.TryGetValue(pattern, out var sourceSubscribers) &&
+                 ReferenceEquals(subscribers, sourceSubscribers))
+            patterns[pattern] = subscribers = new HashSet<string>(subscribers);
+
+        return subscribers;
+    }
+
+    /// <summary>Removes one exact membership from the candidate, dropping empty buckets.</summary>
+    public bool RemoveSubscriber(NotificationsState source, string name, string pattern, string subscriberKey)
+    {
+        if (!PatternSubscriptions.TryGetValue(name, out var current) ||
+            !current.TryGetValue(pattern, out var currentSubscribers) ||
+            !currentSubscribers.Contains(subscriberKey))
+            return false;
+
+        var subscribers = GetWritableSubscribers(source, name, pattern);
+        subscribers.Remove(subscriberKey);
+        if (subscribers.Count == 0)
+        {
+            var patterns = PatternSubscriptions[name];
+            patterns.Remove(pattern);
+            if (patterns.Count == 0)
+                PatternSubscriptions.Remove(name);
+        }
+
+        return true;
+    }
 }
 
 [GenerateSerializer]

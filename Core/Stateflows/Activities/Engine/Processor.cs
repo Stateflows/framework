@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using System.Collections.Generic;
 using Microsoft.Extensions.DependencyInjection;
 using Stateflows.Common;
+using Stateflows.Common.Subscription;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Interfaces;
 using Stateflows.Activities.Registration;
@@ -28,24 +29,156 @@ namespace Stateflows.Activities.Engine
     {
         private readonly ConcurrentDictionary<BehaviorId, ActivitySession> activitySessions = new();
         private readonly ConcurrentDictionary<BehaviorId, SemaphoreSlim> sessionCreationGates = new();
+        private readonly ConcurrentDictionary<(string TenantId, BehaviorId Id), LocalSession> localSessions = new();
+
+        private sealed class LocalSession
+        {
+            public SemaphoreSlim Gate { get; } = new(1, 1);
+            public Processor Processor { get; set; }
+            public int Invocations { get; set; }
+            public bool Retired { get; set; }
+            public bool Persist { get; set; } = true;
+            public TaskCompletionSource Drained { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        internal bool HasBehaviorCalls(BehaviorId id)
+            => register.Activities.Values.Any(graph => graph.Name == id.Name &&
+                graph.AllNodes.Values.Any(node => node.Type == NodeType.CallBehaviorAction));
+
+        internal async Task<EventStatus> ProcessLocalEventAsync<TEvent>(
+            BehaviorId id, EventHolder<TEvent> eventHolder, List<Exception> exceptions)
+        {
+            if (eventHolder.Payload is BehaviorOutput)
+            {
+                var result = await ProcessLocalEventCoreAsync(id, eventHolder, exceptions, null);
+                if (result != EventStatus.Undelivered)
+                    return result;
+
+                await using var lockHandle = await provider.GetRequiredService<IStateflowsLock>().AquireLockAsync(id);
+                if (LegacyExecutionScope.Current is { } scope)
+                    scope.LockLost = lockHandle.LockLost;
+                return await ContextExecution.RunAsync(storage, id, exceptions,
+                    execution => ProcessLocalEventCoreAsync(id, eventHolder, exceptions, execution),
+                    deduplicate: false);
+            }
+
+            return await ContextExecution.RunAsync(storage, id, exceptions,
+                execution => ProcessLocalEventCoreAsync(id, eventHolder, exceptions, execution));
+        }
+
+        private async Task<EventStatus> ProcessLocalEventCoreAsync<TEvent>(
+            BehaviorId id, EventHolder<TEvent> eventHolder, List<Exception> exceptions, ContextExecution execution)
+        {
+            var tenant = provider.GetRequiredService<ITenantAccessor>().CurrentTenantId;
+            var key = (tenant, id);
+            LocalSession local;
+            while (true)
+            {
+                if (execution == null)
+                {
+                    if (!localSessions.TryGetValue(key, out local))
+                        return EventStatus.Undelivered;
+                }
+                else
+                    local = localSessions.GetOrAdd(key, _ => new LocalSession());
+                await local.Gate.WaitAsync();
+                try
+                {
+                    if (local.Retired)
+                    {
+                        if (execution == null)
+                            return EventStatus.Undelivered;
+                        continue;
+                    }
+                    local.Processor ??= new Processor(register, eventHandlers, storage, valueStorage, provider);
+                    local.Invocations++;
+                    break;
+                }
+                finally
+                {
+                    local.Gate.Release();
+                }
+            }
+            var result = EventStatus.Failed;
+            try
+            {
+                result = await local.Processor.ExecuteInActivitySessionAsync(id, eventHolder,
+                    eventHolder.Payload is BehaviorOutput, exceptions);
+            }
+            finally
+            {
+                await local.Gate.WaitAsync();
+                try
+                {
+                    if (result == EventStatus.Failed)
+                        local.Persist = false;
+                    --local.Invocations;
+                    if (execution == null)
+                    {
+                        if (local.Invocations == 0)
+                            local.Drained.TrySetResult();
+                    }
+                    else
+                    {
+                        if (local.Invocations != 0)
+                        {
+                            local.Gate.Release();
+                            try { await local.Drained.Task; }
+                            finally { await local.Gate.WaitAsync(); }
+                        }
+                        local.Retired = true;
+                        localSessions.TryRemove(key, out _);
+                        execution.Context = local.Processor.GetActivitySessionContext(id) ?? execution.Context;
+                        await local.Processor.EndActivitySessionAsync(id, persist: false);
+                    }
+                }
+                finally
+                {
+                    local.Gate.Release();
+                }
+            }
+            return local.Persist ? result : EventStatus.Failed;
+        }
 
         public string[] BehaviorTypes => [BehaviorType.Activity];
 
+        public bool RequiresLock => true;
+
         public bool CanAdmitStream(BehaviorId id, StateflowsContext context)
+            => CanAdmitStream(id, context, null);
+
+        public bool CanAdmitStream(BehaviorId id, StateflowsContext context, EventHolder eventHolder)
         {
+            if (eventHolder != null && !BehaviorVersionSelection.TrySelect(eventHolder.Headers, context.Version, out _))
+                return false;
             if (activitySessions.TryGetValue(id, out var session) &&
                 (!session.InitializationCompletion.Task.IsCompleted || session.Executor.Initialized))
-                return true;
+                return eventHolder == null || BehaviorVersionSelection.TrySelect(eventHolder.Headers, session.Executor.Graph.Version, out _);
 
-            var key = context.Version != 0 ? $"{id.Name}.{context.Version}" : $"{id.Name}.current";
+            var version = context.Version;
+            if (eventHolder != null && !BehaviorVersionSelection.TrySelect(eventHolder.Headers, version, out version))
+                return false;
+            var key = version != 0 ? $"{id.Name}.{version}" : $"{id.Name}.current";
             return register.Activities.TryGetValue(key, out var graph) &&
                 (context.Status == BehaviorStatus.Initialized || !graph.Initializers.Any());
         }
 
         public bool AcceptsInput(BehaviorId id, StateflowsContext context, TokensInputEvent input)
+            => AcceptsInput(id, context, input, null);
+
+        public bool AcceptsInput(BehaviorId id, StateflowsContext context, TokensInputEvent input, EventHolder eventHolder)
         {
+            var version = context.Version;
+            if (eventHolder != null && !BehaviorVersionSelection.TrySelect(eventHolder.Headers, version, out version))
+                return false;
             var graph = activitySessions.TryGetValue(id, out var session) ? session.Executor.Graph
-                : register.Activities.GetValueOrDefault(context.Version != 0 ? $"{id.Name}.{context.Version}" : $"{id.Name}.current");
+                : register.Activities.GetValueOrDefault(version != 0 ? $"{id.Name}.{version}" : $"{id.Name}.current");
+            if (eventHolder != null && graph != null && !BehaviorVersionSelection.TrySelect(eventHolder.Headers, graph.Version, out _))
+                return false;
+            var endpointVersions = eventHolder == null ? null :
+                EventHeaderValues.Get<int[]>(eventHolder.Headers, EventHeaderNames.EndpointDefinitionVersions);
+            if (endpointVersions != null && graph != null && !endpointVersions.Contains(graph.Version))
+                return false;
             return graph != null && graph.AcceptsInput(input.Tokens);
         }
 
@@ -54,16 +187,25 @@ namespace Stateflows.Activities.Engine
             EventHolder<TEvent> eventHolder,
             List<Exception> exceptions)
         {
-            if (eventHolder.Headers.Values.Any(header => header is Stateflows.Common.Stream or Checkpoint))
+            if (EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.Stream) ||
+                EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.Checkpoint))
             {
                 return Task.FromResult(EventStatus.Rejected);
             }
 
-            if (eventHolder.Headers.Values.Any(header => header is StreamedActivityExecution or ActivitySessionExecution))
+            var streamedActivityExecution = EventHeaderValues.Get<StreamedActivityExecution>(
+                eventHolder.Headers, EventHeaderNames.StreamedActivityExecution);
+            var activitySessionExecution = EventHeaderValues.Get<ActivitySessionExecution>(
+                eventHolder.Headers, EventHeaderNames.ActivitySessionExecution);
+            if (streamedActivityExecution != null || activitySessionExecution != null)
             {
+                if (streamedActivityExecution == null && !activitySessions.ContainsKey(id) &&
+                    EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.NoImplicitInitialization))
+                    return ProcessRegularEventAsync(id, eventHolder, exceptions);
+
                 // Provenance classifies the source of the event, not its delivery: events delivered by the live stream
                 // pump with a transactional source (live time events) run as transactional invocations.
-                var streamed = eventHolder.Headers.Values.OfType<StreamedActivityExecution>().Any(header => !header.TransactionalSource);
+                var streamed = streamedActivityExecution is { TransactionalSource: false };
                 return ExecuteInActivitySessionAsync(id, eventHolder, streamed, exceptions);
             }
 
@@ -79,9 +221,12 @@ namespace Stateflows.Activities.Engine
             bool streamed,
             List<Exception> exceptions)
         {
-            var session = await GetOrCreateSessionAsync(id, streamed);
+            var (session, rejected) = await GetOrCreateSessionAsync(id, streamed, eventHolder);
             if (session == null)
-                return streamed ? EventStatus.Failed : EventStatus.Undelivered;
+                return rejected ? EventStatus.Rejected : streamed ? EventStatus.Failed : EventStatus.Undelivered;
+
+            if (!BehaviorVersionSelection.TrySelect(eventHolder.Headers, session.Executor.Graph.Version, out _))
+                return EventStatus.Rejected;
 
             using var inspection = session.Executor.BindInspection();
             if (eventHolder.BoxedPayload is TokensInputEvent input && !session.Executor.Graph.AcceptsInput(input.Tokens))
@@ -95,8 +240,8 @@ namespace Stateflows.Activities.Engine
                 session.Context.IsStreamingExecution = streamed;
             }
 
-            if (!streamed &&
-                eventHolder.Headers.Values.FirstOrDefault(h => h is BehaviorEmbedding) is BehaviorEmbedding embedding)
+            if (!streamed && EventHeaderValues.Get<BehaviorEmbedding>(
+                    eventHolder.Headers, EventHeaderNames.BehaviorEmbedding) is { } embedding)
             {
                 session.Context.Context.ContextOwnerId = embedding.OwnerId;
                 session.Context.Context.ContextParentId = embedding.ParentId;
@@ -137,44 +282,50 @@ namespace Stateflows.Activities.Engine
                     session.Context.Context.Version = session.Executor.Graph.Version;
                 if (!streamed && !failed && result != EventStatus.Undelivered)
                     session.Context.Context.LastExecutedAt = DateTime.Now;
-                if (streamed || session.Context.IsStreamingBusyPeriod || (!failed && result != EventStatus.Undelivered))
+                if (LegacyExecutionScope.Current == null &&
+                    (streamed || session.Context.IsStreamingBusyPeriod || (!failed && result != EventStatus.Undelivered)))
                     await storage.DehydrateAsync(session.Context.Context);
                 if (session.Executor.Initialized)
                     session.InitializationCompletion.TrySetResult(true);
-                else if (!wasInitialized)
-                    session.InitializationCompletion.TrySetResult(false);
+                else if (!wasInitialized && session.InitializationCompletion.TrySetResult(false))
+                    await EndActivitySessionAsync(id, persist: false);
                 if (failed)
                     return EventStatus.Failed;
                 return result == EventStatus.Undelivered && streamed ? EventStatus.Failed : result;
             }
             catch
             {
-                if (!wasInitialized)
-                    session.InitializationCompletion.TrySetResult(false);
+                if (!wasInitialized && session.InitializationCompletion.TrySetResult(false))
+                    await EndActivitySessionAsync(id, persist: false);
                 throw;
             }
         }
-        private async Task<ActivitySession> GetOrCreateSessionAsync(BehaviorId id, bool streamed)
+        private async Task<(ActivitySession Session, bool Rejected)> GetOrCreateSessionAsync(BehaviorId id, bool streamed, EventHolder eventHolder = null)
         {
             if (activitySessions.TryGetValue(id, out var existing))
-                return existing;
+                return (existing, false);
 
             var gate = sessionCreationGates.GetOrAdd(id, _ => new SemaphoreSlim(1, 1));
             await gate.WaitAsync();
             try
             {
                 if (activitySessions.TryGetValue(id, out existing))
-                    return existing;
+                    return (existing, false);
 
                 var storedContext = await storage.HydrateAsync(id);
                 var stateflowsContext = StateflowsJsonConverter.Clone(storedContext);
-                stateflowsContext.Stored = storedContext.Stored;
+                stateflowsContext.Stored = storedContext.Stored && !storedContext.ReceiptOnly;
                 stateflowsContext.Deleted = storedContext.Deleted;
-                var key = stateflowsContext.Version != 0
-                    ? $"{id.Name}.{stateflowsContext.Version}"
+                var selectedVersion = stateflowsContext.Version;
+                if (eventHolder != null && !BehaviorVersionSelection.TrySelect(eventHolder.Headers, selectedVersion, out selectedVersion))
+                    return (null, true);
+                var key = selectedVersion != 0
+                    ? $"{id.Name}.{selectedVersion}"
                     : $"{id.Name}.current";
                 if (!register.Activities.TryGetValue(key, out var graph))
-                    return null;
+                    return (null, eventHolder?.Headers.ContainsKey(EventHeaderNames.BehaviorVersion) == true);
+                if (eventHolder?.BoxedPayload is TokensInputEvent input && !graph.AcceptsInput(input.Tokens))
+                    return (null, true);
 
                 var serviceScope = new StateflowsServiceScope(provider.CreateAsyncScope());
                 try
@@ -187,7 +338,7 @@ namespace Stateflows.Activities.Engine
                     var created = new ActivitySession(serviceScope, executor, rootContext, streamed);
                     executor.StreamedWorkHost = work => HostStreamedSessionWork(id, created, work);
                     activitySessions[id] = created;
-                    return created;
+                    return (created, false);
                 }
                 catch
                 {
@@ -329,6 +480,16 @@ namespace Stateflows.Activities.Engine
         public StateflowsContext? GetActivitySessionContext(BehaviorId id)
             => activitySessions.TryGetValue(id, out var session) ? session.Context.Context : null;
 
+        public BehaviorInfo? GetActivitySessionDefinitionInfo(BehaviorId id)
+            => activitySessions.TryGetValue(id, out var session)
+                ? new BehaviorInfo
+                {
+                    Id = id,
+                    DefinitionVersion = session.Executor.Graph.Version,
+                    BehaviorStatus = session.Executor.BehaviorStatus
+                }
+                : null;
+
         public async Task<bool?> WaitForActivitySessionInitializationAsync(BehaviorId id)
         {
             if (!activitySessions.TryGetValue(id, out var session))
@@ -350,7 +511,7 @@ namespace Stateflows.Activities.Engine
         public async Task<bool> ResumeCheckpointedActivityAsync(BehaviorId id)
         {
             using var pendingTasks = new PendingTasksScope();
-            var session = await GetOrCreateSessionAsync(id, streamed: false);
+            var (session, _) = await GetOrCreateSessionAsync(id, streamed: false);
             if (session == null)
                 return false;
             using var inspection = session.Executor.BindInspection();
@@ -393,7 +554,8 @@ namespace Stateflows.Activities.Engine
 
         private Task<EventStatus> ProcessRegularEventAsync<TEvent>(BehaviorId id, EventHolder<TEvent> eventHolder, List<Exception> exceptions)
         {
-            var streamedExecution = eventHolder.Headers.Values.Any(header => header is StreamedActivityExecution);
+            var streamedExecution = EventHeaderValues.Get<StreamedActivityExecution>(
+                eventHolder.Headers, EventHeaderNames.StreamedActivityExecution) != null;
             return ContextExecution.RunAsync(storage, id, exceptions, async execution =>
         {
             var result = EventStatus.Undelivered;
@@ -401,23 +563,36 @@ namespace Stateflows.Activities.Engine
             await using var serviceScope = new StateflowsServiceScope(provider.CreateAsyncScope());
             var serviceProvider = serviceScope.ServiceProvider;
 
-            var stateflowsContext = eventHolder.Headers.Values.Any(h => h is ForcedReset)
+            if (!BehaviorVersionSelection.TrySelect(eventHolder.Headers, execution.Context.Version, out var selectedVersion))
+            {
+                execution.Persist = false;
+                return EventStatus.Rejected;
+            }
+
+            var forcedReset = EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.ForcedReset);
+            if (forcedReset && !eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion))
+                selectedVersion = 0;
+            var stateflowsContext = forcedReset
                 ? new StateflowsContext(id)
                 : execution.Context;
             execution.Context = stateflowsContext;
 
             stateflowsContext.ExecutionTriggerHolder = eventHolder;
 
-            var key = stateflowsContext.Version != 0
-                ? $"{id.Name}.{stateflowsContext.Version}"
+            var key = selectedVersion != 0
+                ? $"{id.Name}.{selectedVersion}"
                 : $"{id.Name}.current";
 
             if (!register.Activities.TryGetValue(key, out var graph))
             {
-                return result;
+                execution.Persist = false;
+                return eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion) ? EventStatus.Rejected : result;
             }
 
-            var embedding = (BehaviorEmbedding?)eventHolder.Headers.Values.FirstOrDefault(h => h is BehaviorEmbedding);
+            if (forcedReset)
+                await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(stateflowsContext, serviceProvider);
+
+            var embedding = EventHeaderValues.Get<BehaviorEmbedding>(eventHolder.Headers, EventHeaderNames.BehaviorEmbedding);
             if (embedding != null)
             {
                 stateflowsContext.ContextOwnerId = embedding.OwnerId;
@@ -472,7 +647,8 @@ namespace Stateflows.Activities.Engine
             {
                 if (Common.Context.Classes.BaseContext.Instances.TryGetValue(id, out var contextList))
                 {
-                    foreach (var context in contextList)
+                    var tenantAccessor = provider.GetRequiredService<ITenantAccessor>();
+                    foreach (var context in contextList.Where(context => context.BelongsTo(tenantAccessor)))
                     {
                         context.CancellationTokenSource.Cancel();
                     }
@@ -522,20 +698,32 @@ namespace Stateflows.Activities.Engine
         {
             using var executionScope = executor.Context.BeginEventExecution();
             executor.Context.SetEvent(eventHolder);
-            var streamedExecution = eventHolder.Headers.Values.Any(header => header is StreamedActivityExecution);
+            var caller = EventHeaderValues.Get<BehaviorCall>(eventHolder.Headers, BehaviorCall.HeaderName);
+            var callerAcquired = false;
+            var keepCaller = false;
+            var streamedExecution = EventHeaderValues.Get<StreamedActivityExecution>(
+                eventHolder.Headers, EventHeaderNames.StreamedActivityExecution) != null;
             try
             {
                 var eventContext = new EventContext<TEvent>(executor.Context, executor.NodeScope);
 
-                return await executor.Inspector.ProcessEventAsync(eventContext, async () =>
+                var status = await executor.Inspector.ProcessEventAsync(eventContext, async () =>
                 {
                     var inputConsumedDuringInitialization = false;
-                    var noImplicitInitialization =
-                        eventHolder.PayloadType.GetCustomAttributes<NoImplicitInitializationAttribute>().Any() ||
-                        eventHolder.Headers.Values.Any(h => h is NoImplicitInitialization);
+                    var noImplicitInitialization = EventHeaderValues.IsEnabled(
+                        eventHolder.Headers, EventHeaderNames.NoImplicitInitialization);
 
                     if (eventHolder.Payload is TokensInputEvent inputEvent && !executor.Graph.AcceptsInput(inputEvent.Tokens))
                         return EventStatus.Rejected;
+
+                    if (caller != null)
+                    {
+                        if (executor.Context.Finalized)
+                            return EventStatus.Rejected;
+                        if (!executor.Context.TrySetCaller(caller))
+                            return EventStatus.Rejected;
+                        callerAcquired = true;
+                    }
 
                     if (!executor.Initialized && !noImplicitInitialization)
                     {
@@ -595,9 +783,18 @@ namespace Stateflows.Activities.Engine
 
                     return result == EventStatus.Undelivered ? EventStatus.Failed : result;
                 });
+                keepCaller = status is EventStatus.Consumed or EventStatus.Initialized;
+                return status;
+            }
+            catch (ActivityCheckpointPauseException)
+            {
+                keepCaller = true;
+                throw;
             }
             finally
             {
+                if (callerAcquired && !keepCaller)
+                    executor.Context.ClearCaller(caller);
                 executor.Context.ClearEvent();
             }
         }

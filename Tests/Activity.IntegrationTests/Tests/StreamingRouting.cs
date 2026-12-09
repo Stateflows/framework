@@ -21,7 +21,9 @@ public sealed class StreamingRouting
     public async Task InjectedExecutionContextExposesInvocationModeAndOptionalEventMetadata(bool streamed)
     {
         var probe = new ModeProbe();
+        var scopedProbe = new ModeProbe();
         await using var harness = await Harness.CreateAsync(activity => activity
+            .AddInterceptor(_ => scopedProbe)
             .AddInputPin<int>(input => input.AddFlow("inspect"))
             .AddAction<ModeAction>("inspect"), services =>
             {
@@ -35,6 +37,8 @@ public sealed class StreamingRouting
         Assert.AreEqual(streamed ? ExecutionMode.Streamed : ExecutionMode.Transactional, probe.Context.ExecutionMode);
         Assert.AreEqual(42, probe.Value);
         Assert.AreEqual(1, probe.Publications);
+        Assert.AreEqual(1, scopedProbe.Publications);
+        Assert.AreEqual(probe.PublicationContext?.ExecutionMode, scopedProbe.PublicationContext?.ExecutionMode);
         Assert.IsNotNull(probe.PublicationContext);
         Assert.AreEqual(probe.Context.ExecutionMode, probe.PublicationContext.ExecutionMode);
         Assert.AreSame(probe.Context.ExecutionTrigger, probe.PublicationContext.ExecutionTrigger);
@@ -62,7 +66,7 @@ public sealed class StreamingRouting
         public IExecutionContext? PublicationContext { get; private set; }
 
         public override Task NotificationPublishedAsync<TNotification>(
-            IBehaviorActionContext context, TNotification notification, IDictionary<string, EventHeader> headers)
+            IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
         {
             if (notification is ModeNotice)
             {
@@ -90,7 +94,40 @@ public sealed class StreamingRouting
             Assert.AreSame(headers, context.Headers);
             probe.Context = context;
             probe.Value = input.First();
-            behavior.Publish(new ModeNotice());
+            behavior.Publish(new ModeNotice(), _ => { });
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task OutputInterceptorReceivesTransactionalAndStreamedTokens(bool streamed)
+    {
+        var probe = new TokenProbe();
+        var scopedProbe = new TokenProbe();
+        await using var harness = await Harness.CreateAsync(activity => activity
+            .AddInterceptor(_ => scopedProbe)
+            .AddInputPin<int>(input => input.AddFlow<OutputPin<int>>())
+            .AddOutputPin<int>(), services => services.AddSingleton<IBehaviorInterceptor>(probe));
+
+        await harness.FireInputAsync([new TokenHolder<int> { Payload = 42, IsStreamed = streamed }]);
+
+        Assert.AreEqual(42, probe.Token);
+        Assert.AreEqual(streamed ? ExecutionMode.Streamed : ExecutionMode.Transactional, probe.Mode);
+        Assert.AreEqual(probe.Token, scopedProbe.Token);
+        Assert.AreEqual(probe.Mode, scopedProbe.Mode);
+    }
+
+    private sealed class TokenProbe : Stateflows.Common.Classes.BehaviorInterceptor
+    {
+        public int? Token;
+        public ExecutionMode? Mode;
+
+        public override Task TokenOutputAsync<TToken>(IBehaviorActionContext context, TToken token)
+        {
+            Token = (int)(object)token!;
+            Mode = context.ExecutionMode;
+            return Task.CompletedTask;
         }
     }
 

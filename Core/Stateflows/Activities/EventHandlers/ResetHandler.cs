@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Threading.Tasks;
 using Stateflows.Common;
+using Stateflows.Common.Subscription;
 using Stateflows.Activities.Extensions;
 using Stateflows.Activities.Context.Interfaces;
 
@@ -10,16 +11,20 @@ namespace Stateflows.Activities.EventHandlers
     {
         public Type EventType => typeof(Reset);
 
-        public Task<EventStatus> TryHandleEventAsync<TEvent>(IEventContext<TEvent> context)
+        public async Task<EventStatus> TryHandleEventAsync<TEvent>(IEventContext<TEvent> context)
         {
             if (context.Event is Reset request)
             {
-                context.Behavior.GetExecutor().Reset(request.Mode);
+                var executor = context.Behavior.GetExecutor();
+                var initialized = executor.Initialized;
+                executor.Reset(request.Mode);
+                if (initialized && request.Mode != ResetMode.KeepVersionAndSubscriptions)
+                    await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(executor.Context.Context, executor.NodeScope.ServiceProvider);
 
-                return Task.FromResult(EventStatus.Consumed);
+                return EventStatus.Consumed;
             }
 
-            return Task.FromResult(EventStatus.NotConsumed);
+            return EventStatus.NotConsumed;
         }
     }
 }

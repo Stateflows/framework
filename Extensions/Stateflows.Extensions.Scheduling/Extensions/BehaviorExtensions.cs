@@ -21,7 +21,7 @@ namespace Stateflows
         /// <param name="event">The event instance to deliver.</param>
         /// <param name="headers">Optional headers to attach to the scheduled event.</param>
         /// <returns>A task containing whether the schedule was accepted and its identifier; a rejected request returns an empty identifier.</returns>
-        public static Task<(bool Success, Guid ScheduleId)> ScheduleTimeAsync<TEvent>(this IBehavior behavior, DateTime time, TEvent @event, IDictionary<string, EventHeader>? headers = null)
+        public static Task<(bool Success, Guid ScheduleId)> ScheduleTimeAsync<TEvent>(this IBehavior behavior, DateTime time, TEvent @event, IDictionary<string, object>? headers = null)
             => ScheduleAsync(behavior, new ScheduleTime()
             {
                 Time = time,
@@ -36,7 +36,7 @@ namespace Stateflows
         /// <param name="event">The event instance to deliver.</param>
         /// <param name="headers">Optional headers to attach to the scheduled event.</param>
         /// <returns>A task containing whether the schedule was accepted and its identifier; a rejected request returns an empty identifier.</returns>
-        public static Task<(bool Success, Guid ScheduleId)> ScheduleDelayAsync<TEvent>(this IBehavior behavior, TimeSpan delay, TEvent @event, IDictionary<string, EventHeader>? headers = null)
+        public static Task<(bool Success, Guid ScheduleId)> ScheduleDelayAsync<TEvent>(this IBehavior behavior, TimeSpan delay, TEvent @event, IDictionary<string, object>? headers = null)
             => ScheduleAsync(behavior, new ScheduleDelay()
             {
                 Delay = delay,
@@ -51,7 +51,7 @@ namespace Stateflows
         /// <param name="event">The event instance to deliver on each occurrence.</param>
         /// <param name="headers">Optional headers to attach to each scheduled event.</param>
         /// <returns>A task containing whether the schedule was accepted and its identifier; a rejected request returns an empty identifier.</returns>
-        public static Task<(bool Success, Guid ScheduleId)> ScheduleIntervalAsync<TEvent>(this IBehavior behavior, TimeSpan interval, TEvent @event, IDictionary<string, EventHeader>? headers = null)
+        public static Task<(bool Success, Guid ScheduleId)> ScheduleIntervalAsync<TEvent>(this IBehavior behavior, TimeSpan interval, TEvent @event, IDictionary<string, object>? headers = null)
             => ScheduleAsync(behavior, new ScheduleInterval()
             {
                 Interval = interval, 
@@ -66,7 +66,7 @@ namespace Stateflows
         /// <param name="event">The event instance to deliver on each occurrence.</param>
         /// <param name="headers">Optional headers to attach to each scheduled event.</param>
         /// <returns>A task containing whether the schedule was accepted and its identifier; a rejected request returns an empty identifier.</returns>
-        public static Task<(bool Success, Guid ScheduleId)> ScheduleCronAsync<TEvent>(this IBehavior behavior, string cronExpression, TEvent @event, IDictionary<string, EventHeader>? headers = null)
+        public static Task<(bool Success, Guid ScheduleId)> ScheduleCronAsync<TEvent>(this IBehavior behavior, string cronExpression, TEvent @event, IDictionary<string, object>? headers = null)
             => ScheduleAsync(behavior, new ScheduleCron()
             {
                 CronExpressions = new List<string>() { cronExpression }, 

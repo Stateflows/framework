@@ -47,15 +47,16 @@ namespace Stateflows.StateMachines.Engine
             var stateflowsContext = ((BaseContext)context).Context.Context;
             Trace.WriteLine($"⦗→s⦘ State Machine '{stateflowsContext.Id.Name}:{stateflowsContext.Id.Instance}': {(result ? "" : "not ")}initialized{(implicitInitialization ? " implicitly" : "")}");
 
-            var executor = context.Behavior.GetExecutor();
+            var executor = Executor;
             var notification = new BehaviorInfo()
             {
                 Id = executor.Context.Id,
+                DefinitionVersion = executor.Graph.Version,
                 BehaviorStatus = BehaviorStatus.Initialized,
                 ExpectedEvents = executor.GetExpectedEventNames()
             };
 
-            context.Behavior.Publish(notification);
+            context.Behavior.Publish(notification, _ => { });
         }
 
         public override async Task OnStateMachineFinalizeAsync(IStateMachineActionContext context, Func<Task> next)
@@ -63,17 +64,18 @@ namespace Stateflows.StateMachines.Engine
             await next();
             var stateflowsContext = ((BaseContext)context).Context.Context;
 
-            context.Behavior.GetExecutor().AddPendingTask(valueStorage.RemoveAsync(stateflowsContext.Id, CommonValues.ForceFinalizeKey));
+            Executor.AddPendingTask(valueStorage.RemoveAsync(stateflowsContext.Id, CommonValues.ForceFinalizeKey));
 
             Trace.WriteLine($"⦗→s⦘ State Machine '{stateflowsContext.Id.Name}:{stateflowsContext.Id.Instance}': finalized");
 
             var notification = new BehaviorInfo()
             {
                 Id = context.Behavior.Id,
+                DefinitionVersion = Executor.Graph.Version,
                 BehaviorStatus = BehaviorStatus.Finalized
             };
 
-            context.Behavior.Publish(notification);
+            context.Behavior.Publish(notification, _ => { });
         }
 
         public override async Task OnTransitionEffectAsync<TEvent>(ITransitionContext<TEvent> context, Func<Task> next)
@@ -105,8 +107,9 @@ namespace Stateflows.StateMachines.Engine
             var eventName = Event.GetName(context.Event);
 
             var transitionContext = (TransitionContext<TEvent>)context;
-            var guardDelegations = context.Headers.Values.OfType<TransitionGuardDelegation>();
-            if (guardDelegations.Any(g => g.EdgeIdentifier == transitionContext.Edge.Identifier))
+            var guardDelegation = EventHeaderValues.Get<TransitionGuardDelegation>(
+                context.Headers, EventHeaderNames.TransitionGuardDelegation);
+            if (guardDelegation?.EdgeIdentifier == transitionContext.Edge.Identifier)
             {
                 if (context.Target != null)
                 {
@@ -134,7 +137,7 @@ namespace Stateflows.StateMachines.Engine
             }
         }
 
-        public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             Before(context);
 
@@ -148,19 +151,17 @@ namespace Stateflows.StateMachines.Engine
                 After(context, status);
             }
 
-            void Before(IEventContext<TEvent> context)
+            void Before(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context)
             {
-                var stateflowsContext = ((BaseContext)context).Context.Context;
-                Trace.WriteLine($"⦗→s⦘ State Machine '{stateflowsContext.Id.Name}:{stateflowsContext.Id.Instance}': received event '{Event.GetName(context.Event)}', processing");
+                Trace.WriteLine($"⦗→s⦘ State Machine '{context.Behavior.Id.Name}:{context.Behavior.Id.Instance}': received event '{Event.GetName(context.Event)}', processing");
 
             }
 
-            void After(IEventContext<TEvent> context, EventStatus eventStatus)
+            void After(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, EventStatus eventStatus)
             {
-                var stateflowsContext = ((BaseContext)context).Context.Context;
-                Trace.WriteLine($"⦗→s⦘ State Machine '{stateflowsContext.Id.Name}:{stateflowsContext.Id.Instance}': processed event '{Event.GetName(context.Event)}' with result '{eventStatus}'");
+                Trace.WriteLine($"⦗→s⦘ State Machine '{context.Behavior.Id.Name}:{context.Behavior.Id.Instance}': processed event '{Event.GetName(context.Event)}' with result '{eventStatus}'");
 
-                var executor = context.Behavior.GetExecutor();
+                var executor = Executor;
                 if (!executor.StateHasChanged)
                 {
                     return;
@@ -169,12 +170,13 @@ namespace Stateflows.StateMachines.Engine
                 var notification = new StateMachineInfo()
                 {
                     Id = executor.Context.Id,
+                    DefinitionVersion = executor.Graph.Version,
                     BehaviorStatus = executor.BehaviorStatus,
                     CurrentStates = executor.GetStatesTree(),
                     ExpectedEvents = executor.GetExpectedEventNames(),
                 };
 
-                context.Behavior.Publish(notification);
+                context.Behavior.Publish(notification, _ => { });
             }
         }
 

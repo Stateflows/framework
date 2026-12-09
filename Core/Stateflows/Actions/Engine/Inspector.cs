@@ -53,7 +53,7 @@ namespace Stateflows.Actions.Engine
 
         private readonly List<ActionObserverFactoryAsync> ObserverFactories = [];
         
-        private IActionInterceptor[] Interceptors;
+        internal IBehaviorInterceptor[] Interceptors;
         
         private IActionObserver[] Observers;
 
@@ -71,6 +71,7 @@ namespace Stateflows.Actions.Engine
                 if (context.RootContext.EventHolder.IsRespondedTo())
                 {
                     await GlobalInterceptor.DoRequestRespondedAsync(
+                        context.RootContext.Context,
                         context,
                         context.RootContext.EventHolder,
                         context.RootContext.EventHolder.GetResponseHolder());

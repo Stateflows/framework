@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using Stateflows.Common;
 using Stateflows.Activities;
 using Stateflows.Common.Attributes;
@@ -11,7 +11,7 @@ using Deny = Stateflows.Common.Deny;
 
 namespace StateMachine.IntegrationTests.Tests
 {
-    public class TypedAcceptEventAction(IBehaviorContext context, [FromProjection<ExtendedState<bool>>(EntityScope.Owner)] bool value, IParentBehaviorContext parentContext, IActivityContext activityContext) : IAcceptEventActionNode<SomeEvent>
+    public class TypedAcceptEventAction(IOwnerBehaviorContext context, [FromProjection<ExtendedState<bool>>(EntityScope.Owner)] bool value, IParentBehaviorContext parentContext, IActivityContext activityContext) : IAcceptEventActionNode<SomeEvent>
     {
         public async Task ExecuteAsync(SomeEvent @event, CancellationToken cancellationToken)
         {
@@ -45,12 +45,19 @@ namespace StateMachine.IntegrationTests.Tests
     {
         public interface EntityWithList
         {
-            [Field]
-            public List<string>? Messages { get; set; }
+            [CollectionField]
+            public IList<string>? Messages { get; }
     
             [Mutation]
-            public void SetMessages(List<string> messages) => Messages = messages;
-            
+            public void SetMessages(List<string> messages)
+            {
+                Messages.Clear();
+                foreach (var message in messages)
+                {
+                    Messages.Add(message);
+                }
+            }
+
             [Projection(PublishScope.Owner)]
             public string[] MessagesProjection => Messages?.ToArray() ?? [];
         }
@@ -61,7 +68,7 @@ namespace StateMachine.IntegrationTests.Tests
         
         public class GlobalInterceptor : BehaviorInterceptor
         {
-            public override Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, EventHeader> headers)
+            public override Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
             {
                 if (typeof(TNotification) == typeof(string))
                 {
@@ -224,11 +231,11 @@ namespace StateMachine.IntegrationTests.Tests
                                         executionCount++;
                                         if (executionCount == 1)
                                         {
-                                            c.Behavior.Publish(new SomeNotification());
+                                            c.Behavior.Publish(new SomeNotification(), _ => { });
                                         }
                                         if (executionCount == 2)
                                         {
-                                            c.Behavior.Publish(new OtherNotification());
+                                            c.Behavior.Publish(new OtherNotification(), _ => { });
                                         }
                                     }
                                     else
@@ -263,7 +270,8 @@ namespace StateMachine.IntegrationTests.Tests
                                                 await ownerBehavior.DispatchAsync(new SomeNotification());
                                             }
                                         }
-                                    )
+                                    ),
+                                    async c => c.Event.TheresSomethingHappeningHere
                                 )
                             )
                             .AddTransition<SomeNotification>("state2")
@@ -404,7 +412,7 @@ namespace StateMachine.IntegrationTests.Tests
 
                 someStatus1 = (await sm.SendAsync(new SomeEvent())).Status;
 
-                await Task.Delay(100);
+                await Task.Delay(200);
 
                 var currentState = (await sm.GetStatusAsync()).Response;
 
@@ -510,9 +518,9 @@ namespace StateMachine.IntegrationTests.Tests
                 initialized = (await sm.SendAsync(new Initialize())).Status == EventStatus.Initialized;
 
                 otherStatus1 = (await sm.SendAsync(new OtherEvent())).Status;
-                otherStatus2 = (await sm.SendAsync(new OtherEvent(), new Dictionary<string, EventHeader>(){{nameof(NoForwarding), new NoForwarding()}})).Status;
+                otherStatus2 = (await sm.SendAsync(new OtherEvent(), new Dictionary<string, object>(){{EventHeaderNames.NoForwarding, true}})).Status;
                 otherStatus3 = (await sm.SendAsync(new OtherEvent())).Status;
-                otherStatus4 = (await sm.SendAsync(new OtherEvent(), new Dictionary<string, EventHeader>(){{nameof(NoForwarding), new NoForwarding()}})).Status;
+                otherStatus4 = (await sm.SendAsync(new OtherEvent(), new Dictionary<string, object>(){{EventHeaderNames.NoForwarding, true}})).Status;
 
                 await Task.Delay(200);
 

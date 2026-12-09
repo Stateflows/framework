@@ -30,7 +30,7 @@ namespace Stateflows.Common.Classes
 
         protected override async Task<ExecutionToken> ProcessEventAsync(BehaviorId id, EventHolder eventHolder)
         {
-            var executionToken = new ExecutionToken(Id, eventHolder, ServiceProvider);
+            var executionToken = await ExecutionToken.CreateAsync(Id, eventHolder, ServiceProvider);
             await engine.HandleEventAsync(executionToken);
 
             return executionToken;

@@ -161,7 +161,7 @@ namespace Stateflows.Entities.Registration
 
         [DebuggerHidden]
         public void AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IEntityInterceptor
+            where TInterceptor : class, IBehaviorInterceptor
             => GlobalInterceptorFactories.Add(async (serviceProvider, context) =>
                 await CreateModelElementInstanceAsync<TInterceptor>(serviceProvider, context, "interceptor")
             );

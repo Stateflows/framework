@@ -15,7 +15,7 @@ namespace Stateflows.Extensions.OpenTelemetry
     /// <summary>Creates diagnostic activities for state-machine event processing, lifecycle hooks, and transitions.</summary>
     /// <param name="logger">The logger used to report state-machine processing outcomes.</param>
     public class StateMachineTracer(ILogger<StateMachineTracer> logger)
-        : IStateMachineObserver, IStateMachineInterceptor, IStateMachineExceptionHandler
+        : global::Stateflows.Common.Classes.BehaviorInterceptor, IStateMachineObserver, IStateMachineExceptionHandler
     {
         private bool Skip = false;
 
@@ -44,7 +44,7 @@ namespace Stateflows.Extensions.OpenTelemetry
 
         private Activity? EventProcessingActivity;
         /// <inheritdoc/>
-        public async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             Before(context);
 
@@ -67,13 +67,12 @@ namespace Stateflows.Extensions.OpenTelemetry
                 After(context, status);
             }
 
-            void Before(IEventContext<TEvent> context)
+            void Before(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context)
             {
                 try
                 {
-                    var noTracing =
-                        context.Event!.GetType().GetCustomAttributes<NoTracingAttribute>().Any() ||
-                        context.Headers?.Values.Any(h => h is NoTracing) == true;
+                    var noTracing = context.Headers != null &&
+                        EventHeaderValues.IsEnabled(context.Headers, EventHeaderNames.NoTracing);
 
                     Skip = noTracing;
 
@@ -83,8 +82,9 @@ namespace Stateflows.Extensions.OpenTelemetry
                             ? "Completion"
                             : Event.GetName(context.Event).ToShortName();
 
-                        var header = context.Headers?.Values.FirstOrDefault(h => h is ActivityHeader);
-                        if (header is ActivityHeader activityHeader)
+                        var activityHeader = context.Headers == null ? null :
+                            EventHeaderValues.Get<ActivityHeader>(context.Headers, EventHeaderNames.OpenTelemetryActivity);
+                        if (activityHeader != null)
                         {
                             EventProcessingActivity = Source.StartActivity(
                                 $"State Machine '{context.Behavior.Id.Name.ToShortName()}:{context.Behavior.Id.InstanceText}' processing {eventName}",
@@ -117,7 +117,7 @@ namespace Stateflows.Extensions.OpenTelemetry
 
             }
 
-            void After(IEventContext<TEvent> context, EventStatus eventStatus)
+            void After(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, EventStatus eventStatus)
             {
                 try
                 {
@@ -324,8 +324,9 @@ namespace Stateflows.Extensions.OpenTelemetry
 
                     if (EventProcessingActivity == null)
                     {
-                        var header = context.Headers?.Values.FirstOrDefault(h => h is ActivityHeader);
-                        if (header is ActivityHeader activityHeader)
+                        var activityHeader = context.Headers == null ? null :
+                            EventHeaderValues.Get<ActivityHeader>(context.Headers, EventHeaderNames.OpenTelemetryActivity);
+                        if (activityHeader != null)
                         {
                             InitializerActivity = Source.StartActivity(
                                 $"State Machine '{context.Behavior.Id.Name.ToShortName()}:{context.Behavior.Id.InstanceText}' initialized{(ImplicitInitialization ? " implicitly" : "")}",

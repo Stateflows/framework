@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Stateflows.Common.Utilities;
@@ -59,6 +60,71 @@ namespace Stateflows.Common.Interfaces
         /// <param name="replayNotificationsSince">Notifications published after the date will be replayed</param>
         /// <returns>Task that produces IDisposable unwatcher</returns>
         Task<IWatcher> WatchAsync(string[] notificationNames, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null);
+
+        /// <summary>Watches a typed notification on matching topics.</summary>
+        /// <remarks>Live notifications are filtered by the client runtime. Replay includes the latest retained
+        /// notification matching the pattern and eligible notifications since the optional replay time.</remarks>
+        /// <param name="topicPattern">A colon-separated topic pattern; <c>*</c> matches all topics.</param>
+        /// <param name="handler">Notification handler.</param>
+        /// <param name="replayNotificationsSince">Optional start time for historical replay.</param>
+        public Task<IWatcher> WatchAsync<TNotification>(string topicPattern, Action<TNotification> handler, DateTime? replayNotificationsSince = null)
+        {
+            ArgumentNullException.ThrowIfNull(handler);
+            return WatchAsync<TNotification>(topicPattern, notification =>
+            {
+                handler(notification);
+                return Task.CompletedTask;
+            }, replayNotificationsSince);
+        }
+
+        /// <summary>Watches a typed notification on matching topics.</summary>
+        public Task<IWatcher> WatchAsync<TNotification>(string topicPattern, Func<TNotification, Task> asyncHandler, DateTime? replayNotificationsSince = null)
+        {
+            ArgumentNullException.ThrowIfNull(asyncHandler);
+            return WatchAsync([new NotificationWatch(Event<TNotification>.Name, topicPattern)],
+                holder => asyncHandler(((EventHolder<TNotification>)holder).Payload), replayNotificationsSince);
+        }
+
+        /// <summary>Watches notifications matching any of the specified name and topic pairs.</summary>
+        /// <remarks>Overlapping selections deliver each notification once per watch. Each selection replays
+        /// its latest matching retained notification and eligible notifications since the optional replay time.</remarks>
+        /// <param name="notifications">Notification names and topic patterns.</param>
+        /// <param name="handler">Notification handler.</param>
+        /// <param name="replayNotificationsSince">Optional start time for historical replay.</param>
+        public Task<IWatcher> WatchAsync(NotificationWatch[] notifications, Action<EventHolder> handler, DateTime? replayNotificationsSince = null)
+        {
+            ArgumentNullException.ThrowIfNull(handler);
+            return WatchAsync(notifications, notification =>
+            {
+                handler(notification);
+                return Task.CompletedTask;
+            }, replayNotificationsSince);
+        }
+
+        /// <summary>Watches notifications matching any of the specified name and topic pairs.</summary>
+        public Task<IWatcher> WatchAsync(NotificationWatch[] notifications, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
+        {
+            ArgumentNullException.ThrowIfNull(asyncHandler);
+            var selection = new NotificationWatchSelection(notifications);
+            return selection.Watches.All(watch => watch.TopicPattern == "*")
+                ? WatchAsync(selection.Names, asyncHandler, replayNotificationsSince)
+                : throw new NotSupportedException("This behavior does not support topic-aware watches.");
+        }
+
+        /// <summary>Waits for the next notification matching a topic pattern.</summary>
+        public async Task<TNotification> NextAsync<TNotification>(string topicPattern, DateTime? replayNotificationsSince = null)
+        {
+            var completion = new TaskCompletionSource<TNotification>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var watcher = await WatchAsync<TNotification>(topicPattern, notification => completion.TrySetResult(notification), replayNotificationsSince);
+            return await completion.Task;
+        }
+
+        /// <summary>Streams notifications matching a topic pattern.</summary>
+        public async IAsyncEnumerable<TNotification> StreamAsync<TNotification>(string topicPattern, DateTime? replayNotificationsSince = null, CancellationToken cancellationToken = default)
+        {
+            while (!cancellationToken.IsCancellationRequested)
+                yield return await NextAsync<TNotification>(topicPattern, replayNotificationsSince);
+        }
 
         /// <summary>
         /// Waits for the next notification from behavior.

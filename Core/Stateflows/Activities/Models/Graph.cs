@@ -344,6 +344,7 @@ namespace Stateflows.Activities.Models
         private static readonly HashSet<NodeType> NamedNodeTypes =
         [
                 NodeType.Action,
+                NodeType.CallBehaviorAction,
                 NodeType.Decision,
                 NodeType.Fork,
                 NodeType.Join,
@@ -697,7 +698,12 @@ namespace Stateflows.Activities.Models
                         continue;
                     }
 
-                    var configurableOptions = node.Type is NodeType.Action or NodeType.StructuredActivity
+                    if (node.Type == NodeType.CallBehaviorAction &&
+                        (node.EmbeddedBehaviorClass is not { } target ||
+                         string.IsNullOrEmpty(target.Type) || string.IsNullOrEmpty(target.Name)))
+                        Error("ACT-001", node, "Behavior-call node must declare its target behavior class.");
+
+                    var configurableOptions = node.Type is NodeType.Action or NodeType.CallBehaviorAction or NodeType.StructuredActivity
                         or NodeType.ParallelActivity or NodeType.IterativeActivity;
                     var expectedOptions = node.IsOutputPin ? NodeOptions.None : node.Type switch
                     {
@@ -707,7 +713,7 @@ namespace Stateflows.Activities.Models
                         _ => NodeOptions.ActionDefault
                     };
                     var allowedOptions = NodeOptions.ImplicitJoin | NodeOptions.ImplicitFork;
-                    if (node.Type == NodeType.Action)
+                    if (node.Type is NodeType.Action or NodeType.CallBehaviorAction)
                     {
                         allowedOptions |= NodeOptions.Reentrant;
                     }
@@ -786,7 +792,7 @@ namespace Stateflows.Activities.Models
                             .Distinct()
                             .ToArray();
                         if (handlerOwners.Length != 1 || handlerOwners[0].Type is not (
-                            NodeType.Action or NodeType.AcceptEventAction or NodeType.TimeEventAction or
+                            NodeType.Action or NodeType.CallBehaviorAction or NodeType.AcceptEventAction or NodeType.TimeEventAction or
                             NodeType.StructuredActivity or NodeType.ParallelActivity or NodeType.IterativeActivity))
                         {
                             Error("ACT-042", node, "Exception handler owner kind is not supported.");
@@ -902,7 +908,7 @@ namespace Stateflows.Activities.Models
                             NodeType.SendEventAction or NodeType.PublishEventAction => edge.TokenType == typeof(ControlToken),
                             NodeType.DataStore => edge.TokenType != typeof(ControlToken),
                             NodeType.Decision => Equals(edge.Source.SelectionKey, edge.SourceKey),
-                            NodeType.Action or NodeType.AcceptEventAction or NodeType.TimeEventAction or
+                            NodeType.Action or NodeType.CallBehaviorAction or NodeType.AcceptEventAction or NodeType.TimeEventAction or
                                 NodeType.Fork or NodeType.Join or NodeType.Merge or
                                 NodeType.StructuredActivity or NodeType.ParallelActivity or NodeType.IterativeActivity
                                 => true,

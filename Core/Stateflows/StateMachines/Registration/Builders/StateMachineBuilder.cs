@@ -39,6 +39,8 @@ namespace Stateflows.StateMachines.Registration.Builders
 
         int IBehaviorBuilder.BehaviorVersion => Graph.Version;
 
+        Microsoft.Extensions.DependencyInjection.IServiceCollection IBehaviorBuilder.RegistrationServices => Graph.StateflowsBuilder.ServiceCollection;
+
         public StateMachineBuilder(string name, int version, StateflowsBuilder stateflowsBuilder, BehaviorClass? ownerClass, BehaviorClass? parentClass)
         {
             Graph = new Graph(name, version, stateflowsBuilder, ownerClass, parentClass);
@@ -119,7 +121,7 @@ namespace Stateflows.StateMachines.Registration.Builders
                 var holder = new EventHolder<TInitializationEvent>
                 {
                     Payload = new EventContext<TInitializationEvent>(c).Event,
-                    Id = c.EventHolder.Id, Headers = c.EventHolder.Headers
+                    Headers = c.EventHolder.Headers
                 };
                 return await actionAsync(new StateMachineInitializationContext<TInitializationEvent>(c, holder));
             }));
@@ -485,7 +487,7 @@ namespace Stateflows.StateMachines.Registration.Builders
             => AddObserver(observerFactoryAsync) as IOverridenStateMachineBuilder;
 
         public IInitializedStateMachineBuilder AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IStateMachineInterceptor
+            where TInterceptor : class, IBehaviorInterceptor
         {
             AddInterceptor(async (serviceProvider, context) =>
             {
@@ -504,7 +506,6 @@ namespace Stateflows.StateMachines.Registration.Builders
                 StateMachinesContextHolder.OwnerBehaviorContext.Value = context.TryGetOwnerBehaviorContext(out var ownerBehaviorContext)
                     ? ownerBehaviorContext
                     : null;
-                StateMachinesContextHolder.StateMachineContext.Value = ((BaseContext)context).StateMachine;
                 StateMachinesContextHolder.ExecutionContext.Value = context;
 
                 return await StateflowsActivator.CreateModelElementInstanceAsync<TInterceptor>(serviceProvider, "interceptor");

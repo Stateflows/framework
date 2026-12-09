@@ -66,6 +66,7 @@ project.fragment.lock.json
 artifacts/
 **/Properties/launchSettings.json
 !Examples/Stateflows.Examples.StreamingLoad/Properties/launchSettings.json
+!Examples/Stateflows.Examples.MinimalAPIs/Properties/launchSettings.json
 
 # Project Developer Config
 appsettings.Development.json

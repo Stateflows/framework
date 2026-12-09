@@ -1,7 +1,11 @@
-using Microsoft.Extensions.Logging;
+﻿using Microsoft.Extensions.Logging;
+using Stateflows.Common;
 using Stateflows.Common.Utilities;
 using Stateflows.Interfaces;
 using Stateflows.Storage;
+using Stateflows.Common.Engine;
+using Stateflows.Common.Interfaces;
+using Stateflows.Systems.Events;
 
 namespace Stateflows;
 
@@ -18,7 +22,9 @@ internal class StateflowsSubscriptions(
     [StateflowsPersistentState(StateflowsStateNames.Subscriptions)]
     IPersistentState<Dictionary<string, HashSet<string>>> subscriptionsState,
     IGrainFactory grainFactory,
-    ILogger<StateflowsSubscriptions> logger
+    ILogger<StateflowsSubscriptions> logger,
+    IEnumerable<IStateflowsValidator> validators,
+    IStateflowsTenantExecutor tenantExecutor
 ) : Grain, ISubscriptionsGrain
 {
     public const string ReminderName = "Stateflows.Notifications";
@@ -29,12 +35,14 @@ internal class StateflowsSubscriptions(
     private sealed class WatchEntry
     {
         public HashSet<string> Names { get; } = [];
+        public HashSet<Guid> TopicWatchIds { get; } = [];
         public DateTime LastSeenUtc { get; set; }
         public Task Tail { get; set; } = Task.CompletedTask;
     }
 
     private readonly Dictionary<IBehaviorGrainObserver, WatchEntry> watches = new();
     private bool reminderRegistered;
+    private OrleansEventHolder? systemCommand;
 
     private NotificationsState State => notificationsState.State;
 
@@ -46,12 +54,14 @@ internal class StateflowsSubscriptions(
             if (retainedNotificationsState.RecordExists || subscriptionsState.RecordExists)
             {
                 ImportLegacyState(state);
+                var subscriberCount = state.Subscriptions.Count;
+                Normalize(state);
                 // Throws on failure: activation fails and legacy records stay untouched, so nothing is lost
                 await EnsureReminderAsync(state);
                 await CommitAsync(state);
                 logger.LogInformation(
                     "Migrated {RetainedCount} retained notifications and {SubscriberCount} subscribers of {Publisher} to durable notifications state.",
-                    state.History.Count, state.Subscriptions.Count, this.GetPrimaryKeyString());
+                    state.History.Count, subscriberCount, this.GetPrimaryKeyString());
             }
             else
             {
@@ -60,7 +70,8 @@ internal class StateflowsSubscriptions(
         }
         else
         {
-            Normalize(notificationsState.State);
+            if (Normalize(notificationsState.State))
+                await CommitAsync(notificationsState.State);
         }
 
         var cleaned = State.Clone(NotificationsState.Collections.History | NotificationsState.Collections.Pending);
@@ -86,6 +97,7 @@ internal class StateflowsSubscriptions(
 
     private void ImportLegacyState(NotificationsState state)
     {
+        state.Version = 1;
         var retained = (retainedNotificationsState.State ?? [])
             .Where(p => !string.IsNullOrEmpty(p.Value.Name))
             .Select(p => p.Value)
@@ -134,12 +146,67 @@ internal class StateflowsSubscriptions(
         }
     }
 
-    private static void Normalize(NotificationsState state)
+    private static bool Normalize(NotificationsState state)
     {
         state.History ??= [];
         state.Subscriptions ??= [];
         state.Pending ??= [];
         state.LatestRetained ??= [];
+        state.PatternSubscriptions ??= [];
+        state.LatestRetainedByTopic ??= [];
+        state.SystemEventReceipts ??= [];
+
+        if (state.Version > NotificationsState.CurrentVersion)
+            throw new InvalidOperationException($"Unsupported notifications state version {state.Version}.");
+
+        var migrated = state.Version < NotificationsState.CurrentVersion;
+        if (migrated)
+        {
+            // Version 1 memberships mean the "*" pattern
+            foreach (var (subscriber, names) in state.Subscriptions)
+            {
+                foreach (var name in names ?? [])
+                {
+                    if (!state.PatternSubscriptions.TryGetValue(name, out var patterns))
+                        state.PatternSubscriptions[name] = patterns = [];
+                    if (!patterns.TryGetValue("*", out var subscribers))
+                        patterns["*"] = subscribers = [];
+                    subscribers.Add(subscriber);
+                }
+            }
+            state.Subscriptions.Clear();
+
+            foreach (var (name, sequence) in state.LatestRetained)
+            {
+                if (FindBySequence(state.History, sequence) is { } stored)
+                {
+                    if (!state.LatestRetainedByTopic.TryGetValue(name, out var topics))
+                        state.LatestRetainedByTopic[name] = topics = [];
+                    topics[GetTopic(stored.Notification)] = sequence;
+                }
+            }
+
+            state.Version = NotificationsState.CurrentVersion;
+        }
+
+        // Malformed persisted patterns fail activation explicitly instead of being reinterpreted
+        foreach (var patterns in state.PatternSubscriptions.Values)
+            foreach (var pattern in patterns.Keys)
+                NotificationTopics.ValidatePattern(pattern);
+        foreach (var topics in state.LatestRetainedByTopic.Values)
+            foreach (var topic in topics.Keys)
+                NotificationTopics.ValidateTopic(topic);
+        return migrated;
+    }
+
+    private static string GetTopic(OrleansEventHolder notification)
+    {
+        if (notification.Headers == null || !notification.Headers.TryGetValue("x-stateflows-topic", out var value))
+            return string.Empty;
+        var topic = StateflowsJsonConverter.DeserializeObject(value) as string
+            ?? throw new ArgumentException("The notification topic header must be a string.");
+        NotificationTopics.ValidateTopic(topic);
+        return topic;
     }
 
     private string GetBehaviorGrainKey(OrleansBehaviorId behaviorId)
@@ -150,6 +217,15 @@ internal class StateflowsSubscriptions(
 
     private async Task CommitAsync(NotificationsState next)
     {
+        if (systemCommand is { } command)
+        {
+            var now = DateTime.UtcNow;
+            next.SystemEventReceipts = State.SystemEventReceipts
+                .Where(receipt => receipt.Value > now).ToDictionary();
+            next.SystemEventReceipts[command.Id] = command.TimeToLive > 0
+                ? command.SentAt.ToUniversalTime().AddSeconds(command.TimeToLive)
+                : now.AddHours(1);
+        }
         var previous = notificationsState.State;
         notificationsState.State = next;
         try
@@ -166,6 +242,89 @@ internal class StateflowsSubscriptions(
         }
     }
 
+    public async Task<OrleansRequestResult> ProcessSystemEventAsync(OrleansEventHolder command)
+    {
+        var identity = StateflowsGrainKeys.ParseBehavior(this.GetPrimaryKeyString());
+        using var visibility = BehaviorExecutionVisibility.Enter(identity.BehaviorId);
+        var holder = (EventHolder)command;
+        if (new StoredNotification { Notification = command }.IsExpired(DateTime.UtcNow))
+            return new RequestResult(null, EventStatus.Invalid, new EventValidation(false));
+        if (!BehaviorVersionSelection.TrySelect(holder.Headers, 1, out var version) || version is not 0 and not 1)
+            return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
+        var deduplicate = !EventHeaderValues.IsEnabled(holder.Headers, EventHeaderNames.NoDeduplication) &&
+            !Attribute.IsDefined(holder.PayloadType, typeof(NoDeduplicationAttribute));
+        if (deduplicate && State.SystemEventReceipts.TryGetValue(command.Id, out var expires) && expires > DateTime.UtcNow)
+            return new RequestResult(null, EventStatus.Duplicated, new EventValidation(true));
+        var validation = await holder.ValidateAsync(validators.ToArray());
+        if (!validation.IsValid)
+        {
+            if (deduplicate)
+            {
+                try
+                {
+                    systemCommand = command;
+                    await CommitAsync(State.Clone(NotificationsState.Collections.None));
+                }
+                finally
+                {
+                    systemCommand = null;
+                }
+            }
+            return new RequestResult(null, EventStatus.Invalid, validation);
+        }
+        try
+        {
+            if (!Stateflows.Systems.Engine.Executor.ValidateDispatcherCommand(identity.BehaviorId, holder.BoxedPayload))
+                return new RequestResult(null, EventStatus.Rejected, validation);
+        }
+        catch (ArgumentException exception)
+        {
+            logger.LogError(exception, "Invalid system dispatcher command for {BehaviorId}.", identity.BehaviorId);
+            return new RequestResult(null, EventStatus.Failed, validation);
+        }
+        try
+        {
+            systemCommand = deduplicate ? command : default(OrleansEventHolder?);
+            Exception? failure = null;
+            var executed = false;
+            await tenantExecutor.ExecuteByTenantAsync(identity.TenantId, async () =>
+            {
+                try
+                {
+                    switch (holder.BoxedPayload)
+                    {
+                        case DispatchNotifications dispatch:
+                            await PublishAsync(dispatch.Notifications.Select(n => (OrleansEventHolder)n).ToArray());
+                            break;
+                        case Subscribe subscribe:
+                            await AddTopicSubscriptionAsync(subscribe.BehaviorId, subscribe.NotificationNames.ToArray(), subscribe.TopicPattern);
+                            break;
+                        case Unsubscribe unsubscribe:
+                            await RemoveTopicSubscriptionAsync(unsubscribe.BehaviorId, unsubscribe.NotificationNames.ToArray(), unsubscribe.TopicPattern);
+                            break;
+                    }
+                    if (deduplicate && !State.SystemEventReceipts.ContainsKey(command.Id))
+                        await CommitAsync(State.Clone(NotificationsState.Collections.None));
+                    executed = true;
+                }
+                catch (Exception exception)
+                {
+                    failure = exception;
+                    throw;
+                }
+            });
+            if (failure != null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+            if (!executed)
+                throw new InvalidOperationException("The tenant executor did not execute the system dispatcher command.");
+            return new RequestResult(null, EventStatus.Consumed, validation);
+        }
+        finally
+        {
+            systemCommand = null;
+        }
+    }
+
     #region Publication
 
     public async Task PublishAsync(OrleansEventHolder[] notifications)
@@ -175,22 +334,26 @@ internal class StateflowsSubscriptions(
             return;
         }
 
+        // Validate the entire batch before making any state changes or dispatching anything.
+        var topics = notifications.Select(GetTopic).ToArray();
         var nowUtc = DateTime.UtcNow;
         var keepHistory = notifications.Any(n => n.Retained || n.TimeToLive > 0);
         var collections = keepHistory
             ? NotificationsState.Collections.History | NotificationsState.Collections.Pending
             : NotificationsState.Collections.None;
         if (notifications.Any(n => n.Retained))
-            collections |= NotificationsState.Collections.LatestRetained;
+            collections |= NotificationsState.Collections.LatestRetained | NotificationsState.Collections.LatestRetainedByTopic;
         var next = collections != NotificationsState.Collections.None
             ? State.Clone(collections)
-            : null;
+            : systemCommand.HasValue ? State.Clone(NotificationsState.Collections.None) : null;
         var published = new List<StoredNotification>(notifications.Length);
         var subscribersToKick = new HashSet<string>();
         var transient = new Dictionary<string, List<OrleansEventHolder>>();
 
-        foreach (var notification in notifications)
+        for (var index = 0; index < notifications.Length; index++)
         {
+            var notification = notifications[index];
+            var topic = topics[index];
             if (string.IsNullOrEmpty(notification.Name))
             {
                 logger.LogWarning("Skipping notification without name published by {Publisher}.", this.GetPrimaryKeyString());
@@ -207,7 +370,12 @@ internal class StateflowsSubscriptions(
             {
                 next!.History.Add(stored);
                 if (notification.Retained)
+                {
                     next.LatestRetained[notification.Name] = stored.Sequence;
+                    if (!next.LatestRetainedByTopic.TryGetValue(notification.Name, out var retainedTopics))
+                        next.LatestRetainedByTopic[notification.Name] = retainedTopics = [];
+                    retainedTopics[topic] = stored.Sequence;
+                }
             }
 
             if (stored.IsExpired(nowUtc))
@@ -216,21 +384,18 @@ internal class StateflowsSubscriptions(
             }
 
             published.Add(stored);
-            foreach (var (subscriberKey, names) in (next ?? State).Subscriptions)
+            foreach (var subscriberKey in GetMatchingSubscribers(next ?? State, notification.Name, topic))
             {
-                if (names.Contains(notification.Name))
+                if (keep)
                 {
-                    if (keep)
-                    {
-                        AddPending(next!, subscriberKey, stored, nowUtc);
-                        subscribersToKick.Add(subscriberKey);
-                    }
-                    else
-                    {
-                        if (!transient.TryGetValue(subscriberKey, out var batch))
-                            transient[subscriberKey] = batch = [];
-                        batch.Add(notification);
-                    }
+                    AddPending(next!, subscriberKey, stored, nowUtc);
+                    subscribersToKick.Add(subscriberKey);
+                }
+                else
+                {
+                    if (!transient.TryGetValue(subscriberKey, out var batch))
+                        transient[subscriberKey] = batch = [];
+                    batch.Add(notification);
                 }
             }
         }
@@ -259,7 +424,7 @@ internal class StateflowsSubscriptions(
         return Task.FromResult(Query(State, names, since, DateTime.UtcNow).Select(s => s.Notification).ToArray());
     }
 
-    private static List<StoredNotification> Query(NotificationsState state, IReadOnlyCollection<string> names, DateTime? since, DateTime nowUtc)
+    private static List<StoredNotification> Query(NotificationsState state, IReadOnlyCollection<string> names, DateTime? since, DateTime nowUtc, string pattern = "*")
     {
         var result = new SortedDictionary<long, StoredNotification>();
         if (names.Count == 0)
@@ -269,12 +434,20 @@ internal class StateflowsSubscriptions(
 
         foreach (var name in names)
         {
-            if (state.LatestRetained.TryGetValue(name, out var sequence) &&
-                FindBySequence(state.History, sequence) is { } retained &&
-                !retained.IsExpired(nowUtc))
+            StoredNotification? latest = null;
+            if (state.LatestRetainedByTopic.TryGetValue(name, out var topics))
             {
-                result[retained.Sequence] = retained;
+                foreach (var (topic, sequence) in topics)
+                {
+                    if (NotificationTopics.Matches(pattern, topic) &&
+                        FindBySequence(state.History, sequence) is { } retained &&
+                        !retained.IsExpired(nowUtc) &&
+                        (latest == null || retained.Sequence > latest.Sequence))
+                        latest = retained;
+                }
             }
+            if (latest != null)
+                result[latest.Sequence] = latest;
         }
 
         if (since != null)
@@ -285,14 +458,50 @@ internal class StateflowsSubscriptions(
             {
                 if (nameSet.Contains(stored.Notification.Name) &&
                     stored.Notification.SentAt.ToUniversalTime() >= sinceUtc &&
-                    !stored.IsExpired(nowUtc))
+                    !stored.IsExpired(nowUtc) &&
+                    NotificationTopics.Matches(pattern, GetTopic(stored.Notification)))
                 {
                     result[stored.Sequence] = stored;
                 }
             }
         }
 
-        return result.Values.ToList();
+        return result.Values.DistinctBy(s => s.Notification.Id).ToList();
+    }
+
+    /// <summary>
+    /// Evaluates each distinct pattern bucket of the notification name once and unions its subscribers,
+    /// so a subscriber matched by overlapping patterns gets a single delivery.
+    /// </summary>
+    private static HashSet<string> GetMatchingSubscribers(NotificationsState state, string name, string topic)
+    {
+        var result = new HashSet<string>();
+        if (state.PatternSubscriptions.TryGetValue(name, out var buckets))
+        {
+            foreach (var (pattern, subscribers) in buckets)
+            {
+                if (subscribers.Count > 0 && NotificationTopics.Matches(pattern, topic))
+                    result.UnionWith(subscribers);
+            }
+        }
+
+        return result;
+    }
+
+    private static bool IsSubscribed(NotificationsState state, string subscriberKey, OrleansEventHolder notification)
+    {
+        if (!state.PatternSubscriptions.TryGetValue(notification.Name, out var buckets))
+            return false;
+
+        string? topic = null;
+        foreach (var (pattern, subscribers) in buckets)
+        {
+            if (subscribers.Contains(subscriberKey) &&
+                NotificationTopics.Matches(pattern, topic ??= GetTopic(notification)))
+                return true;
+        }
+
+        return false;
     }
 
     private static StoredNotification? FindBySequence(List<StoredNotification> history, long sequence)
@@ -323,9 +532,9 @@ internal class StateflowsSubscriptions(
     private static HashSet<string> ValidateNames(string[] notificationNames)
     {
         ArgumentNullException.ThrowIfNull(notificationNames);
-        if (notificationNames.Any(string.IsNullOrEmpty))
+        if (notificationNames.Any(string.IsNullOrWhiteSpace))
         {
-            throw new ArgumentException("Notification names must be nonempty.", nameof(notificationNames));
+            throw new ArgumentException("Notification names must be nonempty and not whitespace.", nameof(notificationNames));
         }
 
         return notificationNames.ToHashSet();
@@ -357,7 +566,8 @@ internal class StateflowsSubscriptions(
         var removed = state.History.RemoveAll(s => s.IsExpired(nowUtc) ||
             (!s.Notification.Retained && s.Notification.TimeToLive <= 0) ||
             (s.Notification.Retained &&
-                state.LatestRetained.GetValueOrDefault(s.Notification.Name) != s.Sequence)) > 0;
+                (!state.LatestRetainedByTopic.TryGetValue(s.Notification.Name, out var topics) ||
+                 topics.GetValueOrDefault(GetTopic(s.Notification)) != s.Sequence))) > 0;
         if (!removed && state.Pending.Count == 0)
         {
             return false;
@@ -470,27 +680,37 @@ internal class StateflowsSubscriptions(
 
     #region Subscriptions
 
-    public async Task AddSubscriptionAsync(OrleansBehaviorId behaviorId, string[] notificationNames, DateTime? replayNotificationsSince = null)
+    public Task AddSubscriptionAsync(OrleansBehaviorId behaviorId, string[] notificationNames, DateTime? replayNotificationsSince = null)
+        => AddTopicSubscriptionWithReplayAsync(behaviorId, notificationNames, "*", replayNotificationsSince);
+
+    public Task AddTopicSubscriptionAsync(OrleansBehaviorId behaviorId, string[] notificationNames, string topicPattern)
+        => AddTopicSubscriptionWithReplayAsync(behaviorId, notificationNames, topicPattern, null);
+
+    public async Task AddTopicSubscriptionWithReplayAsync(OrleansBehaviorId behaviorId, string[] notificationNames, string topicPattern, DateTime? replayNotificationsSince)
     {
+        NotificationTopics.ValidatePattern(topicPattern);
         var names = ValidateNames(notificationNames);
         var subscriberKey = GetBehaviorGrainKey(behaviorId);
         var nowUtc = DateTime.UtcNow;
-        var next = State.Clone(
-            NotificationsState.Collections.Subscriptions | NotificationsState.Collections.Pending, subscriberKey);
+        var source = State;
+        var next = source.Clone(
+            NotificationsState.Collections.PatternSubscriptions | NotificationsState.Collections.Pending, subscriberKey);
 
-        if (!next.Subscriptions.TryGetValue(subscriberKey, out var subscribedNames))
+        var justSubscribed = new HashSet<string>();
+        foreach (var name in names)
         {
-            subscribedNames = [];
-            next.Subscriptions.Add(subscriberKey, subscribedNames);
+            var alreadySubscribed = source.PatternSubscriptions.TryGetValue(name, out var patterns) &&
+                patterns.TryGetValue(topicPattern, out var subscribers) &&
+                subscribers.Contains(subscriberKey);
+            if (!alreadySubscribed && next.GetWritableSubscribers(source, name, topicPattern).Add(subscriberKey))
+                justSubscribed.Add(name);
         }
-
-        var justSubscribed = names.Where(subscribedNames.Add).ToHashSet();
         if (justSubscribed.Count == 0)
         {
             return;
         }
 
-        var replay = Query(next, justSubscribed, replayNotificationsSince, nowUtc);
+        var replay = Query(next, justSubscribed, replayNotificationsSince, nowUtc, topicPattern);
         foreach (var stored in replay)
         {
             AddPending(next, subscriberKey, stored, nowUtc);
@@ -506,39 +726,47 @@ internal class StateflowsSubscriptions(
         }
     }
 
-    public async Task RemoveSubscriptionAsync(OrleansBehaviorId behaviorId, string[]? notificationNames = null)
+    public Task RemoveSubscriptionAsync(OrleansBehaviorId behaviorId, string[]? notificationNames = null)
+        => RemoveSubscriptionsAsync(behaviorId, notificationNames, "*");
+
+    public Task RemoveTopicSubscriptionAsync(OrleansBehaviorId behaviorId, string[] notificationNames, string topicPattern)
     {
+        NotificationTopics.ValidatePattern(topicPattern);
+        ValidateNames(notificationNames);
+        return RemoveSubscriptionsAsync(behaviorId, notificationNames, topicPattern);
+    }
+
+    private async Task RemoveSubscriptionsAsync(OrleansBehaviorId behaviorId, string[]? notificationNames, string pattern)
+    {
+        if (notificationNames != null)
+            ValidateNames(notificationNames);
         var subscriberKey = GetBehaviorGrainKey(behaviorId);
-        var next = State.Clone(
-            NotificationsState.Collections.Subscriptions | NotificationsState.Collections.Pending, subscriberKey);
+        var source = State;
+        var next = source.Clone(
+            NotificationsState.Collections.PatternSubscriptions | NotificationsState.Collections.Pending, subscriberKey);
         var changed = false;
 
-        if (next.Subscriptions.TryGetValue(subscriberKey, out var subscribedNames))
+        if (notificationNames == null)
         {
-            if (notificationNames == null)
-            {
-                subscribedNames.Clear();
-                changed = true;
-            }
-            else
-            {
-                foreach (var notificationName in notificationNames)
-                {
-                    changed |= subscribedNames.Remove(notificationName);
-                }
-            }
-
-            if (subscribedNames.Count == 0)
-            {
-                next.Subscriptions.Remove(subscriberKey);
-                changed = true;
-            }
+            // Internal remove-all: every pattern of every notification name
+            var memberships = source.PatternSubscriptions
+                .SelectMany(n => n.Value
+                    .Where(p => p.Value.Contains(subscriberKey))
+                    .Select(p => (Name: n.Key, Pattern: p.Key)))
+                .ToArray();
+            foreach (var (name, membershipPattern) in memberships)
+                changed |= next.RemoveSubscriber(source, name, membershipPattern, subscriberKey);
+        }
+        else
+        {
+            foreach (var notificationName in notificationNames.Distinct())
+                changed |= next.RemoveSubscriber(source, notificationName, pattern, subscriberKey);
         }
 
         if (next.Pending.TryGetValue(subscriberKey, out var pending))
         {
-            var remaining = next.Subscriptions.GetValueOrDefault(subscriberKey);
-            if (pending.RemoveAll(p => remaining == null || !remaining.Contains(p.Name)) > 0)
+            if (pending.RemoveAll(p => FindBySequence(next.History, p.Sequence) is not { } stored ||
+                !IsSubscribed(next, subscriberKey, stored.Notification)) > 0)
             {
                 changed = true;
             }
@@ -564,14 +792,13 @@ internal class StateflowsSubscriptions(
         }
 
         var nowUtc = DateTime.UtcNow;
-        var subscribedNames = State.Subscriptions.GetValueOrDefault(subscriberGrainKey);
         var result = new List<NotificationDelivery>(Math.Min(maxCount, pending.Count));
         var invalid = new HashSet<Guid>();
 
         foreach (var delivery in pending)
         {
             var stored = FindBySequence(State.History, delivery.Sequence);
-            if (stored == null || stored.IsExpired(nowUtc) || subscribedNames == null || !subscribedNames.Contains(delivery.Name))
+            if (stored == null || stored.IsExpired(nowUtc) || !IsSubscribed(State, subscriberGrainKey, stored.Notification))
             {
                 invalid.Add(delivery.DeliveryId);
                 continue;
@@ -607,8 +834,7 @@ internal class StateflowsSubscriptions(
 
     public Task<bool> IsDeliveryPendingAsync(string subscriberGrainKey, Guid deliveryId)
     {
-        if (!State.Pending.TryGetValue(subscriberGrainKey, out var pending) ||
-            !State.Subscriptions.TryGetValue(subscriberGrainKey, out var subscribedNames))
+        if (!State.Pending.TryGetValue(subscriberGrainKey, out var pending))
         {
             return Task.FromResult(false);
         }
@@ -616,9 +842,9 @@ internal class StateflowsSubscriptions(
         var delivery = pending.Find(p => p.DeliveryId == deliveryId);
         return Task.FromResult(
             delivery != null &&
-            subscribedNames.Contains(delivery.Name) &&
             FindBySequence(State.History, delivery.Sequence) is { } stored &&
-            !stored.IsExpired(DateTime.UtcNow)
+            !stored.IsExpired(DateTime.UtcNow) &&
+            IsSubscribed(State, subscriberGrainKey, stored.Notification)
         );
     }
 
@@ -682,7 +908,7 @@ internal class StateflowsSubscriptions(
         await previous;
         foreach (var notification in notifications)
         {
-            if (!State.Subscriptions.TryGetValue(subscriberKey, out var names) || !names.Contains(notification.Name))
+            if (!IsSubscribed(State, subscriberKey, notification))
                 continue;
             try
             {
@@ -784,10 +1010,51 @@ internal class StateflowsSubscriptions(
 
         if (replay.Length > 0)
         {
-            EnqueueObserverNotification(observer, entry, replay);
+            entry.Tail = NotifyObserverAsync(entry.Tail, observer, entry, replay, legacyReplay: true);
         }
 
         return Task.FromResult(replay);
+    }
+
+    public Task AddTopicWatchAsync(IBehaviorGrainObserver observer, Guid watchId, string[] names, string[] patterns, DateTime? replayNotificationsSince = null)
+    {
+        ArgumentNullException.ThrowIfNull(observer);
+        ArgumentNullException.ThrowIfNull(names);
+        ArgumentNullException.ThrowIfNull(patterns);
+        if (names.Length != patterns.Length || names.Length == 0)
+            throw new ArgumentException("Each watched notification must have a topic pattern.");
+        ValidateNames(names);
+        foreach (var pattern in patterns) NotificationTopics.ValidatePattern(pattern);
+        var nowUtc = DateTime.UtcNow;
+        if (watches.TryGetValue(observer, out var entry) && entry.LastSeenUtc + WatchExpiration < nowUtc)
+        {
+            watches.Remove(observer);
+            entry = null;
+        }
+        if (entry == null)
+        {
+            entry = new WatchEntry();
+            watches.Add(observer, entry);
+        }
+        entry.LastSeenUtc = nowUtc;
+        entry.Names.UnionWith(names);
+        if (entry.TopicWatchIds.Add(watchId))
+        {
+            var replay = names.SelectMany((name, index) => Query(State, [name], replayNotificationsSince, nowUtc, patterns[index]))
+                .OrderBy(item => item.Sequence).DistinctBy(item => item.Notification.Id)
+                .Select(item => item.Notification).ToArray();
+            if (replay.Length > 0)
+                entry.Tail = NotifyObserverAsync(entry.Tail, observer, entry, replay, topicWatchId: watchId);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveTopicWatchAsync(IBehaviorGrainObserver observer, Guid watchId)
+    {
+        ArgumentNullException.ThrowIfNull(observer);
+        if (watches.TryGetValue(observer, out var entry))
+            entry.TopicWatchIds.Remove(watchId);
+        return Task.CompletedTask;
     }
 
     public Task RemoveWatchAsync(IBehaviorGrainObserver observer, string[]? notificationNames = null)
@@ -848,7 +1115,8 @@ internal class StateflowsSubscriptions(
     public Task WaitForWatchDeliveryAsync(IBehaviorGrainObserver observer)
         => watches.TryGetValue(observer, out var entry) ? entry.Tail : Task.CompletedTask;
 
-    private async Task NotifyObserverAsync(Task previous, IBehaviorGrainObserver observer, WatchEntry entry, OrleansEventHolder[] notifications)
+    private async Task NotifyObserverAsync(Task previous, IBehaviorGrainObserver observer, WatchEntry entry, OrleansEventHolder[] notifications,
+        bool legacyReplay = false, Guid? topicWatchId = null)
     {
         // Chained per observer to preserve publication order without awaiting observers in grain calls
         await previous;
@@ -869,7 +1137,12 @@ internal class StateflowsSubscriptions(
 
         try
         {
-            await observer.NotifyAsync(notifications);
+            if (topicWatchId.HasValue)
+                await observer.NotifyTopicWatchReplayAsync(topicWatchId.Value, notifications);
+            else if (legacyReplay)
+                await observer.NotifyLegacyWatchReplayAsync(notifications);
+            else
+                await observer.NotifyAsync(notifications);
         }
         catch (Exception exception)
         {

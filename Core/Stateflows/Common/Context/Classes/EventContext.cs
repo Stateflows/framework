@@ -30,7 +30,7 @@ namespace Stateflows.Common.Context.Classes
 
         public TEvent Event { get; } = eventHolder.Payload;
         public Guid EventId { get; } = eventHolder.Id;
-        public IDictionary<string, EventHeader> Headers { get; } = eventHolder.Headers;
+        public IDictionary<string, object> Headers { get; } = eventHolder.Headers;
         public ExecutionMode ExecutionMode => ExecutionMode.Transactional;
         public object? ExecutionTrigger => Event;
         public Guid? ExecutionTriggerId => EventId;

@@ -5,8 +5,17 @@ using Stateflows.StateMachines.Context.Interfaces;
 
 namespace Stateflows.StateMachines
 {
-    internal abstract class StateMachinePlugin : IStateMachinePlugin
+    internal abstract class StateMachinePlugin : global::Stateflows.Common.Classes.BehaviorInterceptor, IStateMachinePlugin
     {
+        protected Engine.Executor Executor { get; private set; } = null!;
+
+        public void BindExecutor(Engine.Executor executor)
+        {
+            if (Executor != null && !ReferenceEquals(Executor, executor))
+                throw new InvalidOperationException("A state machine plugin cannot be shared between executors.");
+            Executor = executor;
+        }
+
         public virtual Task OnActionAsync(IStateMachineActionObservationContext context, Func<Task> next) => next();
         public virtual Task OnPredicateAsync(IStateMachinePredicateObservationContext predicateContext, Func<Task<bool>> next) => next();
         public virtual Task OnHostedBehaviorInitializeAsync(IHostedBehaviorObservationContext context, Func<Task> next) => next();
@@ -19,7 +28,7 @@ namespace Stateflows.StateMachines
         public virtual Task OnEventDeferredAsync(IDeferralObservationContext context, Func<Task> next)
             => next();
 
-        public virtual Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
             => next();
 
         public virtual Task OnStateMachineInitializeAsync(IStateMachineInitializationContext context, bool implicitInitialization, Func<Task<bool>> next)

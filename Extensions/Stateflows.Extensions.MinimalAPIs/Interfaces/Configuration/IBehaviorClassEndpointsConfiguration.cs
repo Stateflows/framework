@@ -6,6 +6,18 @@ namespace Stateflows.Extensions.MinimalAPIs;
 /// <summary>Configures generated and custom endpoints for one behavior class.</summary>
 public interface IBehaviorClassEndpointsConfiguration : IEventsConfiguration<IBehaviorClassEndpointsConfiguration>
 {
+    /// <summary>Applies endpoint rules only to the selected definition versions of this behavior class.</summary>
+    /// <param name="versions">One or more positive definition versions. Nested selections are intersected.</param>
+    /// <param name="configureVersionsAction">Callback configuring endpoints for the selected versions.</param>
+    /// <returns>This behavior-class configuration.</returns>
+    /// <remarks>
+    /// Rules are evaluated independently per version. Renamed routes are mapped separately.
+    /// Different pipelines on shared instance routes require AddStateflowsMinimalAPIs service registration.
+    /// Instance-list routes must still have compatible conventions. A class-wide disable also hides the
+    /// selected versions from class discovery; disabling individual endpoints does not.
+    /// </remarks>
+    IBehaviorClassEndpointsConfiguration ConfigureVersions(int[] versions, Action<IBehaviorClassEndpointsConfiguration> configureVersionsAction);
+
     /// <summary>
     /// Disables endpoints mapping for Behavior Class
     /// </summary>

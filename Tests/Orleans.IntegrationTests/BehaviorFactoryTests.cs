@@ -81,15 +81,15 @@ public sealed class BehaviorFactoryTests
     {
         public BehaviorId Id => id;
 
-        public Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null)
+        public Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
             => throw new NotSupportedException();
 
-        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null)
+        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
             => throw new NotSupportedException();
 
         public Task<RequestResult<TResponseEvent>> RequestAsync<TResponseEvent>(
             IRequest<TResponseEvent> request,
-            IDictionary<string, EventHeader>? headers = null)
+            IDictionary<string, object>? headers = null)
             => throw new NotSupportedException();
 
         public Task<IWatcher> WatchAsync<TNotification>(

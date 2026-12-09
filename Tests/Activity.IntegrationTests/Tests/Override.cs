@@ -386,7 +386,7 @@ namespace Activity.IntegrationTests.Tests
                                 }
                                 else
                                 {
-                                    c.Behavior.Publish(tokens.FirstOrDefault());
+                                    c.Behavior.Publish(tokens.FirstOrDefault(), _ => { });
                                 }
                             })
                         )

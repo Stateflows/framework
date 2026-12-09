@@ -34,10 +34,12 @@ namespace Stateflows.StateMachines.Registration.Builders
         IEdgeBuilder,
         IVertexBuilder,
         IMetadataBuilder,
-        IParentMetadataBuilder
+        IParentMetadataBuilder,
+        IStateMachineMetadataBuilder
     {
         public Edge Edge { get; private set; }
         public Vertex Vertex { get; private set; }
+        public Dictionary<string, object> StateMachineMetadata => Edge.Source.Graph.Metadata;
 
         private readonly IEnumerable<VertexType> transitiveVertexTypes = new HashSet<VertexType>() {
             VertexType.Junction,
@@ -47,6 +49,8 @@ namespace Stateflows.StateMachines.Registration.Builders
         BehaviorClass IBehaviorBuilder.BehaviorClass => new BehaviorClass(Constants.StateMachine, Edge.Source.Graph.Name);
 
         int IBehaviorBuilder.BehaviorVersion => Edge.Source.Graph.Version;
+
+        Microsoft.Extensions.DependencyInjection.IServiceCollection IBehaviorBuilder.RegistrationServices => Edge.Source.Graph.StateflowsBuilder.ServiceCollection;
 
         public TransitionBuilder(Edge edge)
         {

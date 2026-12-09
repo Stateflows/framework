@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Stateflows.Common;
 using Stateflows.Common.Utilities;
@@ -19,25 +20,6 @@ namespace Stateflows.Entities.Registration.Builders
     {
         public EntityRegistration Registration { get; } = registration;
 
-        private Dictionary<string, object?> GetTrackedFieldValuesSnapshot(Dictionary<string, object> values)
-            => Registration.Model.Fields.Values.ToDictionary(
-                field => field.Name,
-                field => values.TryGetValue(field.Name.GetFieldKey(), out var value)
-                    ? value
-                    : null
-            );
-
-        private static IReadOnlyCollection<string> GetChangedFieldNames(
-            IReadOnlyDictionary<string, object?> oldValues,
-            IReadOnlyDictionary<string, object?> newValues)
-            => newValues
-                .Where(value =>
-                    !oldValues.TryGetValue(value.Key, out var oldValue) ||
-                    !Equals(oldValue, value.Value)
-                )
-                .Select(value => value.Key)
-                .ToArray();
-
         public IEntityBuilder<TTemplate> AddDefaultInitializer(DefaultInitializerAction<TTemplate> action)
         {
             // Registration.Model.DefaultInitializer.Add(action);
@@ -53,7 +35,7 @@ namespace Stateflows.Entities.Registration.Builders
         public IEntityBuilder<TTemplate> AddInitializer<TInitializationEvent>(InitializerAction<TTemplate, TInitializationEvent> action)
         {
             RejectPayloadType<TInitializationEvent>("initializer", "AddPayloadInitializer(eventNames, action)");
-            return SetInitializer(MappedEventNames<TInitializationEvent>(), Event.GetName(typeof(TInitializationEvent)), action);
+            return SetInitializer(MappedEventNames<TInitializationEvent>("initializer"), Event.GetName(typeof(TInitializationEvent)), action);
         }
 
         public IEntityBuilder<TTemplate> AddPayloadInitializer(IReadOnlyList<string> eventNames, InitializerAction<TTemplate, Payload> action)
@@ -66,6 +48,8 @@ namespace Stateflows.Entities.Registration.Builders
             InitializerAction<TTemplate, TInitializationEvent> action)
         {
             if (action == null) throw new ArgumentNullException(nameof(action));
+            var names = eventNames.ToArray();
+            RejectQueryEventConflicts(names, "initializer");
             var model = new InitializerModel
             {
                 InitializationEventType = typeof(TInitializationEvent),
@@ -80,14 +64,21 @@ namespace Stateflows.Entities.Registration.Builders
                     ));
                 }
             };
-            foreach (var eventName in eventNames)
+            foreach (var eventName in names)
                 Registration.Model.Initializers[eventName] = model;
 
             return this;
         }
 
-        private IEnumerable<string> MappedEventNames<TEvent>()
-            => Registration.StateflowsBuilder.TypeMapper.GetMappedTypes(typeof(TEvent)).Select(Event.GetName).Distinct().ToArray();
+        private IEnumerable<string> MappedEventNames<TEvent>(string kind)
+        {
+            var types = Registration.StateflowsBuilder.TypeMapper.GetMappedTypes(typeof(TEvent)).ToArray();
+            var query = types.Prepend(typeof(TEvent))
+                .FirstOrDefault(type => QueryContract.ResultTypes(type).Length != 0);
+            if (query != null)
+                throw new InvalidOperationException($"Query type '{query.FullName}' cannot be used as an entity {kind}.");
+            return types.Select(Event.GetName).Distinct().ToArray();
+        }
 
         private void RejectPayloadType<TEvent>(string kind, string alternative)
         {
@@ -105,11 +96,21 @@ namespace Stateflows.Entities.Registration.Builders
                         $"Event of type '{eventObj?.GetType().FullName}' cannot be converted to '{typeof(TEvent).FullName}'.");
 
         public IEntityBuilder<TTemplate> AddField<TField>(Expression<Func<TTemplate, TField>> fieldSelector, FieldBuildAction<TTemplate, TField> buildAction = null)
+            => AddFieldCore(fieldSelector, buildAction, special: false);
+
+        private IEntityBuilder<TTemplate> AddFieldCore<TField>(Expression<Func<TTemplate, TField>> fieldSelector, FieldBuildAction<TTemplate, TField> buildAction, bool special)
         {
             if (fieldSelector.Body is not MemberExpression memberExpression)
                 throw new ArgumentException("Field selector must be a simple member access expression (e.g. t => t.MyField)", nameof(fieldSelector));
 
             var fieldName = memberExpression.Member.Name;
+            if (EntityFieldSchema.IsCollection(typeof(TField)) && !special)
+                throw new InvalidOperationException($"Collection field '{fieldName}' must be registered with AddCollectionField.");
+            if (typeof(TField).IsInterface && !typeof(System.Collections.IEnumerable).IsAssignableFrom(typeof(TField)) && !special)
+                throw new InvalidOperationException($"Structured field '{fieldName}' must be registered with AddStructuredField.");
+            EntityFieldSchema.Validate(typeof(TField), $"{Registration.Model.TemplateType.FullName}.{fieldName}");
+            if (EntityValue.IsFieldInterface(typeof(TField)) && memberExpression.Member is System.Reflection.PropertyInfo property)
+                EntityFieldSchema.ValidateStructuredProperty(property, Registration.Model.TemplateType.FullName ?? Registration.Model.TemplateType.Name);
 
             if (Registration.Model.Fields.ContainsKey(fieldName))
                 throw new InvalidOperationException($"Field '{fieldName}' is already registered in entity '{Registration.Name}'");
@@ -123,10 +124,47 @@ namespace Stateflows.Entities.Registration.Builders
             return this;
         }
 
+        public IEntityBuilder<TTemplate> AddStructuredField<TField>(
+            Expression<Func<TTemplate, TField>> fieldSelector, Action<IStructuredFieldBuilder<TField>> buildAction)
+            where TField : class
+        {
+            ArgumentNullException.ThrowIfNull(fieldSelector);
+            ArgumentNullException.ThrowIfNull(buildAction);
+            if (fieldSelector.Body is not MemberExpression { Member: System.Reflection.PropertyInfo property, Expression: ParameterExpression })
+                throw new ArgumentException("Field selector must be a direct property.", nameof(fieldSelector));
+            EntityFieldSchema.ValidateStructuredProperty(property, typeof(TTemplate).FullName ?? typeof(TTemplate).Name);
+            EntityValue.RegisterStructuredType(typeof(TField));
+            var schema = new StructuredValueSchema();
+            var builder = new StructuredFieldBuilder<TField>(schema, property);
+            buildAction(builder);
+            AddFieldCore(fieldSelector, null, special: true);
+            var model = Registration.Model.Fields[property.Name];
+            model.StructuredSchema = schema;
+            model.Access = builder.Access;
+            return this;
+        }
+
+        internal void AddAttributedStructuredField<TField>(Expression<Func<TTemplate, TField>> selector)
+            => AddFieldCore(selector, null, special: true);
+
+        public IEntityBuilder<TTemplate> AddCollectionField<TField>(Expression<Func<TTemplate, TField>> selector,
+            Action<ICollectionFieldBuilder>? buildAction = null)
+        {
+            ArgumentNullException.ThrowIfNull(selector);
+            if (selector.Body is not MemberExpression { Member: System.Reflection.PropertyInfo property, Expression: ParameterExpression })
+                throw new ArgumentException("Field selector must be a direct property.", nameof(selector));
+            EntityFieldSchema.ValidateCollectionProperty(property, typeof(TTemplate).FullName ?? typeof(TTemplate).Name);
+            var builder = new CollectionFieldBuilder();
+            buildAction?.Invoke(builder);
+            AddFieldCore(selector, null, special: true);
+            Registration.Model.Fields[property.Name].CollectionAccess = builder.Access;
+            return this;
+        }
+
         public IEntityBuilder<TTemplate> AddMutation<TMutationEvent>(MutationAction<TTemplate, TMutationEvent> mutationAction)
         {
             RejectPayloadType<TMutationEvent>("mutation", "AddPayloadMutation(eventNames, mutationAction)");
-            return SetMutation(MappedEventNames<TMutationEvent>(), Event.GetName(typeof(TMutationEvent)), mutationAction);
+            return SetMutation(MappedEventNames<TMutationEvent>("mutation"), Event.GetName(typeof(TMutationEvent)), mutationAction);
         }
 
         public IEntityBuilder<TTemplate> AddPayloadMutation(IReadOnlyList<string> eventNames, MutationAction<TTemplate, Payload> mutationAction)
@@ -139,6 +177,8 @@ namespace Stateflows.Entities.Registration.Builders
             MutationAction<TTemplate, TMutationEvent> mutationAction)
         {
             if (mutationAction == null) throw new ArgumentNullException(nameof(mutationAction));
+            var names = eventNames.ToArray();
+            RejectQueryEventConflicts(names, "mutation");
             var model = new MutationModel
             {
                 MutationType = typeof(TMutationEvent),
@@ -146,7 +186,7 @@ namespace Stateflows.Entities.Registration.Builders
                 MutationAction = mutationAction,
                 InvokeAsync = async (values, behaviorContext, inspection, eventObj) =>
                 {
-                    var oldValues = GetTrackedFieldValuesSnapshot(values);
+                    var oldValues = EntityFieldSnapshots.Capture(Registration.Model, values);
 
                     var (_, entity) = EntityProxy<TTemplate>.Create(values, Registration.Model);
                     var mutationEvent = ConvertEvent<TMutationEvent>(eventObj);
@@ -156,8 +196,8 @@ namespace Stateflows.Entities.Registration.Builders
                         return Task.CompletedTask;
                     });
 
-                    var newValues = GetTrackedFieldValuesSnapshot(values);
-                    var changedFieldNames = GetChangedFieldNames(oldValues, newValues);
+                    var newValues = EntityFieldSnapshots.Capture(Registration.Model, values);
+                    var changedFieldNames = EntityFieldSnapshots.Changed(oldValues, newValues);
                     if (changedFieldNames.Count != 0)
                     {
                         var allChangedFields = await EntityContextValues.StabilizeComputedFieldsAsync(Registration.Model, values, inspection, changedFieldNames);
@@ -165,7 +205,7 @@ namespace Stateflows.Entities.Registration.Builders
                     }
                 }
             };
-            foreach (var eventName in eventNames)
+            foreach (var eventName in names)
                 Registration.Model.Mutations[eventName] = model;
 
             return this;
@@ -177,14 +217,18 @@ namespace Stateflows.Entities.Registration.Builders
             {
                 ProjectionType = typeof(TProjectionTemplate),
                 ProjectionAction = projectionAction,
+                CreateResponse = value => value is EntityValueProxy
+                    ? ((TProjectionTemplate)value).ToEventHolder()
+                    : value.ToTypedEventHolder(),
                 InvokeAsync = async (values, inspection) =>
                 {
-                    var (proxy, entity) = EntityProxy<TTemplate>.Create(values, Registration.Model);
+                    var (proxy, entity) = EntityProxy<TTemplate>.Create(values, Registration.Model, readOnly: true);
                     var observedEntity = inspection.HasOperationContexts
                         ? EntityProxy<TTemplate>.Create(values, Registration.Model).Item2
                         : entity;
                     var projection = await inspection.ProjectionAsync(
-                        observedEntity, publishScope, () => Task.FromResult(projectionAction(entity)));
+                        observedEntity, publishScope, () => Task.FromResult(
+                            EntityReadOnlyExecution.Run(Registration.Model, values, () => projectionAction(entity))));
                     EntityContextValues.SetProjectionDependencies(values, typeof(TProjectionTemplate), proxy.ReadFields);
                     EntityContextValues.SetProjectionValue(values, typeof(TProjectionTemplate), projection);
                     return projection;
@@ -193,6 +237,47 @@ namespace Stateflows.Entities.Registration.Builders
             };
             
             return this;
+        }
+
+        public IEntityBuilder<TTemplate> AddQuery<TQuery, TResult>(QueryAction<TTemplate, TQuery, TResult> queryAction)
+            where TQuery : IQuery<TResult>
+        {
+            if (queryAction == null) throw new ArgumentNullException(nameof(queryAction));
+            QueryContract.Validate(typeof(TQuery), typeof(TResult));
+            if (typeof(TQuery).IsInterface || typeof(TQuery).IsAbstract)
+                throw new InvalidOperationException($"Query type '{typeof(TQuery).FullName}' must be concrete for exact-type routing.");
+            if (typeof(Task).IsAssignableFrom(typeof(TResult)) || typeof(TResult) == typeof(ValueTask) ||
+                (typeof(TResult).IsGenericType && typeof(TResult).GetGenericTypeDefinition() == typeof(ValueTask<>)) ||
+                queryAction.Method.IsDefined(typeof(AsyncStateMachineAttribute), false))
+                throw new InvalidOperationException("Query handlers must be synchronous.");
+            var key = typeof(TQuery);
+            if (Registration.Model.Queries.ContainsKey(key))
+                throw new InvalidOperationException($"Query type '{typeof(TQuery).FullName}' is already registered in entity '{Registration.Name}'.");
+            var eventName = Event.GetName(key);
+            if (Registration.Model.Initializers.ContainsKey(eventName) || Registration.Model.Mutations.ContainsKey(eventName))
+                throw new InvalidOperationException($"Query type '{key.FullName}' conflicts with an initializer or mutation event in entity '{Registration.Name}'.");
+
+            Registration.Model.Queries.Add(key, new QueryModel
+            {
+                ResultType = typeof(TResult),
+                InvokeAsync = async (values, inspection, request) =>
+                {
+                    var (_, entity) = EntityProxy<TTemplate>.Create(values, Registration.Model, readOnly: true);
+                    var query = (TQuery)request;
+                    var result = await inspection.QueryAsync(entity, query, () => Task.FromResult(
+                        EntityReadOnlyExecution.Run(Registration.Model, values, () => queryAction(entity, query))));
+                    return result.ToEventHolder();
+                }
+            });
+            return this;
+        }
+
+        private void RejectQueryEventConflicts(IEnumerable<string> eventNames, string operation)
+        {
+            var names = eventNames.ToHashSet(StringComparer.Ordinal);
+            var query = Registration.Model.Queries.Keys.FirstOrDefault(type => names.Contains(Event.GetName(type)));
+            if (query != null)
+                throw new InvalidOperationException($"Entity {operation} conflicts with query type '{query.FullName}' in entity '{Registration.Name}'.");
         }
 
         public IEntityBuilder<TTemplate> SetResourceName(string resourceName)
@@ -246,7 +331,7 @@ namespace Stateflows.Entities.Registration.Builders
         }
 
         public IEntityBuilder<TTemplate> AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IEntityInterceptor
+            where TInterceptor : class, IBehaviorInterceptor
             => AddInterceptor(async (serviceProvider, context) =>
                 await EntitiesRegister.CreateModelElementInstanceAsync<TInterceptor>(serviceProvider, context, "interceptor")
             );

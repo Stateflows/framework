@@ -46,15 +46,19 @@ namespace Stateflows.StateMachines.Registration.Builders
         IBehaviorBuilder,
         IGraphBuilder,
         IVertexBuilder,
-        IMetadataBuilder
+        IMetadataBuilder,
+        IStateMachineMetadataBuilder
     {
         public Vertex Vertex { get; }
 
         public Graph Graph => Vertex.Graph;
+        public Dictionary<string, object> StateMachineMetadata => Graph.Metadata;
 
         BehaviorClass IBehaviorBuilder.BehaviorClass => new BehaviorClass(Constants.StateMachine, Vertex.Graph.Name);
 
         int IBehaviorBuilder.BehaviorVersion => Vertex.Graph.Version;
+
+        Microsoft.Extensions.DependencyInjection.IServiceCollection IBehaviorBuilder.RegistrationServices => Graph.StateflowsBuilder.ServiceCollection;
 
         public StateBuilder(Vertex vertex)
         {

@@ -147,7 +147,7 @@ namespace Stateflows.Actions.Registration.Builders
         #region Observability
         [DebuggerHidden]
         public IActionsBuilder AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IActionInterceptor
+            where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor
         {
             register.AddInterceptor<TInterceptor>();
 

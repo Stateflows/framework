@@ -25,6 +25,9 @@ public sealed class FractalActivity : IActivity
                 .AddFlow<TileResult, CompressJuliaTileAction>()
             )
             .AddAction<CompressJuliaTileAction>(node => node
+                .AddFlow<TileResult, PublishTileResultAction>()
+            )
+            .AddAction<PublishTileResultAction>(node => node
                 .AddFlow<TileResult, OutputPin<TileResult>>()
             ),
             chunkSize: 1,
@@ -48,10 +51,26 @@ public sealed class CompressJuliaTileAction(
             await using (var gzip = new GZipStream(compressed, CompressionLevel.Fastest, leaveOpen: true))
                 await gzip.WriteAsync(bytes, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            output.Add(compressed.Length < bytes.Length
+            var result = compressed.Length < bytes.Length
                 ? tile with { Iterations = Convert.ToBase64String(compressed.ToArray()), Encoding = "gzip" }
-                : tile);
+                : tile;
+            output.Add(result);
         }
+    }
+}
+
+public sealed class PublishTileResultAction(
+    IActivityContext activity, IInputTokens<TileResult> input, IOutputTokens<TileResult> output) : IActionNode
+{
+    public Task ExecuteAsync(CancellationToken cancellationToken)
+    {
+        foreach (var tile in input)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            activity.Publish(tile, _ => { });
+            output.Add(tile);
+        }
+        return Task.CompletedTask;
     }
 }
 

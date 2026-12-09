@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -15,19 +15,27 @@ internal class ActivityVisitor(
     IEndpointRouteBuilder routeBuilder,
     Interceptor interceptor,
     ITypeMapper typeMapper,
-    IPayloadsRegister eventsRegister
+    IPayloadsRegister eventsRegister,
+    string apiRoutePrefix,
+    EmbeddedEndpointRegistry embeddedEndpoints
 ) : BehaviorVisitor(routeBuilder, typeMapper), IActivityVisitor, IBehaviorClassVisitor, ITypeVisitor
 {
+    public EmbeddedEndpointRegistry EmbeddedEndpoints => embeddedEndpoints;
     public IEndpointRouteBuilder RouteBuilder => routeBuilder;
     public Interceptor Interceptor => interceptor;
-    private readonly Dictionary<string, bool> Initializers = new();
+    private bool hasInitializers;
+    protected override string CurrentBehaviorType => BehaviorType.Activity;
+    private readonly VersionedEndpointGroups<string> standardEndpoints = new();
+    private readonly Dictionary<BehaviorClass, (HashSet<int> Versions, bool HasDefault)> definitions = new();
+    private readonly VersionedEndpointGroups<(BehaviorClass Class, string? Scope, object Definition)> customEndpoints = new();
 
     private string CurrentActivityName = string.Empty;
+    private BehaviorStatus[] CurrentSupportedStatuses = [BehaviorStatus.Initialized];
     private BehaviorClass? OwnerClass = null;
 
-    private readonly Dictionary<(string Name, int Version), Dictionary<(bool Input, Type Type, string? PayloadName), System.Action>> pinEndpoints = new();
-    private readonly Dictionary<string, int> latestPinVersions = new();
+    private readonly Dictionary<(string Name, int Version), Dictionary<(bool Input, Type Type, string? PayloadName), System.Action<IEndpointRouteBuilder>>> pinEndpoints = new();
     private readonly HashSet<(string Name, int Version, string ElementId, TokenNamesDeclarationKind Kind)> rootPayloadPins = [];
+    private readonly Dictionary<string, HashSet<Type>> outputPinTypes = new();
 
     public Task InputPinAddedAsync<TToken>(string pinId, string activityName, int activityVersion, string? parentNodeId)
     {
@@ -38,25 +46,24 @@ internal class ActivityVisitor(
         else if (OwnerClass == null && parentNodeId == null && ActivityPinEndpoints.IsMappable<TToken>())
         {
             var hasDefaultInstance = HasDefaultInstance;
-            pinEndpoints[(activityName, activityVersion)][(true, typeof(TToken), null)] = () =>
-                routeBuilder.RegisterInputPinEndpoint<TToken>(interceptor, activityName, hasDefaultInstance, HateoasLinks);
+            pinEndpoints[(activityName, activityVersion)][(true, typeof(TToken), null)] = routes =>
+                routes.RegisterInputPinEndpoint<TToken>(interceptor, activityName, hasDefaultInstance, HateoasLinks, GetOutputPinTypes(activityName));
         }
         return Task.CompletedTask;
     }
 
     public Task OutputPinAddedAsync<TToken>(string pinId, string activityName, int activityVersion, string? parentNodeId)
     {
-        if (OwnerClass == null && parentNodeId == null && typeof(TToken) == typeof(Payload))
-        {
-            rootPayloadPins.Add((activityName, activityVersion, pinId, TokenNamesDeclarationKind.OutputPin));
-        }
-        else if (OwnerClass == null && parentNodeId == null && ActivityPinEndpoints.IsMappable<TToken>())
-        {
-            var hasDefaultInstance = HasDefaultInstance;
-            pinEndpoints[(activityName, activityVersion)][(false, typeof(TToken), null)] = () =>
-                routeBuilder.RegisterOutputPinEndpoint<TToken>(interceptor, activityName, hasDefaultInstance, HateoasLinks);
-        }
+        if (OwnerClass == null && parentNodeId == null)
+            GetOutputPinTypes(activityName).Add(typeof(TToken));
         return Task.CompletedTask;
+    }
+
+    private HashSet<Type> GetOutputPinTypes(string activityName)
+    {
+        if (!outputPinTypes.TryGetValue(activityName, out var types))
+            outputPinTypes[activityName] = types = [];
+        return types;
     }
 
     public Task TokenNamesDeclaredAsync(string elementId, string activityName, int activityVersion,
@@ -72,9 +79,8 @@ internal class ActivityVisitor(
                 continue;
 
             var hasDefaultInstance = HasDefaultInstance;
-            var isInput = kind == TokenNamesDeclarationKind.InputPin;
-            pinEndpoints[(activityName, activityVersion)][(isInput, typeof(Payload), tokenName)] = () =>
-                routeBuilder.RegisterPayloadPinEndpoint(interceptor, definition, activityName, isInput, hasDefaultInstance, HateoasLinks);
+            pinEndpoints[(activityName, activityVersion)][(true, typeof(Payload), tokenName)] = routes =>
+                routes.RegisterPayloadPinEndpoint(interceptor, definition, activityName, hasDefaultInstance, HateoasLinks, GetOutputPinTypes(activityName));
         }
 
         return Task.CompletedTask;
@@ -82,21 +88,25 @@ internal class ActivityVisitor(
 
     internal void RegisterPinEndpoints()
     {
-        foreach (var (name, version) in latestPinVersions)
-            foreach (var register in pinEndpoints[(name, version)].Values)
-                register();
+        var groups = new VersionedEndpointGroups<(string Name, bool Input, Type Type, string? PayloadName)>();
+        foreach (var ((name, version), endpoints) in pinEndpoints)
+        {
+            foreach (var ((input, type, payloadName), register) in endpoints)
+            {
+                groups.Register((name, input, type, payloadName), version, routeBuilder,
+                    new ActivityClass(name), HateoasLinks, register, streamInput: input);
+            }
+        }
     }
 
     public bool HasDefaultInstance { get; private set; } = false;
 
     public void Visit<T>()
     {
-        RegisterEventEndpoint<T>(CurrentActivityName);
+        RegisterEventEndpoint<T>(CurrentActivityName, CurrentSupportedStatuses);
     }
 
-    public static Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> HateoasLinks { get; } = new();
-
-    Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> IBehaviorClassVisitor.HateoasLinks => HateoasLinks;
+    public HateoasLinksRegistry HateoasLinks { get; } = new(apiRoutePrefix);
 
     Task IActivityVisitor.ActivityTypeAddedAsync<TActivity>(string activityId, string activityName, int activityVersion)
     {
@@ -110,19 +120,25 @@ internal class ActivityVisitor(
             return Task.CompletedTask;
         }
 
-        Initializers[activityName] = true;
+        hasInitializers = true;
 
         if (typeof(TInitializationEvent) == typeof(Payload))
         {
             foreach (var eventName in eventNames)
-                if (PayloadTriggers.Add((activityName, eventName)))
-                    RouteBuilder.RegisterPayloadEndpoint(Interceptor, BehaviorType.Activity, activityName, eventsRegister.GetPayload(eventName), HateoasLinks, HasDefaultInstance);
+            {
+                PayloadTriggers.Register((BehaviorType.Activity, activityName, eventName), activityVersion,
+                    RouteBuilder, new ActivityClass(activityName), HateoasLinks, group =>
+                        group.RegisterPayloadEndpoint(Interceptor, BehaviorType.Activity, activityName, eventsRegister.GetPayload(eventName), HateoasLinks, HasDefaultInstance, [BehaviorStatus.NotInitialized]),
+                    [BehaviorStatus.NotInitialized]);
+            }
             return Task.CompletedTask;
         }
 
         CurrentActivityName = activityName;
+        CurrentSupportedStatuses = [BehaviorStatus.NotInitialized];
         typeMapper.VisitMappedTypes<TInitializationEvent>(this);
         CurrentActivityName = string.Empty;
+        CurrentSupportedStatuses = [BehaviorStatus.Initialized];
 
         return Task.CompletedTask;
     }
@@ -133,17 +149,17 @@ internal class ActivityVisitor(
         string? parentNodeId)
     {
         nodeNames[(activityName, activityVersion, nodeId)] = nodeName;
-        NodeTypes[(activityName, nodeName)] = nodeType;
+        NodeTypes[(activityName, activityVersion, nodeName)] = nodeType;
         return Task.CompletedTask;
     }
 
     private readonly Dictionary<(string Name, int Version, string Id), string> nodeNames = new();
 
     // Node types are taken from the model, so endpoint contexts don't need to hydrate behavior state.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string ActivityName, string NodeName), NodeType> NodeTypes = new();
+    private readonly Dictionary<(string ActivityName, int Version, string NodeName), NodeType> NodeTypes = new();
 
-    internal static NodeType GetNodeType(string activityName, string nodeName)
-        => NodeTypes.TryGetValue((activityName, nodeName), out var nodeType) ? nodeType : default;
+    internal NodeType GetNodeType(string activityName, int version, string nodeName)
+        => NodeTypes.TryGetValue((activityName, version, nodeName), out var nodeType) ? nodeType : default;
 
     Task IActivityVisitor.NodeTypeAddedAsync<TNode>(string nodeId, string activityName, int activityVersion)
     {
@@ -160,8 +176,12 @@ internal class ActivityVisitor(
         if (typeof(TEvent) == typeof(Payload))
         {
             foreach (var eventName in eventNames)
-                if (PayloadTriggers.Add((activityName, eventName)))
-                    RouteBuilder.RegisterPayloadEndpoint(Interceptor, BehaviorType.Activity, activityName, eventsRegister.GetPayload(eventName), HateoasLinks, HasDefaultInstance);
+            {
+                PayloadTriggers.Register((BehaviorType.Activity, activityName, eventName), activityVersion,
+                    RouteBuilder, new ActivityClass(activityName), HateoasLinks, group =>
+                        group.RegisterPayloadEndpoint(Interceptor, BehaviorType.Activity, activityName, eventsRegister.GetPayload(eventName), HateoasLinks, HasDefaultInstance),
+                    [BehaviorStatus.Initialized]);
+            }
             return Task.CompletedTask;
         }
 
@@ -175,11 +195,16 @@ internal class ActivityVisitor(
     public Task ActivityAddingAsync(string activityId, string activityName, int activityVersion, BehaviorClass? ownerClass = null, BehaviorClass? parentClass = null, bool hasDefaultInstance = false)
     {
         HasDefaultInstance = hasDefaultInstance;
+        CurrentVersion = activityVersion;
+        hasInitializers = false;
         OwnerClass = ownerClass;
         if (ownerClass == null)
         {
             pinEndpoints[(activityName, activityVersion)] = new();
-            latestPinVersions[activityName] = Math.Max(latestPinVersions.GetValueOrDefault(activityName), activityVersion);
+            var behaviorClass = new ActivityClass(activityName).BehaviorClass;
+            if (!definitions.TryGetValue(behaviorClass, out var definition))
+                definitions.Add(behaviorClass, definition = (new HashSet<int>(), hasDefaultInstance));
+            definition.Versions.Add(activityVersion);
         }
 
         return Task.CompletedTask;
@@ -192,13 +217,23 @@ internal class ActivityVisitor(
             return Task.CompletedTask;
         }
 
-        RegisterStandardEndpoints(activityName);
-        RegisterRemainingEndpoints(activityName);
-
-        if (HasDefaultInstance)
+        standardEndpoints.Register(activityName, activityVersion, routeBuilder,
+            new ActivityClass(activityName), HateoasLinks, group =>
         {
-            RegisterDefaultInstanceEndpoints(activityName);
-        }
+            var previous = routeBuilder;
+            routeBuilder = group;
+            try
+            {
+                RegisterStandardEndpoints(activityName);
+                if (HasDefaultInstance)
+                    RegisterDefaultInstanceEndpoints(activityName);
+            }
+            finally
+            {
+                routeBuilder = previous;
+            }
+        }, standardEndpoints: true);
+        RegisterRemainingEndpoints(activityName);
 
         return Task.CompletedTask;
     }
@@ -214,9 +249,12 @@ internal class ActivityVisitor(
         var activityType = typeof(TActivity);
         if (typeof(IActivityEndpoints).IsAssignableFrom(activityType))
         {
-            var endpointsBuilder = new EndpointsBuilder(routeBuilder, this, interceptor, new ActivityClass(activityName), HasDefaultInstance);
-
-            activityType.CallStaticMethod(nameof(IActivityEndpoints.RegisterEndpoints), [typeof(IEndpointsBuilder)], [endpointsBuilder]);
+            var behaviorClass = new ActivityClass(activityName).BehaviorClass;
+            customEndpoints.Register((behaviorClass, null, activityType), activityVersion, routeBuilder, behaviorClass, HateoasLinks, group =>
+            {
+                var endpointsBuilder = new EndpointsBuilder(group, this, interceptor, behaviorClass, HasDefaultInstance);
+                activityType.CallStaticMethod(nameof(IActivityEndpoints.RegisterEndpoints), [typeof(IEndpointsBuilder)], [endpointsBuilder]);
+            });
 
             // RegisterEndpoints<TActivity>(endpointsBuilder);
 
@@ -235,7 +273,7 @@ internal class ActivityVisitor(
 
     private void RegisterRemainingEndpoints(string activityName)
     {
-        if (Initializers.TryGetValue(activityName, out var hasInitializers) && hasInitializers)
+        if (hasInitializers)
         {
             return;
         }
@@ -254,7 +292,7 @@ internal class ActivityVisitor(
         var route = $"/activities/{activityName}";
         if (interceptor.BeforeGetInstancesEndpointDefinition(behaviorClass, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(route, [method], async (IStateflowsStorage storage, ITenantAccessor tenantAccessor) =>
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(route, [method], async (IStateflowsStorage storage, ITenantAccessor tenantAccessor) =>
             {
                 BehaviorClass[] actionClasses = [behaviorClass];
                 tenantAccessor.CurrentTenantId ??= "host";
@@ -270,7 +308,7 @@ internal class ActivityVisitor(
         method = HttpMethods.Get;
         if (interceptor.BeforeEventEndpointDefinition<ActivityInfoRequest>(behaviorClass, isDefaultInstance: false, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
@@ -278,11 +316,14 @@ internal class ActivityVisitor(
                     IActivityLocator locator,
                     HttpContext httpContext,
                     [FromQuery] bool implicitInitialization = false,
-                    [FromQuery] bool stream = false
+                    [FromQuery] bool stream = false,
+                    [FromQuery] bool dispatchOnly = false
                 ) =>
                 {
                     if (locator.TryLocateActivity(new ActivityId(activityName, instance), out var behavior))
                     {
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new ActivityInfoRequest(), httpContext, stream, implicitInitialization);
                         if (stream)
                         {
                             httpContext.Response.Headers.Append(HeaderNames.ContentType, "text/event-stream");
@@ -302,11 +343,10 @@ internal class ActivityVisitor(
                         else
                         {
                             var requestResult =
-                                await behavior.GetStatusAsync(implicitInitialization
-                                    ? []
-                                    : new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } });
+                                await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: !implicitInitialization));
                             // workaround for return code 200 regardless behavior actual status
-                            requestResult.Status = EventStatus.Consumed;
+                            if (requestResult.Status != EventStatus.Rejected)
+                                requestResult.Status = EventStatus.Consumed;
                             return requestResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], requestResult.Response, HateoasLinks);
                         }
                     }
@@ -324,7 +364,8 @@ internal class ActivityVisitor(
                 {
                     Rel = "status",
                     Href = route,
-                    Method = method
+                    Method = method,
+                    IsDefaultInstance = false
                 },
                 [BehaviorStatus.NotInitialized, BehaviorStatus.Initialized, BehaviorStatus.Finalized]
             );
@@ -334,7 +375,7 @@ internal class ActivityVisitor(
         method = HttpMethods.Get;
         if (interceptor.BeforeEventEndpointDefinition<NotificationsRequest>(behaviorClass, isDefaultInstance: false, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
@@ -360,10 +401,10 @@ internal class ActivityVisitor(
                                 DateTime.Now - period.Value
                             );
 
-                            while (!httpContext.RequestAborted.IsCancellationRequested)
-                            {
-                                await Task.Delay(1000);
-                            }
+                            await httpContext.Response.StartAsync(httpContext.RequestAborted);
+                            await httpContext.Response.Body.FlushAsync(httpContext.RequestAborted);
+                            try { await Task.Delay(Timeout.InfiniteTimeSpan, httpContext.RequestAborted); }
+                            catch (OperationCanceledException) when (httpContext.RequestAborted.IsCancellationRequested) { }
 
                             return Results.Empty;
                         }
@@ -372,7 +413,7 @@ internal class ActivityVisitor(
                             period ??= TimeSpan.FromSeconds(60);
                             var notifications = (await behavior.GetNotificationsAsync(names, DateTime.Now - period))
                                 .ToArray();
-                            var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } }))
+                            var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true)))
                                 .Response;
                             var sendResult = new SendResult(EventStatus.Consumed, new EventValidation(true));
                             return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", notifications, behaviorInfo, HateoasLinks);
@@ -392,7 +433,8 @@ internal class ActivityVisitor(
                 {
                     Rel = "notifications",
                     Href = route,
-                    Method = method
+                    Method = method,
+                    IsDefaultInstance = false
                 },
                 [BehaviorStatus.Initialized, BehaviorStatus.Finalized]
             );
@@ -402,19 +444,22 @@ internal class ActivityVisitor(
         method = HttpMethods.Post;
         if (interceptor.BeforeEventEndpointDefinition<Finalize>(behaviorClass, isDefaultInstance: false, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
                     string instance,
-                    IActivityLocator locator
+                    IActivityLocator locator,
+                    HttpContext httpContext,
+                    [FromQuery] bool dispatchOnly = false,
+                    [FromQuery] bool stream = false
                 ) =>
                 {
                     if (locator.TryLocateActivity(new ActivityId(activityName, instance), out var behavior))
                     {
                         // var compoundResult = await behavior.SendCompoundAsync(b => b
                         //     .Add(new Finalize())
-                        //     .Add(new ActivityInfoRequest(), new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })
+                        //     .Add(new ActivityInfoRequest(), new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })
                         // );
                         //
                         // var result = compoundResult.Response.Results.First();
@@ -422,8 +467,10 @@ internal class ActivityVisitor(
                         //
                         // return result.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
 
-                        var sendResult = await behavior.FinalizeAsync();
-                        var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })).Response;
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new Finalize(), httpContext, stream);
+                        var sendResult = await behavior.FinalizeAsync(headers: HttpBehaviorVersion.Headers(httpContext));
+                        var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true))).Response;
                         return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
                     }
 
@@ -440,7 +487,8 @@ internal class ActivityVisitor(
                 {
                     Rel = "finalize",
                     Href = route,
-                    Method = method
+                    Method = method,
+                    IsDefaultInstance = false
                 },
                 [BehaviorStatus.Initialized]
             );
@@ -450,16 +498,17 @@ internal class ActivityVisitor(
         method = HttpMethods.Delete;
         if (interceptor.BeforeEventEndpointDefinition<Reset>(behaviorClass, isDefaultInstance: false, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
-                async (string instance, IActivityLocator locator) =>
+                async (string instance, IActivityLocator locator, HttpContext httpContext,
+                    [FromQuery] bool dispatchOnly = false, [FromQuery] bool stream = false) =>
                 {
                     if (locator.TryLocateActivity(new ActivityId(activityName, instance), out var behavior))
                     {
                         // var compoundResult = await behavior.SendCompoundAsync(b => b
                         //     .Add(new Reset())
-                        //     .Add(new BehaviorInfoRequest(), new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })
+                        //     .Add(new BehaviorInfoRequest(), new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } })
                         // );
                         //
                         // var result = compoundResult.Response.Results.First();
@@ -467,8 +516,10 @@ internal class ActivityVisitor(
                         //
                         // return result.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
 
-                        var sendResult = await behavior.ResetAsync();
-                        var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } })).Response;
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new Reset(), httpContext, stream);
+                        var sendResult = await behavior.ResetAsync(headers: HttpBehaviorVersion.Headers(httpContext));
+                        var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true))).Response;
                         return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], behaviorInfo, HateoasLinks);
                     }
 
@@ -485,7 +536,8 @@ internal class ActivityVisitor(
                 {
                     Rel = "reset",
                     Href = route,
-                    Method = method
+                    Method = method,
+                    IsDefaultInstance = false
                 },
                 [BehaviorStatus.Initialized, BehaviorStatus.Finalized]
             );
@@ -501,7 +553,7 @@ internal class ActivityVisitor(
         var route = $"/activities/{activityName}";
         if (interceptor.BeforeGetInstancesEndpointDefinition(behaviorClass, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(route, [method], async (IStateflowsStorage storage) =>
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(route, [method], async (IStateflowsStorage storage) =>
             {
                 BehaviorClass[] actionClasses = [behaviorClass];
                 var contextIds = await storage.GetAllContextIdsAsync(actionClasses);
@@ -516,18 +568,21 @@ internal class ActivityVisitor(
         method = HttpMethods.Get;
         if (interceptor.BeforeEventEndpointDefinition<ActivityInfoRequest>(behaviorClass, isDefaultInstance: true, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
                     IActivityLocator locator,
                     HttpContext httpContext,
                     [FromQuery] bool implicitInitialization = false,
-                    [FromQuery] bool stream = false
+                    [FromQuery] bool stream = false,
+                    [FromQuery] bool dispatchOnly = false
                 ) =>
                 {
                     if (locator.TryLocateActivity(new ActivityId(activityName, instance), out var behavior))
                     {
+                        if (dispatchOnly)
+                            return await behavior.DispatchEndpointAsync(new ActivityInfoRequest(), httpContext, stream, implicitInitialization);
                         if (stream)
                         {
                             httpContext.Response.Headers.Append(HeaderNames.ContentType, "text/event-stream");
@@ -547,11 +602,10 @@ internal class ActivityVisitor(
                         else
                         {
                             var requestResult =
-                                await behavior.GetStatusAsync(implicitInitialization
-                                    ? []
-                                    : new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } });
+                                await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: !implicitInitialization));
                             // workaround for return code 200 regardless behavior actual status
-                            requestResult.Status = EventStatus.Consumed;
+                            if (requestResult.Status != EventStatus.Rejected)
+                                requestResult.Status = EventStatus.Consumed;
                             return requestResult.ToResult(method ?? "[no method]", route ?? "[no path]", [], requestResult.Response, HateoasLinks);
                         }
                     }
@@ -569,7 +623,8 @@ internal class ActivityVisitor(
                 {
                     Rel = "status",
                     Href = route,
-                    Method = method
+                    Method = method,
+                    IsDefaultInstance = true
                 },
                 [BehaviorStatus.NotInitialized, BehaviorStatus.Initialized, BehaviorStatus.Finalized]
             );
@@ -579,7 +634,7 @@ internal class ActivityVisitor(
         method = HttpMethods.Get;
         if (interceptor.BeforeEventEndpointDefinition<NotificationsRequest>(behaviorClass, isDefaultInstance: true, ref method, ref route))
         {
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 async (
@@ -604,10 +659,10 @@ internal class ActivityVisitor(
                                 DateTime.Now - period.Value
                             );
 
-                            while (!httpContext.RequestAborted.IsCancellationRequested)
-                            {
-                                await Task.Delay(1000);
-                            }
+                            await httpContext.Response.StartAsync(httpContext.RequestAborted);
+                            await httpContext.Response.Body.FlushAsync(httpContext.RequestAborted);
+                            try { await Task.Delay(Timeout.InfiniteTimeSpan, httpContext.RequestAborted); }
+                            catch (OperationCanceledException) when (httpContext.RequestAborted.IsCancellationRequested) { }
 
                             return Results.Empty;
                         }
@@ -616,7 +671,7 @@ internal class ActivityVisitor(
                             period ??= TimeSpan.FromSeconds(60);
                             var notifications = (await behavior.GetNotificationsAsync(names, DateTime.Now - period))
                                 .ToArray();
-                            var behaviorInfo = (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } }))
+                            var behaviorInfo = (await behavior.GetStatusAsync(HttpBehaviorVersion.Headers(httpContext, noImplicitInitialization: true)))
                                 .Response;
                             var sendResult = new SendResult(EventStatus.Consumed, new EventValidation(true));
                             return sendResult.ToResult(method ?? "[no method]", route ?? "[no path]", notifications, behaviorInfo, HateoasLinks);
@@ -636,7 +691,8 @@ internal class ActivityVisitor(
                 {
                     Rel = "notifications",
                     Href = route,
-                    Method = method
+                    Method = method,
+                    IsDefaultInstance = true
                 },
                 [BehaviorStatus.Initialized, BehaviorStatus.Finalized]
             );
@@ -656,20 +712,26 @@ internal class ActivityVisitor(
         {
             var behaviorClass = new ActivityClass(activityName);
 
-            DependencyInjection.ActivityEndpointBuilders.Add(visitor =>
+            customEndpoints.Register((behaviorClass, nodeName, nodeType), activityVersion, routeBuilder, behaviorClass, HateoasLinks, group =>
             {
-                var endpointsBuilder = new EndpointsBuilder(routeBuilder, visitor, interceptor, behaviorClass, HasDefaultInstance, nodeName);
-
+                var endpointsBuilder = new EndpointsBuilder(group, this, interceptor, behaviorClass, HasDefaultInstance, nodeName);
                 nodeType.CallStaticMethod(nameof(IStructuredActivityNodeEndpoints.RegisterEndpoints), [typeof(IEndpointsBuilder)], [endpointsBuilder]);
-                // RegisterEndpoints<TNode>(endpointsBuilder);
-
-                // var node = (IStructuredActivityNodeEndpoints)StateflowsActivator.CreateUninitializedInstance<TNode>();
-                // node.RegisterEndpoints(endpointsBuilder);
             });
         }
 
         return Task.CompletedTask;
     }
 
+    internal void RegisterCustomEndpoints(DependencyInjection.CustomEndpointRegistration registration)
+    {
+        if (!definitions.TryGetValue(registration.BehaviorClass, out var definition) ||
+            !definition.Versions.Contains(registration.Version))
+            return;
+
+        customEndpoints.Register((registration.BehaviorClass, registration.Scope, registration.Configure),
+            registration.Version, routeBuilder, registration.BehaviorClass, HateoasLinks, group =>
+            registration.Configure(new EndpointsBuilder(group, this, interceptor, registration.BehaviorClass,
+                definition.HasDefault, registration.Scope)));
+    }
 
 }

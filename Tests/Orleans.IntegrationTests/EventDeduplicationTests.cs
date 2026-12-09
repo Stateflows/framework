@@ -1,4 +1,4 @@
-using System.Threading.Channels;
+﻿using System.Threading.Channels;
 using System.ComponentModel.DataAnnotations;
 using Microsoft.Extensions.DependencyInjection;
 using Orleans.Runtime;
@@ -19,11 +19,39 @@ public sealed partial class BehaviorNotificationTests
         public int Value { get; set; }
     }
 
+    [Retain, TimeToLive(37), NoDeduplication]
+    private sealed class AttributedRecord;
+
     [TestMethod]
-    public void EventIdHeaderIsAppliedWhenConstructingHoldersButDoesNotReplaceExistingEnvelopeId()
+    public void DispatchPromotesAttributesToScalarHeadersUnlessTheClientSuppliesThem()
+    {
+        var payload = new AttributedRecord();
+        var attributedHolder = payload.ToTypedEventHolder();
+        Assert.IsTrue(EventHeaderValues.IsEnabled(attributedHolder.Headers, EventHeaderNames.Retain));
+        Assert.AreEqual(37, EventHeaderValues.GetInt32(attributedHolder.Headers, EventHeaderNames.TimeToLive));
+        Assert.IsTrue(EventHeaderValues.IsEnabled(attributedHolder.Headers, EventHeaderNames.NoDeduplication));
+        Assert.IsInstanceOfType<Guid>(attributedHolder.Headers[EventHeaderNames.EventId]);
+
+        var eventId = Guid.NewGuid();
+        var explicitHeaders = new Dictionary<string, object>
+        {
+            [EventHeaderNames.EventId] = eventId,
+            [EventHeaderNames.Retain] = false,
+            [EventHeaderNames.TimeToLive] = 12,
+            [EventHeaderNames.NoDeduplication] = false
+        };
+        var explicitHolder = payload.ToTypedEventHolder(explicitHeaders);
+        Assert.AreEqual(eventId, explicitHolder.Id);
+        Assert.IsFalse(EventHeaderValues.IsEnabled(explicitHolder.Headers, EventHeaderNames.Retain));
+        Assert.AreEqual(12, EventHeaderValues.GetInt32(explicitHolder.Headers, EventHeaderNames.TimeToLive));
+        Assert.IsFalse(EventHeaderValues.IsEnabled(explicitHolder.Headers, EventHeaderNames.NoDeduplication));
+    }
+
+    [TestMethod]
+    public void EventIdHeaderIsTheSourceOfEnvelopeIdentity()
     {
         var id = Guid.NewGuid();
-        var headers = new Dictionary<string, EventHeader> { ["external-message-id"] = new EventId(id) };
+        var headers = new Dictionary<string, object> { [EventHeaderNames.EventId] = id };
         var payload = new RecordValue { Value = 7 };
         var holder = payload.ToEventHolder(headers);
         Assert.AreEqual(id, holder.Id);
@@ -35,17 +63,18 @@ public sealed partial class BehaviorNotificationTests
         Assert.AreNotEqual(payload.ToTypedEventHolder().Id, payload.ToTypedEventHolder().Id);
 
         var envelopeId = Guid.NewGuid();
-        holder.Id = envelopeId;
+        holder.Headers[EventHeaderNames.EventId] = envelopeId;
         Assert.AreEqual(envelopeId, holder.ToTypedEventHolder().Id);
-        Assert.AreEqual(envelopeId, holder.ToTypedEventHolder(headers).Id);
+        Assert.AreEqual(id, holder.ToTypedEventHolder(headers).Id);
+        Assert.AreEqual(envelopeId, holder.ToTypedEventHolder().Id);
         Assert.AreEqual(envelopeId, holder.Id);
 
         var serializedHeaders = StateflowsJsonConverter.SerializePolymorphicObject(headers);
-        var restoredHeaders = StateflowsJsonConverter.DeserializeObject<Dictionary<string, EventHeader>>(serializedHeaders);
+        var restoredHeaders = StateflowsJsonConverter.DeserializeObject<Dictionary<string, object>>(serializedHeaders);
         Assert.AreEqual(id, payload.ToEventHolder(restoredHeaders).Id);
         OrleansEventHolder wireHolder = holder;
         Assert.AreEqual(envelopeId, ((EventHolder)wireHolder).Id,
-            "Deserializing an envelope must preserve its ID even if its header contains another ID.");
+            "The Orleans transport must preserve the event ID carried in the header.");
     }
 
     [TestMethod]
@@ -63,7 +92,7 @@ public sealed partial class BehaviorNotificationTests
             using (behavior)
             {
                 var eventId = Guid.NewGuid();
-                var headers = new Dictionary<string, EventHeader> { [nameof(EventId)] = new EventId(eventId) };
+                var headers = new Dictionary<string, object> { [EventHeaderNames.EventId] = eventId };
                 Assert.AreEqual(EventStatus.Consumed,
                     (await behavior.SendAsync(new RecordValue { Value = 45 }, headers)).Status);
                 Assert.IsTrue(storage.GetContext(id).EventReceipts.ContainsKey(eventId));
@@ -71,7 +100,7 @@ public sealed partial class BehaviorNotificationTests
                     (await behavior.SendAsync(new RecordValue { Value = 45 }, headers)).Status);
 
                 var requestId = Guid.NewGuid();
-                var requestHeaders = new Dictionary<string, EventHeader> { [nameof(EventId)] = new EventId { Id = requestId } };
+                var requestHeaders = new Dictionary<string, object> { [EventHeaderNames.EventId] = requestId };
                 // Status requests are marked [NoDeduplication]: a redelivery is answered again and no receipt is recorded.
                 var firstRequest = await behavior.RequestAsync(new BehaviorInfoRequest(), requestHeaders);
                 Assert.IsNotNull(firstRequest.Response);
@@ -88,7 +117,7 @@ public sealed partial class BehaviorNotificationTests
                 Assert.AreNotEqual(EventStatus.Duplicated, duplicateRequest.Status);
                 Assert.IsNotNull(duplicateRequest.Response);
 
-                headers[nameof(EventId)] = new EventId(Guid.NewGuid());
+                headers[EventHeaderNames.EventId] = Guid.NewGuid();
                 Assert.AreEqual(EventStatus.Consumed,
                     (await behavior.SendAsync(new RecordValue { Value = 46 }, headers)).Status);
                 Assert.AreEqual(EventStatus.Consumed,
@@ -97,10 +126,10 @@ public sealed partial class BehaviorNotificationTests
                     (await behavior.SendAsync(new RecordValue { Value = 47 })).Status);
 
                 var noDeduplicationId = Guid.NewGuid();
-                var noDeduplicationHeaders = new Dictionary<string, EventHeader>
+                var noDeduplicationHeaders = new Dictionary<string, object>
                 {
-                    [nameof(EventId)] = new EventId(noDeduplicationId),
-                    [nameof(NoDeduplication)] = new NoDeduplication()
+                    [EventHeaderNames.EventId] = noDeduplicationId,
+                    [EventHeaderNames.NoDeduplication] = true
                 };
                 Assert.AreEqual(EventStatus.Consumed,
                     (await behavior.SendAsync(new RecordValue { Value = 48 }, noDeduplicationHeaders)).Status);
@@ -132,11 +161,14 @@ public sealed partial class BehaviorNotificationTests
                 var sentAt = DateTime.UtcNow;
                 var envelope = new EventHolder<RecordValue>
                 {
-                    Id = Guid.NewGuid(),
                     Payload = new RecordValue { Value = 31 },
-                    SentAt = sentAt,
-                    TimeToLive = 300,
-                    Headers = new Dictionary<string, EventHeader> { ["initial"] = new NoImplicitInitialization() }
+                    Headers = new Dictionary<string, object>
+                    {
+                        [EventHeaderNames.EventId] = Guid.NewGuid(),
+                        [EventHeaderNames.SentAt] = sentAt,
+                        [EventHeaderNames.TimeToLive] = 300,
+                        ["initial"] = true
+                    }
                 };
                 // Initialize separately because the header above intentionally disallows implicit initialization.
                 Assert.AreEqual(EventStatus.Initialized, (await behavior.SendAsync(new Initialize())).Status);
@@ -144,8 +176,8 @@ public sealed partial class BehaviorNotificationTests
                 Assert.AreEqual(sentAt.AddSeconds(300), storage.GetContext(id).EventReceipts[envelope.Id]);
                 Assert.AreEqual(EventStatus.Duplicated, (await envelope.SendAsync(behavior)).Status);
                 Assert.AreEqual(EventStatus.Duplicated,
-                    (await behavior.SendAsync(envelope, new Dictionary<string, EventHeader> { ["extra"] = new NoImplicitInitialization() })).Status);
-                Assert.AreEqual(1, envelope.Headers.Count, "Extra delivery headers must not mutate the source envelope.");
+                    (await behavior.SendAsync(envelope, new Dictionary<string, object> { ["extra"] = true })).Status);
+                Assert.AreEqual(4, envelope.Headers.Count, "Extra delivery headers must not mutate the source envelope.");
 
                 var management = host.Services.GetRequiredService<IGrainFactory>().GetGrain<IManagementGrain>(0);
                 await management.ForceActivationCollection(TimeSpan.Zero);
@@ -157,8 +189,11 @@ public sealed partial class BehaviorNotificationTests
                 var expired = new EventHolder<RecordValue>
                 {
                     Payload = new RecordValue { Value = 33 },
-                    SentAt = DateTime.UtcNow.AddMinutes(-1),
-                    TimeToLive = 1
+                    Headers = new Dictionary<string, object>
+                    {
+                        [EventHeaderNames.SentAt] = DateTime.UtcNow.AddMinutes(-1),
+                        [EventHeaderNames.TimeToLive] = 1
+                    }
                 };
                 Assert.AreEqual(EventStatus.Invalid, (await expired.SendAsync(behavior)).Status);
                 Assert.IsFalse(values.Reader.TryRead(out _), "Envelope TTL must survive the public send path.");
@@ -203,7 +238,7 @@ public sealed partial class BehaviorNotificationTests
             // A status request that may not initialize the behavior leaves no record behind.
             var uninitializedId = new BehaviorId(BehaviorType.StateMachine, "self-subscribing-machine", "requests-uninitialized");
             OrleansEventHolder probe = new BehaviorInfoRequest().ToEventHolder(
-                new Dictionary<string, EventHeader> { [nameof(NoImplicitInitialization)] = new NoImplicitInitialization() });
+                new Dictionary<string, object> { [EventHeaderNames.NoImplicitInitialization] = true });
             writes = storage.ContextWrites;
             result = await factory.GetGrain<IBehaviorGrain>(GetBehaviorGrainKey(uninitializedId)).ProcessEventAsync(probe, default);
             Assert.AreNotEqual(EventStatus.Failed, result.Status);
@@ -259,6 +294,7 @@ public sealed partial class BehaviorNotificationTests
             await management.ForceActivationCollection(TimeSpan.Zero);
             Assert.AreEqual(EventStatus.Duplicated, (await grain.ProcessEventAsync(notification, default)).Status);
             notification.Id = Guid.NewGuid();
+            notification.Headers[EventHeaderNames.EventId] = StateflowsJsonConverter.SerializePolymorphicObject(notification.Id);
             Assert.AreEqual(EventStatus.Consumed, (await grain.ProcessEventAsync(notification, default)).Status);
             Assert.AreEqual(42, await values.Reader.ReadAsync().AsTask().WaitAsync(DeliveryTimeout));
             Assert.IsFalse(values.Reader.TryRead(out _));
@@ -326,6 +362,7 @@ public sealed partial class BehaviorNotificationTests
             Assert.AreEqual(EventStatus.Consumed, (await grain.ProcessEventAsync(zero, default)).Status);
 
             positive.SentAt = DateTime.UtcNow.AddMinutes(-5);
+            positive.Headers[EventHeaderNames.SentAt] = StateflowsJsonConverter.SerializePolymorphicObject(positive.SentAt);
             Assert.AreEqual(EventStatus.Invalid, (await grain.ProcessEventAsync(positive, default)).Status);
             var expiredUnseen = CreateNotification(new RetainedCustomNotification { Value = 3 }, CreatePublisherId("source"),
                 timeToLive: 1, sentAt: DateTime.UtcNow.AddMinutes(-1));
@@ -363,8 +400,7 @@ public sealed partial class BehaviorNotificationTests
                 ? new RetainedCustomNotification { Value = 5 }.ToEventHolder()
                 : new Reset().ToEventHolder();
             if (forced)
-                reset.Headers["reset"] = (EventHeader)Activator.CreateInstance(
-                    typeof(IEventProcessor).Assembly.GetType("Stateflows.Common.ForcedReset")!, nonPublic: true)!;
+                reset.Headers[EventHeaderNames.ForcedReset] = true;
             Assert.AreNotEqual(EventStatus.Failed, (await grain.ProcessEventAsync(reset, default)).Status);
             var management = host.Services.GetRequiredService<IGrainFactory>().GetGrain<IManagementGrain>(0);
             await management.ForceActivationCollection(TimeSpan.Zero);
@@ -462,6 +498,7 @@ public sealed partial class BehaviorNotificationTests
             Assert.AreEqual(EventStatus.Failed, (await grain.ProcessEventAsync(notification, default)).Status);
             var retry = CreateNotification(new RetainedCustomNotification { Value = 8 }, CreatePublisherId("source"));
             retry.Id = notification.Id;
+            retry.Headers[EventHeaderNames.EventId] = StateflowsJsonConverter.SerializePolymorphicObject(retry.Id);
             Assert.AreEqual(EventStatus.Consumed, (await grain.ProcessEventAsync(retry, default)).Status);
             Assert.AreEqual(EventStatus.Duplicated, (await grain.ProcessEventAsync(retry, default)).Status);
             CollectionAssert.AreEqual(new[] { 8 }, DrainValues(values.Reader));

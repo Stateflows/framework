@@ -16,9 +16,9 @@ internal class StateMachineUtilsBuilder(Graph graph) : IStateMachineUtilsBuilder
     }
 
     public IStateMachineUtilsBuilder AddInterceptor<TInterceptor>()
-        where TInterceptor : class, IStateMachineInterceptor
+        where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor
     {
-        graph.InterceptorFactories.Add((serviceProvider, context) => Task.FromResult<IStateMachineInterceptor>(StateflowsActivator.CreateClassInstance<TInterceptor>(serviceProvider)));
+        graph.InterceptorFactories.Add((serviceProvider, context) => Task.FromResult<global::Stateflows.Common.IBehaviorInterceptor>(StateflowsActivator.CreateClassInstance<TInterceptor>(serviceProvider)));
 
         return this;
     }

@@ -16,12 +16,12 @@ namespace Stateflows.Extensions.OpenTelemetry
     /// </summary>
     /// <param name="logger">The logger used to report entity processing failures.</param>
     public class EntityTracer(ILogger<EntityTracer> logger) :
-        IEntityObserver, IEntityInterceptor, IEntityExceptionHandler
+        global::Stateflows.Common.Classes.BehaviorInterceptor, IEntityObserver, IEntityExceptionHandler
     {
         private readonly AsyncLocal<Activity?> processingActivity = new();
 
         /// <inheritdoc/>
-        public async Task<EventStatus> ProcessEventAsync<TEvent>(
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(
             IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             var previous = processingActivity.Value;
@@ -157,9 +157,9 @@ namespace Stateflows.Extensions.OpenTelemetry
         {
             var eventName = Event.GetName(typeof(TEvent)).ToShortName();
             var name = $"Entity '{GetEntityId(context)}' processing '{eventName}'";
-            var parent = context.Headers?.Values.OfType<ActivityHeader>()
-                .Select(header => header.ActivityContext)
-                .FirstOrDefault(value => value != default) ?? default;
+            var parent = context.Headers == null
+                ? default
+                : EventHeaderValues.Get<ActivityHeader>(context.Headers, EventHeaderNames.OpenTelemetryActivity)?.ActivityContext ?? default;
             var activity = parent != default
                 ? StateMachineTracer.Source.StartActivity(name, ActivityKind.Internal, parent)
                 : StateMachineTracer.Source.StartActivity(name);
@@ -169,8 +169,7 @@ namespace Stateflows.Extensions.OpenTelemetry
         }
 
         private static bool ShouldTrace(IBehaviorActionContext context)
-            => context.ExecutionTrigger?.GetType().IsDefined(typeof(NoTracingAttribute), inherit: true) != true &&
-                context.Headers?.Values.Any(header => header is NoTracing) != true;
+            => context.Headers == null || !EventHeaderValues.IsEnabled(context.Headers, EventHeaderNames.NoTracing);
 
         private static string GetEntityId(IBehaviorActionContext context)
             => $"{context.Behavior.Id.Name.ToShortName()}:{context.Behavior.Id.InstanceText}";

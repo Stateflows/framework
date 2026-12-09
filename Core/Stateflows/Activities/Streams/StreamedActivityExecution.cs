@@ -1,6 +1,6 @@
 namespace Stateflows.Activities.Streams;
 
-internal sealed class StreamedActivityExecution : Stateflows.Common.EventHeader
+internal sealed class StreamedActivityExecution
 {
     /// <summary>
     /// Set when the live stream pump delivers an event whose invocation uses transactional execution provenance.

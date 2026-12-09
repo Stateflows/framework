@@ -1,5 +1,6 @@
-using Microsoft.Extensions.DependencyInjection;
+﻿using Microsoft.Extensions.DependencyInjection;
 using Stateflows.Common;
+using Stateflows.Common.Classes;
 using Stateflows.Common.Interfaces;
 using Stateflows.Entities;
 using IBehaviorContext = Stateflows.Extensions.MinimalAPIs.Interfaces.IBehaviorContext;
@@ -37,7 +38,7 @@ public class BehaviorContext : IBehaviorContext
     /// <param name="event">Event to dispatch.</param>
     /// <param name="headers">Optional delivery headers.</param>
     /// <remarks>No message is sent if the behavior locator cannot resolve the address.</remarks>
-    public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null)
+    public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
     {
         if (locator.TryLocateBehavior(Id, out var behavior))
         {
@@ -65,19 +66,43 @@ public class BehaviorContext : IBehaviorContext
     }
 
     /// <inheritdoc/>
-    public Task SubscribeAsync<TNotification>(BehaviorId behaviorId)
-        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().SubscribeAsync<TNotification>(Id, behaviorId);
+    public Task SubscribeAsync<TNotification>(BehaviorId behaviorId, string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().SubscribeAsync<TNotification>(Id, behaviorId, topicPattern);
 
     /// <inheritdoc/>
-    public Task UnsubscribeAsync<TNotification>(BehaviorId behaviorId)
-        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().UnsubscribeAsync<TNotification>(Id, behaviorId);
+    public Task UnsubscribeAsync<TNotification>(BehaviorId behaviorId, string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().UnsubscribeAsync<TNotification>(Id, behaviorId, topicPattern);
 
-    private bool TryLocateEntity(string entityName, ref IDictionary<string, EventHeader>? headers, out IBehavior entity)
+    /// <inheritdoc/>
+    public Task SubscribeAsync<TNotification>(string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().SubscribeAsync<TNotification>(Id, topicPattern);
+
+    /// <inheritdoc/>
+    public Task UnsubscribeAsync<TNotification>(string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().UnsubscribeAsync<TNotification>(Id, topicPattern);
+
+    /// <inheritdoc/>
+    public Task SubscribeAsync(BehaviorId behaviorId, string notificationName, string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().SubscribeAsync(Id, behaviorId, notificationName, topicPattern);
+
+    /// <inheritdoc/>
+    public Task UnsubscribeAsync(BehaviorId behaviorId, string notificationName, string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().UnsubscribeAsync(Id, behaviorId, notificationName, topicPattern);
+
+    /// <inheritdoc/>
+    public Task SubscribeAsync(string notificationName, string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().SubscribeAsync(Id, notificationName, topicPattern);
+
+    /// <inheritdoc/>
+    public Task UnsubscribeAsync(string notificationName, string topicPattern = "*")
+        => ServiceProvider.GetRequiredService<IStateflowsSubscriber>().UnsubscribeAsync(Id, notificationName, topicPattern);
+
+    private bool TryLocateEntity(string entityName, ref IDictionary<string, object>? headers, out IBehavior entity)
     {
         var entityId = new EntityId($"{Id.Name}.entity.{entityName}", Id.Instance);
 
-        headers ??= new Dictionary<string, EventHeader>();
-        headers[nameof(BehaviorEmbedding)] = new BehaviorEmbedding
+        headers ??= new Dictionary<string, object>();
+        headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding
         {
             OwnerId = Id,
             ParentId = Id
@@ -87,12 +112,12 @@ public class BehaviorContext : IBehaviorContext
     }
 
     /// <inheritdoc/>
-    public async Task<bool> TryMutateAsync<TMutationEvent>(string entityName, TMutationEvent mutationEvent, IDictionary<string, EventHeader>? headers = null)
+    public async Task<bool> TryMutateAsync<TMutationEvent>(string entityName, TMutationEvent mutationEvent, IDictionary<string, object>? headers = null)
         => TryLocateEntity(entityName, ref headers, out var entity) &&
            (await entity.SendAsync(mutationEvent, headers)).Status == EventStatus.Consumed;
 
     /// <inheritdoc/>
-    public async Task<(bool Success, TProjection Projection)> TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, EventHeader>? headers = null)
+    public async Task<(bool Success, TProjection Projection)> TryGetProjectionAsync<TProjection>(string entityName, IDictionary<string, object>? headers = null)
     {
         if (!TryLocateEntity(entityName, ref headers, out var entity))
         {
@@ -104,12 +129,22 @@ public class BehaviorContext : IBehaviorContext
     }
 
     /// <inheritdoc/>
-    public async Task<bool> TrySetFieldAsync<TFieldType>(string entityName, string fieldName, TFieldType fieldValue, IDictionary<string, EventHeader>? headers = null)
+    public Task<(bool Success, TResult Result)> TryQueryAsync<TQuery, TResult>(string entityName, TQuery query, IDictionary<string, object>? headers = null)
+        where TQuery : IQuery<TResult>
+        => EntityOperations.QueryAsync<TQuery, TResult>(locator, Id, entityName, query, headers);
+
+    /// <inheritdoc/>
+    public async Task<bool> TrySetFieldAsync<TFieldType>(string entityName, string fieldName, TFieldType fieldValue, IDictionary<string, object>? headers = null)
         => TryLocateEntity(entityName, ref headers, out var entity) &&
            (await entity.SendAsync(new FieldState<TFieldType> { Name = fieldName, Value = fieldValue }, headers)).Status == EventStatus.Consumed;
 
     /// <inheritdoc/>
-    public async Task<(bool Success, TFieldType Field)> TryGetFieldAsync<TFieldType>(string entityName, string fieldName, IDictionary<string, EventHeader>? headers = null)
+    public async Task<bool> TryDeleteFieldAsync(string entityName, string fieldName, IDictionary<string, object>? headers = null)
+        => TryLocateEntity(entityName, ref headers, out var entity) &&
+            (await entity.SendAsync(new DeleteField { Name = fieldName }, headers)).Status == EventStatus.Consumed;
+
+    /// <inheritdoc/>
+    public async Task<(bool Success, TFieldType Field)> TryGetFieldAsync<TFieldType>(string entityName, string fieldName, IDictionary<string, object>? headers = null)
     {
         if (!TryLocateEntity(entityName, ref headers, out var entity))
         {

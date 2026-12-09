@@ -30,7 +30,7 @@ internal static class Utils
         {
             Debug.WriteLine($"~~~> {method} {path} - ToHateoasLinks(): BehaviorInfo is null, returning empty links.");
             
-            return links; 
+            return links;
         }
         
         if (hateoasLinks is null)
@@ -43,14 +43,14 @@ internal static class Utils
         links.AddRange(
             behaviorInfo.ExpectedEvents.SelectMany(expectedEvent =>
                 hateoasLinks.TryGetValue($"{behaviorInfo.Id.Name}:{(behaviorInfo.Id.Instance == string.Empty ? "default" : "standard")}:event:{expectedEvent.ToShortName().ToCamelCase()}", out var eventLinks)
-                    ? eventLinks.ToInstanceLinks(DependencyInjection.ApiRoutePrefix, behaviorInfo)
+                    ? eventLinks.ToInstanceLinks(behaviorInfo)
                     : []
             )
         );
         
         if (hateoasLinks.TryGetValue(behaviorInfo.Id.Name, out var globalLinks))
         {
-            links.AddRange(globalLinks.ToInstanceLinks(DependencyInjection.ApiRoutePrefix, behaviorInfo));
+            links.AddRange(globalLinks.ToInstanceLinks(behaviorInfo));
         }
         
         if (behaviorInfo is StateMachineInfo { CurrentStates: not null } stateMachineInfo)
@@ -58,7 +58,7 @@ internal static class Utils
             links.AddRange(
                 stateMachineInfo.CurrentStates.GetAllNodes().SelectMany(node =>
                     hateoasLinks.TryGetValue($"{behaviorInfo.Id.Name}:{(behaviorInfo.Id.Instance == string.Empty ? "default" : "standard")}:node:{node.Value}", out var stateLinks)
-                        ? stateLinks.ToInstanceLinks(DependencyInjection.ApiRoutePrefix, behaviorInfo)
+                        ? stateLinks.ToInstanceLinks(behaviorInfo)
                         : []
                 )
             );
@@ -69,13 +69,13 @@ internal static class Utils
             links.AddRange(
                 activityInfo.ActiveNodes.GetAllNodes().SelectMany(node =>
                     hateoasLinks.TryGetValue($"{behaviorInfo.Id.Name}:{(behaviorInfo.Id.Instance == string.Empty ? "default" : "standard")}:node:{node.Value}", out var nodeLinks)
-                        ? nodeLinks.ToInstanceLinks(DependencyInjection.ApiRoutePrefix, behaviorInfo)
+                        ? nodeLinks.ToInstanceLinks(behaviorInfo)
                         : []
                 )
             );
         }
 
-        return links;
+        return links.DistinctBy(link => (link.Rel, link.Href, link.Method));
     }
 
     internal static IDictionary<string, object> ToMetadata(this BehaviorInfo behaviorInfo)
@@ -89,6 +89,7 @@ internal static class Utils
         {
             { nameof(behaviorInfo.Id).ToCamelCase(), behaviorInfo.Id },
             { nameof(behaviorInfo.BehaviorStatus).ToCamelCase(), behaviorInfo.BehaviorStatus },
+            { nameof(behaviorInfo.DefinitionVersion).ToCamelCase(), behaviorInfo.DefinitionVersion },
             { nameof(behaviorInfo.BehaviorStatusText).ToCamelCase(), behaviorInfo.BehaviorStatusText },
             { nameof(behaviorInfo.ExpectedEvents).ToCamelCase(), behaviorInfo.ExpectedEvents }
         };
@@ -124,17 +125,23 @@ internal static class Utils
         return metadata;
     }
 
-    private static IEnumerable<HateoasLink> ToInstanceLinks(this IEnumerable<(HateoasLink, BehaviorStatus[])> links, string routePrefix, BehaviorInfo behaviorInfo)
+    private static IEnumerable<HateoasLink> ToInstanceLinks(this IEnumerable<(HateoasLink, BehaviorStatus[])> links, BehaviorInfo behaviorInfo)
         => links
-            .Where(link => link.Item2.Contains(behaviorInfo.BehaviorStatus))
-            .Select(link => link.Item1 with
+            .Where(link => (link.Item1.DefinitionStatuses is { } statuses
+                    ? statuses.TryGetValue(behaviorInfo.DefinitionVersion, out var allowed) && allowed.Contains(behaviorInfo.BehaviorStatus)
+                    : link.Item2.Contains(behaviorInfo.BehaviorStatus)) &&
+                (link.Item1.DefinitionVersions == null || link.Item1.DefinitionVersions.Contains(behaviorInfo.DefinitionVersion)) &&
+                (link.Item1.IsDefaultInstance == null || link.Item1.IsDefaultInstance == (behaviorInfo.Id.Instance == string.Empty)))
+            .Select(link => new HateoasLink
             {
-                Href = $"/{routePrefix}{link.Item1.Href.Replace("{instance}", behaviorInfo.Id.Instance)}"
+                Rel = link.Item1.Rel,
+                Href = link.Item1.Href.Replace("{instance}", behaviorInfo.Id.Instance),
+                Method = link.Item1.Method
             });
     
-    public static IResult ToResult<TResponse>(this RequestResult<TResponse> result, string method, string path, IEnumerable<EventHolder> notifications, BehaviorInfo behaviorInfo, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks)
+    public static IResult ToResult<TResponse>(this RequestResult<TResponse> result, string method, string path, IEnumerable<EventHolder> notifications, BehaviorInfo behaviorInfo, Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks, bool includeDefaultResponse = false)
     {
-        var response = new ResponseBody<TResponse>(result, notifications, behaviorInfo.ToHateoasLinks(method, path, customHateoasLinks), behaviorInfo.ToMetadata());
+        var response = new ResponseBody<TResponse>(result, notifications, behaviorInfo.ToHateoasLinks(method, path, customHateoasLinks), behaviorInfo.ToMetadata(), includeDefaultResponse);
         var jsonResult = PayloadJson.SerializeObject(response);
         return jsonResult.ToResult(result.Status);
     }
@@ -146,23 +153,30 @@ internal static class Utils
         return jsonResult.ToResult(result.Status);
     }
 
+    internal static IResult ToDispatchResult(this SendResult result, BehaviorId id, bool stream)
+        => stream
+            ? Results.StatusCode(result.Status.ToHttpStatusCode())
+            : PayloadJson.SerializeObject(new ResponseBody(result, [], [], new Dictionary<string, object>
+            {
+                ["id"] = id
+            })).ToResult(result.Status);
+
     internal static IResult ToResult(this string jsonResult, EventStatus eventStatus)
+        => Results.Content(jsonResult, "application/json", statusCode: eventStatus.ToHttpStatusCode());
+
+    internal static int ToHttpStatusCode(this EventStatus eventStatus)
         => eventStatus switch
         {
-            EventStatus.Initialized => Results.Content(jsonResult, "application/json", statusCode: 201), // 201 created
-            EventStatus.NotInitialized => Results.Content(jsonResult, "application/json", statusCode: 409),
-            EventStatus.Undelivered => Results.Content(jsonResult, "application/json", statusCode: 404),
-            EventStatus.Rejected => Results.Content(jsonResult, "application/json", statusCode: 409),
-            EventStatus.Invalid => Results.Content(jsonResult, "application/json", statusCode: 400),
-            EventStatus.Deferred => Results.Content(jsonResult, "application/json", statusCode: 202), // 202 accepted
-            EventStatus.Accepted => Results.Content(jsonResult, "application/json", statusCode: 202),
-            EventStatus.Consumed => Results.Content(jsonResult, "application/json", statusCode: 200),
-            EventStatus.Duplicated => Results.Content(jsonResult, "application/json", statusCode: 200),
-            EventStatus.NotConsumed => Results.Content(jsonResult, "application/json", statusCode: 409),
-            EventStatus.Failed => Results.Content(jsonResult, "application/json", statusCode: 500), // 500 server error
-            EventStatus.Forwarded => Results.Content(jsonResult, "application/json", statusCode: 202), // 202 accepted
-            EventStatus.Overloaded => Results.Content(jsonResult, "application/json", statusCode: 503), // 503 service unavailable, retryable
-            _ => Results.Content(jsonResult, "application/json", statusCode: 500), // 500 server error
+            EventStatus.Initialized => 201,
+            EventStatus.NotInitialized => 409,
+            EventStatus.Undelivered => 404,
+            EventStatus.Rejected => 409,
+            EventStatus.Invalid => 400,
+            EventStatus.Deferred or EventStatus.Accepted or EventStatus.Dispatched or EventStatus.Forwarded => 202,
+            EventStatus.Consumed or EventStatus.Duplicated => 200,
+            EventStatus.NotConsumed => 409,
+            EventStatus.Overloaded => 503,
+            _ => 500,
         };
 
     internal static string GetEventName<TEvent>()

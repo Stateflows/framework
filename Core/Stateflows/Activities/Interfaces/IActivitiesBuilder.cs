@@ -55,7 +55,7 @@ namespace Stateflows.Activities
         /// <typeparam name="TInterceptor">The interceptor implementation type.</typeparam>
         /// <returns>This builder for further configuration.</returns>
         IActivitiesBuilder AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IActivityInterceptor;
+            where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor;
 
         /// <summary>Registers an asynchronously created global activity interceptor.</summary>
         /// <param name="interceptorFactoryAsync">Factory invoked with the service provider for the current operation.</param>

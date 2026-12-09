@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 namespace Stateflows.Entities
 {
     /// <summary>
-    /// Observes direct field writes, entity mutations, computed fields, and projections.
+    /// Observes direct field writes and deletions, collection changes, queries, entity mutations, computed fields, and projections.
     /// </summary>
     /// <remarks>
     /// Global observers wrap local observers, in registration order within each group.
@@ -36,6 +36,18 @@ namespace Stateflows.Entities
         Task OnFieldSetAsync<TTemplate, TField>(
             IFieldSetObservationContext<TTemplate, TField> fieldSetContext,
             Func<Task> next) => next();
+
+        /// <summary>Wraps a validated, authorized scalar field deletion and its dependent updates.</summary>
+        Task OnFieldDeleteAsync<TTemplate>(IFieldDeleteObservationContext<TTemplate> context, Func<Task> next) => next();
+
+        /// <summary>Wraps a validated, authorized direct collection element change and its dependent updates.</summary>
+        /// <remarks>For insert and update, this wraps the existing field-set observer pipeline.</remarks>
+        Task OnCollectionChangeAsync<TTemplate, TElement>(
+            ICollectionChangeObservationContext<TTemplate, TElement> context, Func<Task> next) => next();
+
+        /// <summary>Wraps a query evaluation; its result must not be changed by observers.</summary>
+        Task OnQueryAsync<TTemplate, TQuery, TResult>(
+            IQueryObservationContext<TTemplate, TQuery> context, Func<Task<TResult>> next) => next();
 
         /// <summary>
         /// Wraps execution of a registered mutation.

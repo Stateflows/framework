@@ -21,24 +21,33 @@ namespace Stateflows.Entities.Engine
     {
         public string[] BehaviorTypes => [BehaviorType.Entity];
 
+        public bool RequiresLock => true;
+
         [DebuggerHidden]
         public Task<EventStatus> ProcessEventAsync<TEvent>(BehaviorId id, EventHolder<TEvent> eventHolder, List<Exception> exceptions)
             => ContextExecution.RunAsync(storage, id, exceptions, async execution =>
             {
                 var stateflowsContext = execution.Context;
 
+                if (!BehaviorVersionSelection.TrySelect(eventHolder.Headers, stateflowsContext.Version, out var selectedVersion))
+                {
+                    execution.Persist = false;
+                    return EventStatus.Rejected;
+                }
+
                 stateflowsContext.ExecutionTriggerHolder = eventHolder;
 
-                var key = stateflowsContext.Version != 0
-                    ? $"{id.Name}.{stateflowsContext.Version}"
+                var key = selectedVersion != 0
+                    ? $"{id.Name}.{selectedVersion}"
                     : $"{id.Name}.current";
 
                 if (!register.Entities.TryGetValue(key, out var registration))
                 {
-                    return EventStatus.Undelivered;
+                    execution.Persist = false;
+                    return eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion) ? EventStatus.Rejected : EventStatus.Undelivered;
                 }
 
-                var embedding = eventHolder.Headers.Values.FirstOrDefault(h => h is BehaviorEmbedding) as BehaviorEmbedding;
+                var embedding = EventHeaderValues.Get<BehaviorEmbedding>(eventHolder.Headers, EventHeaderNames.BehaviorEmbedding);
                 if (embedding != null)
                 {
                     stateflowsContext.ContextOwnerId = embedding.OwnerId;
@@ -50,9 +59,8 @@ namespace Stateflows.Entities.Engine
                 var executor = new Executor(registration, stateflowsContext, serviceProvider, inspection);
                 var reportedStatus = executor.ReportedStatus;
 
-                var noImplicitInitialization =
-                    eventHolder.PayloadType.GetCustomAttributes<NoImplicitInitializationAttribute>().Any() ||
-                    eventHolder.Headers.Values.Any(h => h is NoImplicitInitialization);
+                var noImplicitInitialization = EventHeaderValues.IsEnabled(
+                    eventHolder.Headers, EventHeaderNames.NoImplicitInitialization);
 
                 var commonInterceptor = serviceProvider.GetRequiredService<CommonInterceptor>();
                 using var commonEventContext = new EventContext<TEvent>(stateflowsContext, serviceProvider, eventHolder);
@@ -86,6 +94,8 @@ namespace Stateflows.Entities.Engine
                                 : EventStatus.NotInitialized;
                         }
 
+                        if (status == EventStatus.Invalid)
+                            execution.Persist = false;
                         return status;
                     }));
                 }
@@ -94,6 +104,7 @@ namespace Stateflows.Entities.Engine
                     if (eventHolder.IsRespondedTo())
                     {
                         await commonInterceptor.DoRequestRespondedAsync(
+                            stateflowsContext,
                             commonEventContext, eventHolder, eventHolder.GetResponseHolder());
                     }
                 }
@@ -106,8 +117,8 @@ namespace Stateflows.Entities.Engine
                 if (executor.ReportedStatus != reportedStatus)
                 {
                     var entityInfo = executor.GetEntityInfo();
-                    ((IBehaviorContext)behaviorContext).Publish(entityInfo);
-                    ((IBehaviorContext)behaviorContext).Publish<BehaviorInfo>(entityInfo);
+                    ((IBehaviorContext)behaviorContext).Publish(entityInfo, _ => { });
+                    ((IBehaviorContext)behaviorContext).Publish<BehaviorInfo>(entityInfo, _ => { });
                 }
 
                 return result;

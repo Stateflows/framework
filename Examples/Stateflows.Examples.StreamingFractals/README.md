@@ -178,7 +178,7 @@ delivery only, without notification history or subscription retries.
 |---|---|
 | `GET /api/fractal` | Output event name and Activity route prefix used by the client. |
 | `POST /stateflows/activities/Julia/{id}/input/tileRequest?sendAsStream=true` | One tile in `{"tokens":[...]}`; `202` means volatile admission, not completed computation. |
-| `GET /stateflows/activities/Julia/{id}/output/tileResult?stream=true` | Output-pin notifications over SSE. |
+| `GET /stateflows/activities/Julia/{id}/notifications?names=TileResult&stream=true` | Published tile notifications over SSE. |
 | `POST /stateflows/activities/Julia/{id}/configureRendering` | `{"event":{"maxIterations":256}}`; ordinary serialized configuration. |
 | `POST /api/sessions/{id}/stop` | Immediate Activity finalization, including cancellation, followed by reset. |
 | `GET /api/sessions/{id}/diagram` | PlantUML text for the started Activity. |

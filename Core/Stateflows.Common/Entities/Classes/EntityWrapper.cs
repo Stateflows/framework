@@ -16,23 +16,23 @@ namespace Stateflows.Common.Entities.Classes
         private IBehavior Behavior { get; } = consumer;
 
         [DebuggerHidden]
-        public Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers = null)
+        public Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
             => Behavior.SendAsync(@event, headers);
 
         [DebuggerHidden]
-        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers = null)
+        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
             => Behavior.DispatchAsync(@event, headers);
 
         [DebuggerHidden]
-        public Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, EventHeader> headers = null)
+        public Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, object> headers = null)
             => Behavior.RequestAsync(request, headers);
 
-        [Obsolete("Use WatchStatusAsync instead.")]
+        [Obsolete("Use WatchAsync instead.")]
         public Task<IEnumerable<TNotification>> GetNotificationsAsync<TNotification>(
             DateTime? lastNotificationsCheck = null)
             => Behavior.GetNotificationsAsync<TNotification>(lastNotificationsCheck);
         
-        [Obsolete("Use WatchStatusAsync instead.")]
+        [Obsolete("Use WatchAsync instead.")]
         public Task<IEnumerable<EventHolder>> GetNotificationsAsync(string[] notificationNames,
             DateTime? lastNotificationsCheck = null)
             => Behavior.GetNotificationsAsync(notificationNames, lastNotificationsCheck);
@@ -42,6 +42,9 @@ namespace Stateflows.Common.Entities.Classes
 
         public Task<IWatcher> WatchAsync(string[] notificationNames, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
             => Behavior.WatchAsync(notificationNames, asyncHandler, replayNotificationsSince);
+
+        public Task<IWatcher> WatchAsync(NotificationWatch[] notifications, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
+            => Behavior.WatchAsync(notifications, asyncHandler, replayNotificationsSince);
 
         public void Dispose()
         {

@@ -1,6 +1,7 @@
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
 using Stateflows.Common;
+using Stateflows.Entities;
 
 namespace Stateflows.Extensions.MinimalAPIs;
 
@@ -78,7 +79,7 @@ internal static class PayloadJson
     {
         ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
         ContractResolver = new CamelCasePropertyNamesContractResolver(),
-        Converters = [new PayloadValueJsonConverter()]
+        Converters = [new PayloadValueJsonConverter(), new EntityValueJsonConverter()]
     };
 
     /// <summary>

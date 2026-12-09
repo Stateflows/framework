@@ -1,5 +1,7 @@
 ﻿namespace Stateflows.StateMachines
 {
-    internal interface IStateMachinePlugin : IStateMachineInterceptor, IStateMachineObserver, IStateMachineExceptionHandler
-    { }
+    internal interface IStateMachinePlugin : global::Stateflows.Common.IBehaviorInterceptor, IStateMachineObserver, IStateMachineExceptionHandler
+    {
+        void BindExecutor(Engine.Executor executor);
+    }
 }

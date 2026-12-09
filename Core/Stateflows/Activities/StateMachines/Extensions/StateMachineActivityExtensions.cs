@@ -16,18 +16,21 @@ namespace Stateflows.Activities
     public static class StateMachineActivityExtensions
     {
         [DebuggerHidden]
-        internal static Task RunStateActivityAsync(string stateActionName, IStateActionContext context, string activityName)
+        internal static async Task RunStateActivityAsync(string stateActionName, IStateActionContext context, string activityName,
+            BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector = null)
         {
-            if (!context.TryLocateActivity(activityName, $"{context.Behavior.Id.Instance}:{new Random().Next()}", out var a))
+            var instance = await EmbeddedBehaviorInstanceId.SelectAsync(context.Behavior.Id.Instance,
+                new Random().Next().ToString(), context, instanceIdSelector);
+            if (!context.TryLocateActivity(activityName, instance, out var a))
             {
                 throw new StateMachineRuntimeException($"On{stateActionName}Activity '{activityName}' not found", context.Behavior.Id.BehaviorClass);
             }
             
             var delivery = new Initialize().ToEventHolder();
-            delivery.Headers = new Dictionary<string, EventHeader>
+            delivery.Headers = new Dictionary<string, object>
                 {
                     {
-                        nameof(BehaviorEmbedding),
+                        EventHeaderNames.BehaviorEmbedding,
                         new BehaviorEmbedding()
                         {
                             OwnerId = context.TryGetOwnerBehaviorContext(out var ownerBehavior)
@@ -39,37 +42,40 @@ namespace Stateflows.Activities
                 };
             BehaviorObservation.Dispatch(a.Id, delivery, () => _ = delivery.SendAsync(a, delivery.Headers));
 
-            return Task.CompletedTask;
         }
 
         [DebuggerHidden]
-        internal static Task<bool> RunDeferralGuardActivityAsync<TEvent>(int guardIndex, IDeferralContext<TEvent> context, string activityName)
+        internal static async Task<bool> RunDeferralGuardActivityAsync<TEvent>(int guardIndex, IDeferralContext<TEvent> context, string activityName,
+            BehaviorInstanceIdSelectorAsync<IDeferralContext<TEvent>> instanceIdSelector = null)
         {
             var deferralContext = (DeferralContext<TEvent>)context;
             var deferralGuardIdentifier = $"{deferralContext.State.Name}.{Event<TEvent>.Name}.{guardIndex.ToString()}.{activityName}";
             
-            var guardResponse = context.Headers.Values.OfType<TransitionGuardResponse>().FirstOrDefault();
+            var guardResponse = EventHeaderValues.Get<TransitionGuardResponse>(
+                context.Headers, EventHeaderNames.TransitionGuardResponse);
             if (guardResponse != null && guardResponse.GuardIdentifier == deferralGuardIdentifier)
             {
-                return Task.FromResult(true);
+                return true;
             }
             
-            if (!context.TryLocateActivity(activityName, $"{context.Behavior.Id.Instance}:{context.EventId}", out var a))
+            var instance = await EmbeddedBehaviorInstanceId.SelectAsync(context.Behavior.Id.Instance,
+                context.EventId.ToString(), context, instanceIdSelector);
+            if (!context.TryLocateActivity(activityName, instance, out var a))
             {
                 throw new StateMachineRuntimeException($"GuardActivity '{activityName}' not found", context.Behavior.Id.BehaviorClass);
             }
 
             var headers = deferralContext.Context.EventHolder.Headers
-                .Where(h => h.Value is not TransitionGuardDelegation)
+                .Where(h => h.Key != EventHeaderNames.DeferralGuardDelegation)
                 .ToDictionary();
 
-            headers[nameof(DeferralGuardRequest)] = new DeferralGuardRequest
+            headers[EventHeaderNames.DeferralGuardRequest] = new DeferralGuardRequest
             {
                 GuardIdentifier = deferralGuardIdentifier,
                 StateName = deferralContext.State.Name
             };
 
-            headers[nameof(BehaviorEmbedding)] = new BehaviorEmbedding
+            headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding
             {
                 OwnerId = context.TryGetOwnerBehaviorContext(out var ownerBehavior)
                     ? ownerBehavior.Id
@@ -79,7 +85,7 @@ namespace Stateflows.Activities
             
             var ev = StateflowsJsonConverter.Clone(context.Event);
 
-            deferralContext.Context.EventHolder.Headers[nameof(DeferralGuardDelegation)] = new DeferralGuardDelegation
+            deferralContext.Context.EventHolder.Headers[EventHeaderNames.DeferralGuardDelegation] = new DeferralGuardDelegation
             {
                 VertexIdentifier = deferralContext.State.Name,
                 EventName = Event<TEvent>.Name
@@ -89,31 +95,35 @@ namespace Stateflows.Activities
             delivery.Headers = headers;
             BehaviorObservation.Dispatch(a.Id, delivery, () => _ = delivery.SendAsync(a, headers));
             
-            return Task.FromResult(false);
+            return false;
         }
 
         [DebuggerHidden]
-        internal static Task<bool> RunTransitionGuardActivityAsync<TEvent>(int guardIndex, ITransitionContext<TEvent> context, string activityName)
+        internal static async Task<bool> RunTransitionGuardActivityAsync<TEvent>(int guardIndex, ITransitionContext<TEvent> context, string activityName,
+            BehaviorInstanceIdSelectorAsync<ITransitionContext<TEvent>> instanceIdSelector = null)
         {
             var transitionContext = (TransitionContext<TEvent>)context;
             var edgeGuardIdentifier = $"{transitionContext.Edge.Identifier}.{guardIndex.ToString()}.{activityName}";
             
-            var guardResponse = context.Headers.Values.OfType<TransitionGuardResponse>().FirstOrDefault();
+            var guardResponse = EventHeaderValues.Get<TransitionGuardResponse>(
+                context.Headers, EventHeaderNames.TransitionGuardResponse);
             if (guardResponse != null && guardResponse.GuardIdentifier == edgeGuardIdentifier)
             {
-                return Task.FromResult(true);
+                return true;
             }
             
-            if (!context.TryLocateActivity(activityName, $"{context.Behavior.Id.Instance}:{context.EventId}", out var a))
+            var instance = await EmbeddedBehaviorInstanceId.SelectAsync(context.Behavior.Id.Instance,
+                context.EventId.ToString(), context, instanceIdSelector);
+            if (!context.TryLocateActivity(activityName, instance, out var a))
             {
                 throw new StateMachineRuntimeException($"GuardActivity '{activityName}' not found", context.Behavior.Id.BehaviorClass);
             }
 
             var headers = transitionContext.Context.EventHolder.Headers
-                .Where(h => h.Value is not TransitionGuardDelegation)
+                .Where(h => h.Key != EventHeaderNames.TransitionGuardDelegation)
                 .ToDictionary();
 
-            headers[nameof(TransitionGuardRequest)] = new TransitionGuardRequest()
+            headers[EventHeaderNames.TransitionGuardRequest] = new TransitionGuardRequest()
             {
                 GuardIdentifier = edgeGuardIdentifier,
                 TargetName = transitionContext.Edge.TargetName,
@@ -121,7 +131,7 @@ namespace Stateflows.Activities
                 EdgeType = transitionContext.Edge.Type
             };
 
-            headers[nameof(BehaviorEmbedding)] = new BehaviorEmbedding
+            headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding
             {
                 OwnerId = context.TryGetOwnerBehaviorContext(out var ownerBehavior)
                     ? ownerBehavior.Id
@@ -131,7 +141,7 @@ namespace Stateflows.Activities
             
             var ev = StateflowsJsonConverter.Clone(context.Event);
 
-            transitionContext.Context.EventHolder.Headers[nameof(TransitionGuardDelegation)] = new TransitionGuardDelegation
+            transitionContext.Context.EventHolder.Headers[EventHeaderNames.TransitionGuardDelegation] = new TransitionGuardDelegation
             {
                 EdgeIdentifier = transitionContext.Edge.Identifier
             };
@@ -140,23 +150,26 @@ namespace Stateflows.Activities
             delivery.Headers = headers;
             BehaviorObservation.Dispatch(a.Id, delivery, () => _ = delivery.SendAsync(a, headers));
             
-            return Task.FromResult(false);
+            return false;
         }
 
         [DebuggerHidden]
-        internal static Task RunEffectActivity<TEvent>(ITransitionContext<TEvent> context, string activityName)
+        internal static async Task RunEffectActivity<TEvent>(ITransitionContext<TEvent> context, string activityName,
+            BehaviorInstanceIdSelectorAsync<ITransitionContext<TEvent>> instanceIdSelector = null)
         {
-            if (!context.TryLocateActivity(activityName, $"{context.Behavior.Id.Instance}:{context.EventId}", out var a))
+            var instance = await EmbeddedBehaviorInstanceId.SelectAsync(context.Behavior.Id.Instance,
+                context.EventId.ToString(), context, instanceIdSelector);
+            if (!context.TryLocateActivity(activityName, instance, out var a))
             {
                 throw new StateMachineRuntimeException($"EffectActivity '{activityName}' not found", context.Behavior.Id.BehaviorClass);
             }
 
             var ev = StateflowsJsonConverter.Clone(context.Event);
 
-            var headers = new Dictionary<string, EventHeader>
+            var headers = new Dictionary<string, object>
             {
                 {
-                    nameof(BehaviorEmbedding),
+                    EventHeaderNames.BehaviorEmbedding,
                     new BehaviorEmbedding()
                     {
                         OwnerId = context.TryGetOwnerBehaviorContext(out var ownerBehavior)
@@ -171,7 +184,6 @@ namespace Stateflows.Activities
             delivery.Headers = headers;
             BehaviorObservation.Dispatch(a.Id, delivery, () => _ = delivery.SendAsync(a, headers));
             
-            return Task.CompletedTask;
         }
     }
 }

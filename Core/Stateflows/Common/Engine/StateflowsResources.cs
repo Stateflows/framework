@@ -20,9 +20,13 @@ internal sealed class StateflowsResources : IStateflowsResources
             pair => (IStateflowsResource)ResourcesByName[pair.Value.Name]);
     }
 
-    public IEnumerable<IStateflowsResource> Resources => ResourcesByName.Values;
+    public IEnumerable<IStateflowsResource> Resources
+        => ResourcesByName.Where(pair => pair.Key != Systems.Engine.Provider.ResourceName).Select(pair => pair.Value);
 
     public IReadOnlyDictionary<BehaviorClass, IStateflowsResource> ResourcesByBehaviorClass { get; }
+
+    IReadOnlyDictionary<BehaviorClass, IStateflowsResource> IStateflowsResources.ResourcesByBehaviorClass
+        => ResourcesByBehaviorClass.Where(pair => pair.Key.Type != BehaviorType.System).ToDictionary();
 
     public void BeginShutdown()
     {

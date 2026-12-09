@@ -79,7 +79,7 @@ public sealed class ClientDispatch : StateflowsTestClass
         public async Task DispatchEventAsync<TEvent>(
             BehaviorId targetBehaviorId,
             TEvent @event,
-            IDictionary<string, EventHeader> headers,
+            IDictionary<string, object> headers,
             Func<Task> next)
         {
             owner.interceptorTrace.Add("before");

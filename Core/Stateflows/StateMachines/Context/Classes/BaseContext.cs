@@ -5,15 +5,19 @@ using Microsoft.Extensions.DependencyInjection;
 using Stateflows.Common;
 using Stateflows.Common.Context;
 using Stateflows.Common.Context.Classes;
+using Stateflows.Common.Engine;
 using Stateflows.Common.Interfaces;
 
 namespace Stateflows.StateMachines.Context.Classes
 {
     internal class BaseContext : IStateflowsContextProvider, IBehaviorLocator
     {
+        private readonly CancellationToken cancellationToken;
+
         public BaseContext(RootContext context)
         {
             Context = context;
+            cancellationToken = LegacyExecutionScope.Current?.LockLost ?? CancellationToken.None;
         }
 
         public RootContext Context { get; }
@@ -21,7 +25,7 @@ namespace Stateflows.StateMachines.Context.Classes
         public ExecutionMode ExecutionMode => ExecutionMode.Transactional;
         public object? ExecutionTrigger => Context.ExecutionTriggerHolder?.BoxedPayload;
         public Guid? ExecutionTriggerId => Context.ExecutionTriggerHolder?.Id;
-        public virtual IDictionary<string, EventHeader>? Headers => Context.ExecutionTriggerHolder?.Headers;
+        public virtual IDictionary<string, object>? Headers => Context.ExecutionTriggerHolder?.Headers;
 
         public IEnumerable<IExecutionStep> ExecutionSteps => Context.ExecutionSteps;
 
@@ -39,6 +43,6 @@ namespace Stateflows.StateMachines.Context.Classes
 
         StateflowsContext IStateflowsContextProvider.Context => Context.Context;
         
-        public CancellationToken CancellationToken => CancellationToken.None;
+        public CancellationToken CancellationToken => cancellationToken;
     }
 }

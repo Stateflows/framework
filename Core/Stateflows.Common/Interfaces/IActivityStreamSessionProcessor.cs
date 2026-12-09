@@ -22,6 +22,9 @@ public interface IActivityStreamSessionProcessor
     /// </summary>
     StateflowsContext? GetActivitySessionContext(BehaviorId id);
 
+    /// <summary>Returns the active session's definition and lifecycle projection, or null when no session exists.</summary>
+    BehaviorInfo? GetActivitySessionDefinitionInfo(BehaviorId id);
+
     Task<bool?> WaitForActivitySessionInitializationAsync(BehaviorId id);
 
     bool IsCurrentActivityInvocationStreamed(BehaviorId id);

@@ -19,8 +19,9 @@ namespace Stateflows.Common.Classes
         private readonly INotificationsHub notificationsHub;
         private readonly IStateflowsTenantProvider tenantProvider;
         private readonly ITenantAccessor tenantAccessor;
-        private sealed class Registration(Func<EventHolder, Task> handler)
+        private sealed class Registration(string tenantId, Func<EventHolder, Task> handler)
         {
+            public string TenantId { get; } = tenantId;
             public Func<EventHolder, Task> Handler { get; } = handler;
             public Task Tail { get; set; } = Task.CompletedTask;
             public bool Active { get; set; } = true;
@@ -50,9 +51,11 @@ namespace Stateflows.Common.Classes
                 {
                     if (handlers.TryGetValue(eventHolder.Name, out var notificationHandlers))
                     {
+                        var tenantId = tenantProvider.GetCurrentTenantId();
                         foreach (var handler in notificationHandlers)
                         {
-                            EnqueueNotification(handler, eventHolder);
+                            if (string.Equals(handler.TenantId, tenantId, StringComparison.Ordinal))
+                                EnqueueNotification(handler, eventHolder);
                         }
                     }
                 }
@@ -92,7 +95,7 @@ namespace Stateflows.Common.Classes
         protected abstract Task<ExecutionToken> ProcessEventAsync(BehaviorId id, EventHolder eventHolder);
 
         [DebuggerHidden]
-        public async Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers = null)
+        public async Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
         {
             var eventHolder = @event.ToTypedEventHolder(headers);
             var observer = BehaviorDispatchAmbient.Current;
@@ -114,7 +117,7 @@ namespace Stateflows.Common.Classes
             }
         }
 
-        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers = null)
+        public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
         {
             _ = ObserveDispatchAsync(SendAsync(@event, headers));
             return Task.FromResult(new SendResult(EventStatus.Dispatched, new EventValidation(true)));
@@ -133,7 +136,7 @@ namespace Stateflows.Common.Classes
         }
 
         [DebuggerHidden]
-        public async Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, EventHeader> headers = null)
+        public async Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, object> headers = null)
         {
             var eventHolder = request.ToTypedEventHolder(headers);
             return await RequestEnvelopeAsync<TResponse>(eventHolder);
@@ -167,9 +170,19 @@ namespace Stateflows.Common.Classes
             }
         }
         
+        private async Task<string> GetValidatedTenantAsync()
+        {
+            var tenantId = tenantProvider.GetCurrentTenantId();
+            var tenants = await tenantProvider.GetAllTenantsAsync();
+            if (string.IsNullOrWhiteSpace(tenantId) || !tenants.Contains(tenantId, StringComparer.Ordinal))
+                throw new InvalidOperationException($"Tenant '{tenantId}' is not registered.");
+            return tenantId;
+        }
+
         public async Task<IWatcher> WatchAsync<TNotification>(Func<TNotification, Task> asyncHandler, DateTime? replayNotificationsSince = null)
         {
-            var registration = new Registration(eventHolder => asyncHandler(((EventHolder<TNotification>)eventHolder).Payload));
+            var tenantId = await GetValidatedTenantAsync();
+            var registration = new Registration(tenantId, eventHolder => asyncHandler(((EventHolder<TNotification>)eventHolder).Payload));
             var watcher = new Watcher(this, () => WaitForDeliveryAsync(registration));
             lock (handlers)
             {
@@ -184,7 +197,7 @@ namespace Stateflows.Common.Classes
                 handlersByWatcher[watcher] = registration;
             }
 
-            tenantAccessor.CurrentTenantId = tenantProvider.GetCurrentTenantId();
+            tenantAccessor.CurrentTenantId = tenantId;
             var lastNotificationCheck = replayNotificationsSince ?? DateTime.Now;
             var pendingNotifications = await notificationsHub.GetNotificationsAsync<TNotification>(
                 Id,
@@ -195,7 +208,7 @@ namespace Stateflows.Common.Classes
             {
                 lock (handlers)
                     EnqueueNotification(registration,
-                        new EventHolder<TNotification> { Payload = pendingNotification, SenderId = Id });
+                        pendingNotification.ToEventHolder(Id));
             }
 
             return watcher;
@@ -203,7 +216,8 @@ namespace Stateflows.Common.Classes
 
         public async Task<IWatcher> WatchAsync(string[] notificationNames, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
         {
-            var registration = new Registration(asyncHandler);
+            var tenantId = await GetValidatedTenantAsync();
+            var registration = new Registration(tenantId, asyncHandler);
             var watcher = new Watcher(this, () => WaitForDeliveryAsync(registration));
             lock (handlers)
             {
@@ -221,7 +235,7 @@ namespace Stateflows.Common.Classes
                 handlersByWatcher[watcher] = registration;
             }
 
-            tenantAccessor.CurrentTenantId = tenantProvider.GetCurrentTenantId();
+            tenantAccessor.CurrentTenantId = tenantId;
             var lastNotificationCheck = replayNotificationsSince ?? DateTime.Now;
             var pendingNotifications = await notificationsHub.GetNotificationsAsync(
                 Id,
@@ -236,6 +250,77 @@ namespace Stateflows.Common.Classes
             }
 
             return watcher;
+        }
+
+        public async Task<IWatcher> WatchAsync(NotificationWatch[] notifications, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
+        {
+            ArgumentNullException.ThrowIfNull(asyncHandler);
+            var selection = new NotificationWatchSelection(notifications);
+            var tenantId = await GetValidatedTenantAsync();
+            var gate = new TaskCompletionSource<EventHolder[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var replayed = new HashSet<Guid>();
+            var registration = new Registration(tenantId, notification =>
+            {
+                if (!selection.Matches(notification) || replayed.Remove(notification.Id))
+                    return Task.CompletedTask;
+                return asyncHandler(notification);
+            });
+            registration.Tail = DeliverTopicReplayAsync(gate.Task, registration, replayed, asyncHandler);
+            var watcher = new Watcher(this, () => WaitForDeliveryAsync(registration));
+            lock (handlers)
+            {
+                foreach (var name in selection.Names)
+                {
+                    if (!handlers.TryGetValue(name, out var registrations))
+                        handlers[name] = registrations = [];
+                    registrations.Add(registration);
+                }
+                handlersByWatcher.Add(watcher, registration);
+            }
+
+            try
+            {
+                tenantAccessor.CurrentTenantId = tenantId;
+                var replay = await notificationsHub.GetTopicNotificationsAsync(Id, selection.Watches, replayNotificationsSince ?? DateTime.Now);
+                lock (handlers)
+                    registration.Tail = ClearReplayAfterAsync(registration.Tail, replayed);
+                gate.SetResult(replay.ToArray());
+                return watcher;
+            }
+            catch
+            {
+                await UnwatchAsync(watcher);
+                gate.TrySetResult([]);
+                throw;
+            }
+        }
+
+        private async Task DeliverTopicReplayAsync(Task<EventHolder[]> replay, Registration registration,
+            HashSet<Guid> replayed, Func<EventHolder, Task> asyncHandler)
+        {
+            foreach (var notification in await replay)
+            {
+                replayed.Add(notification.Id);
+                try
+                {
+                    lock (handlers)
+                    {
+                        if (!registration.Active) return;
+                    }
+                    await asyncHandler(notification);
+                }
+                catch (Exception exception)
+                {
+                    logger.LogError(exception, "Notification handler failed for {BehaviorId}, notification {NotificationName}.",
+                        Id, notification.Name);
+                }
+            }
+        }
+
+        private static async Task ClearReplayAfterAsync(Task pending, HashSet<Guid> replayed)
+        {
+            await pending;
+            replayed.Clear();
         }
 
         public Task UnwatchAsync(IWatcher watcher)
@@ -266,7 +351,7 @@ namespace Stateflows.Common.Classes
         public async Task<IEnumerable<TNotification>> GetNotificationsAsync<TNotification>(
             DateTime? lastNotificationsCheck = null)
         {
-            tenantAccessor.CurrentTenantId = tenantProvider.GetCurrentTenantId();
+            tenantAccessor.CurrentTenantId = await GetValidatedTenantAsync();
             return await notificationsHub.GetNotificationsAsync<TNotification>(
                 Id,
                 lastNotificationsCheck
@@ -277,7 +362,7 @@ namespace Stateflows.Common.Classes
         public async Task<IEnumerable<EventHolder>> GetNotificationsAsync(string[] notificationNames,
             DateTime? lastNotificationsCheck = null)
         {
-            tenantAccessor.CurrentTenantId = tenantProvider.GetCurrentTenantId();
+            tenantAccessor.CurrentTenantId = await GetValidatedTenantAsync();
             return await notificationsHub.GetNotificationsAsync(
                 Id,
                 notificationNames,

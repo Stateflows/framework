@@ -14,6 +14,7 @@ using Stateflows.Actions.Registration;
 using Stateflows.Activities;
 using Stateflows.Common.Utilities;
 using Stateflows.Common.Engine;
+using Stateflows.Common.Subscription;
 using Stateflows.Common.Extensions;
 using Stateflows.Common.Classes;
 using Stateflows.StateMachines.Models;
@@ -53,6 +54,7 @@ namespace Stateflows.Actions.Engine
             {
                 inspector = new Inspector(this, Logger);
                 await inspector.BuildAsync();
+                CommonInterceptor.SetScopedInterceptors(StateflowsContext, inspector.Interceptors);
             }
 
             return inspector;
@@ -96,7 +98,17 @@ namespace Stateflows.Actions.Engine
                     InputTokens.TokensHolder.Value = context.InputTokens.ToList();
                     OutputTokens.TokensHolder.Value = context.OutputTokens;
 
-                    await InvokeActionAsync(context);
+                    try
+                    {
+                        await InvokeActionAsync(context);
+                    }
+                    catch (Exception exception)
+                    {
+                        if (EventHeaderValues.Get<BehaviorCall>(eventHolder.Headers, BehaviorCall.HeaderName) is { } failedCaller)
+                            await BehaviorOutputDelivery.DispatchAsync(ServiceProvider.GetRequiredService<IBehaviorLocator>(),
+                                StateflowsContext.Id, failedCaller, [], true, exception.Message);
+                        throw;
+                    }
 
                     Trace.WriteLine($"⦗→s⦘ {StateflowsContext.Id.Type} '{StateflowsContext.Id.Name}:{StateflowsContext.Id.Instance}': executed");
 
@@ -109,6 +121,9 @@ namespace Stateflows.Actions.Engine
                     {
                         ResponseHolder.Respond(request, tokensOutput.ToEventHolder(context.Behavior.Id));
                     }
+                    if (EventHeaderValues.Get<BehaviorCall>(eventHolder.Headers, BehaviorCall.HeaderName) is { } caller)
+                        await BehaviorOutputDelivery.DispatchAsync(ServiceProvider.GetRequiredService<IBehaviorLocator>(),
+                            StateflowsContext.Id, caller, tokensOutput.Tokens, true);
                 }
                 finally
                 {
@@ -123,6 +138,7 @@ namespace Stateflows.Actions.Engine
                 behaviorInfoRequest.Payload.Respond(new BehaviorInfo()
                 {
                     Id = StateflowsContext.Id,
+                    DefinitionVersion = ActionModel.Version,
                     BehaviorStatus = StateflowsContext.Status,
                     ExpectedEvents = StateflowsContext.Status switch
                     {
@@ -135,19 +151,15 @@ namespace Stateflows.Actions.Engine
             if (eventHolder is EventHolder<Subscribe> subscribeHolder)
             {
                 var subscribe = subscribeHolder.Payload;
-                if (StateflowsContext.AddSubscribers(subscribe.BehaviorId, subscribe.NotificationNames))
-                {
-                    result = EventStatus.Consumed;
-                }
+                await StateflowsSubscriber.HandleSubscriptionAsync(StateflowsContext, subscribe, ServiceProvider, ActionModel.IsStateless);
+                result = EventStatus.Consumed;
             }
             else
             if (eventHolder is EventHolder<Unsubscribe> unsubscribeHolder)
             {
                 var unsubscribe = unsubscribeHolder.Payload;
-                if (StateflowsContext.RemoveSubscribers(unsubscribe.BehaviorId, unsubscribe.NotificationNames))
-                {
-                    result = EventStatus.Consumed;
-                }
+                await StateflowsSubscriber.HandleUnsubscriptionAsync(StateflowsContext, unsubscribe, ServiceProvider, ActionModel.IsStateless);
+                result = EventStatus.Consumed;
             }
             else if (eventHolder is EventHolder<Initialize>)
             {
@@ -180,6 +192,8 @@ namespace Stateflows.Actions.Engine
             else if (eventHolder is EventHolder<Reset> resetHolder)
             {
                 ResetBehavior(resetHolder.Payload.Mode);
+                if (resetHolder.Payload.Mode == ResetMode.Full)
+                    await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(StateflowsContext, ServiceProvider);
 
                 result = EventStatus.Consumed;
             }
@@ -226,7 +240,8 @@ namespace Stateflows.Actions.Engine
 
         private static async Task HandleGuardRequestAsync<TEvent>(EventHolder<TEvent> eventHolder, ActionDelegateContext context)
         {
-            var guardRequest = context.Headers.Values.OfType<TransitionGuardRequest>().FirstOrDefault();
+            var guardRequest = EventHeaderValues.Get<TransitionGuardRequest>(
+                context.Headers, EventHeaderNames.TransitionGuardRequest);
             if (guardRequest != null)
             {
                 var output = context.OutputTokens.OfType<TokenHolder<bool>>().FirstOrDefault()?.Payload ?? false;
@@ -234,13 +249,15 @@ namespace Stateflows.Actions.Engine
                 if (output && context.TryGetParentBehaviorContext(out var parentBehaviorContext))
                 {
                     var headers = context.Headers
-                        .Where(h => h.Value is not TransitionGuardRequest)
+                        .Where(h => h.Key != EventHeaderNames.TransitionGuardRequest)
                         .ToDictionary();
 
-                    headers[nameof(TransitionGuardResponse)] = new TransitionGuardResponse
+                    headers[EventHeaderNames.TransitionGuardResponse] = new TransitionGuardResponse
                     {
                         GuardIdentifier = guardRequest.GuardIdentifier
                     };
+                    if (LegacyExecutionScope.Current != null)
+                        headers[EventHeaderNames.EventId] = Guid.NewGuid();
 
                     await parentBehaviorContext.DispatchAsync(eventHolder.Payload, headers);
                 }
@@ -306,6 +323,10 @@ namespace Stateflows.Actions.Engine
                 await inspector.OnActionExceptionAsync(context, e);
                 throw;
             }
+
+            var interceptor = ServiceProvider.GetRequiredService<CommonInterceptor>();
+            foreach (var token in context.OutputTokens)
+                await interceptor.DoTokenOutputAsync(StateflowsContext, context, token);
 
             await Hub.PublishRangeAsync(context.OutputTokens.ToOutputNotifications(context.Behavior.Id));
         }

@@ -6,6 +6,7 @@ using Stateflows.Actions;
 using Stateflows.Actions.Registration.Interfaces;
 using Stateflows.Activities;
 using Stateflows.Activities.Registration.Interfaces;
+using Stateflows.Common;
 using Stateflows.Common.Interfaces;
 using Stateflows.Common.Registration.Builders;
 using Stateflows.StateMachines.Context.Classes;
@@ -39,13 +40,26 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         [DebuggerHidden]
         public TReturn AddOnExitActivity<TActivity>(ActivityUtilsBuildAction buildAction = null)
             where TActivity : class, IActivity
+            => AddOnExitActivity<TActivity>(buildAction, null);
+
+        /// <summary>Runs a new embedded Activity for each execution of the state's exit operation.</summary>
+        /// <typeparam name="TActivity">Embedded behavior implementation of <see cref="IActivity" />. Its definition is
+        /// registered for this embedding site.</typeparam>
+        /// <param name="buildAction">Optional callback configuring the typed embedded Activity's utilities and
+        /// middleware without redefining its graph.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current state builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
+        public TReturn AddOnExitActivity<TActivity>(ActivityUtilsBuildAction buildAction, BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector)
+            where TActivity : class, IActivity
         {
             var vertex = ((IVertexBuilder)this).Vertex;
-            var activityName = $"{vertex.Graph.Name}.{vertex.Name}.onExit.{vertex.Entry.Actions.Count}";
+            var activityName = vertex.Graph.GetStateEmbeddingName(vertex, Constants.Exit, BehaviorType.Activity, $"{vertex.Graph.Name}.{vertex.Name}.onExit.{vertex.Entry.Actions.Count}");
             vertex.Graph.StateflowsBuilder.AddActivities(b => b.AddActivity<TActivity>(activityName, buildAction: buildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             vertex.Graph.RecordStateActionType(vertex, Constants.Exit, vertex.Exit.Actions.Count, typeof(TActivity));
             vertex.Graph.RecordStateActionBehavior(vertex, Constants.Exit, vertex.Exit.Actions.Count, new BehaviorClass(BehaviorType.Activity, activityName));
-            return AddOnExit(c => StateMachineActivityExtensions.RunStateActivityAsync(Constants.Exit, c, activityName));
+            return AddOnExit(c => StateMachineActivityExtensions.RunStateActivityAsync(Constants.Exit, c, activityName, instanceIdSelector));
         }
 
         /// <summary>Runs a new embedded Activity for each execution of the state's exit operation.</summary>
@@ -54,12 +68,22 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         /// <returns>The current state builder for continued configuration.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddOnExitActivity(ReactiveActivityBuildAction activityBuildAction)
+            => AddOnExitActivity(activityBuildAction, null);
+
+        /// <summary>Runs a new embedded Activity for each execution of the state's exit operation.</summary>
+        /// <param name="activityBuildAction">Callback configuring the embedded Activity's nodes, flows, and
+        /// lifecycle.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current state builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
+        public TReturn AddOnExitActivity(ReactiveActivityBuildAction activityBuildAction, BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector)
         {
             var vertex = ((IVertexBuilder)this).Vertex;
-            var activityName = $"{vertex.Graph.Name}.{vertex.Name}.onExit.{vertex.Entry.Actions.Count}";
+            var activityName = vertex.Graph.GetStateEmbeddingName(vertex, Constants.Exit, BehaviorType.Activity, $"{vertex.Graph.Name}.{vertex.Name}.onExit.{vertex.Entry.Actions.Count}");
             vertex.Graph.StateflowsBuilder.AddActivities(b => b.AddActivity(activityName, activityBuildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             vertex.Graph.RecordStateActionBehavior(vertex, Constants.Exit, vertex.Exit.Actions.Count, new BehaviorClass(BehaviorType.Activity, activityName));
-            return AddOnExit(c => StateMachineActivityExtensions.RunStateActivityAsync(Constants.Exit, c, activityName));
+            return AddOnExit(c => StateMachineActivityExtensions.RunStateActivityAsync(Constants.Exit, c, activityName, instanceIdSelector));
         }
         #endregion
         
@@ -74,13 +98,26 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         [DebuggerHidden]
         public TReturn AddOnExitAction<TAction>(ActionBuildAction<TAction> buildAction = null)
             where TAction : class, IAction
+            => AddOnExitAction<TAction>(buildAction, null);
+
+        /// <summary>Runs a new embedded Action for each execution of the state's exit operation.</summary>
+        /// <typeparam name="TAction">Embedded behavior implementation of <see cref="IAction" />. Its definition is
+        /// registered for this embedding site.</typeparam>
+        /// <param name="buildAction">Optional callback configuring the embedded Action's execution and middleware
+        /// options.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current state builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
+        public TReturn AddOnExitAction<TAction>(ActionBuildAction<TAction> buildAction, BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector)
+            where TAction : class, IAction
         {
             var vertex = ((IVertexBuilder)this).Vertex;
-            var actionName = $"{vertex.Graph.Name}.{vertex.Name}.onExit.{vertex.Entry.Actions.Count}";
+            var actionName = vertex.Graph.GetStateEmbeddingName(vertex, Constants.Exit, BehaviorType.Action, $"{vertex.Graph.Name}.{vertex.Name}.onExit.{vertex.Entry.Actions.Count}");
             vertex.Graph.StateflowsBuilder.AddActions(b => b.AddAction<TAction>(actionName, buildAction: buildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             vertex.Graph.RecordStateActionType(vertex, Constants.Exit, vertex.Exit.Actions.Count, typeof(TAction));
             vertex.Graph.RecordStateActionBehavior(vertex, Constants.Exit, vertex.Exit.Actions.Count, new BehaviorClass(BehaviorType.Action, actionName));
-            return AddOnExit(c => StateMachineActionExtensions.RunStateActionAsync(Constants.Exit, c, actionName));
+            return AddOnExit(c => StateMachineActionExtensions.RunStateActionAsync(Constants.Exit, c, actionName, instanceIdSelector));
         }
         
         /// <summary>Runs a new embedded Action for each execution of the state's exit operation.</summary>
@@ -91,12 +128,24 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         /// <returns>The current state builder for continued configuration.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddOnExitAction(ActionDelegateAsync actionDelegateAsync, ActionBuildAction buildAction = null)
+            => AddOnExitAction(actionDelegateAsync, buildAction, null);
+
+        /// <summary>Runs a new embedded Action for each execution of the state's exit operation.</summary>
+        /// <param name="actionDelegateAsync">Asynchronous implementation receiving the embedded Action's execution
+        /// context.</param>
+        /// <param name="buildAction">Optional callback configuring the embedded Action's execution and middleware
+        /// options.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current state builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
+        public TReturn AddOnExitAction(ActionDelegateAsync actionDelegateAsync, ActionBuildAction buildAction, BehaviorInstanceIdSelectorAsync<IStateActionContext> instanceIdSelector)
         {
             var vertex = ((IVertexBuilder)this).Vertex;
-            var actionName = $"{vertex.Graph.Name}.{vertex.Name}.onExit.{vertex.Entry.Actions.Count}";
+            var actionName = vertex.Graph.GetStateEmbeddingName(vertex, Constants.Exit, BehaviorType.Action, $"{vertex.Graph.Name}.{vertex.Name}.onExit.{vertex.Entry.Actions.Count}");
             vertex.Graph.StateflowsBuilder.AddActions(b => b.AddAction(actionName, actionDelegateAsync, buildAction: buildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             vertex.Graph.RecordStateActionBehavior(vertex, Constants.Exit, vertex.Exit.Actions.Count, new BehaviorClass(BehaviorType.Action, actionName));
-            return AddOnExit(c => StateMachineActionExtensions.RunStateActionAsync(Constants.Exit, c, actionName));
+            return AddOnExit(c => StateMachineActionExtensions.RunStateActionAsync(Constants.Exit, c, actionName, instanceIdSelector));
         }
         #endregion
 

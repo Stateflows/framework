@@ -6,7 +6,7 @@ using Newtonsoft.Json;
 
 namespace Stateflows.Common
 {
-    /// <summary>Provides typed access to the field values of a payload or nested object.</summary>
+    /// <summary>Provides typed access to the field values of a payload or structured value.</summary>
     public class PayloadValue
     {
         [JsonProperty]

@@ -31,6 +31,8 @@ namespace Stateflows.Activities.Context.Classes
         public List<TokenHolder> OutputTokens { get; protected set; } = [];
 
         internal Stateflows.Activities.Streams.ActivityContinuationFrame ResumeFrame { get; set; }
+        internal bool AwaitingBehaviorOutput { get; set; }
+        internal bool SuppressControlOutput { get; set; }
 
         private bool isStreamed;
         public override ExecutionMode ExecutionMode

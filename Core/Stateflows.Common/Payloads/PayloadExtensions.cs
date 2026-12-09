@@ -16,7 +16,7 @@ namespace Stateflows.Common
         /// <returns>The typed request result.</returns>
         /// <exception cref="InvalidOperationException">The event is not a request or its response type does not match <typeparamref name="TResponse"/>.</exception>
         public static async Task<RequestResult<TResponse>> RequestAsync<TResponse>(this IBehavior behavior,
-            Payload request, IDictionary<string, EventHeader> headers = null)
+            Payload request, IDictionary<string, object> headers = null)
         {
             if (request is not PayloadRequest payloadRequest)
                 throw new InvalidOperationException($"Event '{request.Name}' is not a request.");
@@ -34,7 +34,7 @@ namespace Stateflows.Common
         /// <param name="headers">Optional delivery headers.</param>
         /// <returns>The request result containing the payload response.</returns>
         public static Task<RequestResult<Payload>> RequestAsync(this IBehavior behavior,
-            Payload request, IDictionary<string, EventHeader> headers = null)
+            Payload request, IDictionary<string, object> headers = null)
             => behavior.RequestAsync<Payload>(request, headers);
 
         /// <summary>Completes a payload request with its declared response.</summary>

@@ -2,6 +2,7 @@
 using System.Linq;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection;
 using Stateflows.Activities;
 
 namespace Stateflows.Common.Utilities
@@ -33,30 +34,38 @@ namespace Stateflows.Common.Utilities
         /// <param name="payload">The payload to wrap.</param>
         /// <param name="senderId">Optional identifier of the sender.</param>
         /// <returns>A new event envelope with a generated delivery identifier.</returns>
+        /// <remarks>A positive time-to-live without a send time is stamped when the envelope is prepared.</remarks>
         [DebuggerHidden]
         public static EventHolder<TEvent> ToEventHolder<TEvent>(this TEvent payload, BehaviorId? senderId = null)
-           => new EventHolder<TEvent>()
+        {
+            var holder = new EventHolder<TEvent>()
            {
                Payload = payload,
-               SenderId = senderId,
            };
+            if (senderId.HasValue)
+                holder.Headers[EventHeaderNames.SenderId] = senderId.Value;
+            PopulateEventHeaders(holder, typeof(TEvent), holder.Headers);
+            return holder;
+        }
 
         /// <summary>Wraps a payload with copied delivery headers and an optional sender identifier.</summary>
         /// <typeparam name="TEvent">The declared payload type.</typeparam>
         /// <param name="payload">The payload to wrap.</param>
-        /// <param name="headers">Headers copied into the envelope; an event-ID header overrides its generated identifier.</param>
+        /// <param name="headers">Headers copied into the envelope; a supplied event-ID header is preserved.</param>
         /// <param name="senderId">Optional identifier of the sender.</param>
         /// <returns>A new envelope carrying the supplied payload and header values.</returns>
+        /// <remarks>A positive time-to-live without a send time is stamped when the envelope is prepared.</remarks>
         [DebuggerHidden]
-        public static EventHolder<TEvent> ToEventHolder<TEvent>(this TEvent payload, IDictionary<string, EventHeader> headers, BehaviorId? senderId = null)
+        public static EventHolder<TEvent> ToEventHolder<TEvent>(this TEvent payload, IDictionary<string, object> headers, BehaviorId? senderId = null)
         {
             var holder = new EventHolder<TEvent>()
             {
                 Payload = payload,
-                Headers = headers?.ToDictionary() ?? new Dictionary<string, EventHeader>(),
-                SenderId = senderId,
+                Headers = headers?.ToDictionary() ?? new Dictionary<string, object>(),
             };
-            ApplyEventId(holder);
+            if (senderId.HasValue)
+                holder.Headers[EventHeaderNames.SenderId] = senderId.Value;
+            PopulateEventHeaders(holder, typeof(TEvent), holder.Headers);
             return holder;
         }
 
@@ -65,18 +74,22 @@ namespace Stateflows.Common.Utilities
         /// <param name="payload">The non-null payload or existing envelope.</param>
         /// <param name="senderId">The sender assigned to a newly created envelope.</param>
         /// <returns>The existing envelope, or a new envelope specialized for the runtime payload type.</returns>
+        /// <remarks>A positive time-to-live without a send time is stamped when the envelope is prepared.</remarks>
         [DebuggerHidden]
         public static EventHolder ToTypedEventHolder<TEvent>(this TEvent payload, BehaviorId? senderId = null)
         {
             if (payload is EventHolder envelope)
+            {
+                PopulateEventHeaders(envelope, envelope.PayloadType, envelope.Headers);
                 return envelope;
+            }
 
             var eventType = payload.GetType();
-            var holderType = typeof(EventHolder<>).MakeGenericType(eventType);
-            var holder = (EventHolder)Activator.CreateInstance(holderType);
-            holderType.GetProperty("Payload")?.SetValue(holder, payload);
-            holder.SenderId = senderId;
+            var holder = CreateTypedEventHolder(payload, eventType);
+            if (senderId.HasValue)
+                holder.Headers[EventHeaderNames.SenderId] = senderId.Value;
 
+            PopulateEventHeaders(holder, eventType, holder.Headers);
             return holder;
         }
 
@@ -86,29 +99,74 @@ namespace Stateflows.Common.Utilities
         /// <param name="headers">Headers copied into a new envelope or merged by key into an existing envelope's clone.</param>
         /// <param name="senderId">The sender assigned only when creating an envelope for a raw payload.</param>
         /// <returns>A new runtime-typed envelope, a clone when headers are merged, or the original envelope when headers are null.</returns>
-        /// <remarks>An event-ID header sets the delivery identifier only when wrapping a raw payload, not when merging into an envelope.</remarks>
+        /// <remarks>A supplied event-ID header is preserved; otherwise an identifier is generated once.
+        /// A positive time-to-live without a send time is stamped when the envelope is prepared.</remarks>
         [DebuggerHidden]
-        public static EventHolder ToTypedEventHolder<TEvent>(this TEvent payload, IDictionary<string, EventHeader> headers, BehaviorId? senderId = null)
+        public static EventHolder ToTypedEventHolder<TEvent>(this TEvent payload, IDictionary<string, object> headers, BehaviorId? senderId = null)
         {
-            var holder = payload.ToTypedEventHolder(senderId);
-            if (payload is EventHolder)
+            if (payload is EventHolder existingHolder)
             {
-                if (headers == null) return holder;
-                holder = StateflowsJsonConverter.Clone(holder);
-                foreach (var header in headers) holder.Headers[header.Key] = header.Value;
+                var holder = existingHolder;
+                var eventType = holder.PayloadType;
+                if (headers != null)
+                {
+                    holder = StateflowsJsonConverter.Clone(holder);
+                    foreach (var header in headers) holder.Headers[header.Key] = header.Value;
+                }
+                PopulateEventHeaders(holder, eventType, holder.Headers);
                 return holder;
             }
-            holder.Headers = headers?.ToDictionary() ?? new Dictionary<string, EventHeader>();
-            ApplyEventId(holder);
 
+            var payloadType = payload.GetType();
+            var holderForPayload = CreateTypedEventHolder(payload, payloadType);
+            holderForPayload.Headers = headers?.ToDictionary() ?? new Dictionary<string, object>();
+            if (senderId.HasValue)
+                holderForPayload.Headers[EventHeaderNames.SenderId] = senderId.Value;
+            PopulateEventHeaders(holderForPayload, payloadType, holderForPayload.Headers);
+
+            return holderForPayload;
+        }
+
+        private static EventHolder CreateTypedEventHolder<TEvent>(TEvent payload, Type eventType)
+        {
+            var holderType = typeof(EventHolder<>).MakeGenericType(eventType);
+            var holder = (EventHolder)Activator.CreateInstance(holderType);
+            holderType.GetProperty("Payload")?.SetValue(holder, payload);
             return holder;
         }
 
-        private static void ApplyEventId(EventHolder holder)
+        private static void PopulateEventHeaders(EventHolder holder, Type eventType, IDictionary<string, object> headers)
         {
-            var eventId = holder.Headers.Values.OfType<EventId>().SingleOrDefault();
-            if (eventId != null)
-                holder.Id = eventId.Id;
+            if (!headers.ContainsKey(EventHeaderNames.EventId))
+            {
+                headers[EventHeaderNames.EventId] = Guid.NewGuid();
+            }
+            else
+                _ = holder.Id;
+
+            if (!headers.ContainsKey(EventHeaderNames.Retain) && eventType.GetCustomAttribute<RetainAttribute>(true) != null)
+                headers[EventHeaderNames.Retain] = true;
+            if (!headers.ContainsKey(EventHeaderNames.GlobalPublish) && eventType.GetCustomAttribute<GlobalPublishAttribute>(true) != null)
+                headers[EventHeaderNames.GlobalPublish] = true;
+            if (!headers.ContainsKey(EventHeaderNames.TimeToLive) &&
+                eventType.GetCustomAttribute<TimeToLiveAttribute>(true) is { } timeToLive)
+                headers[EventHeaderNames.TimeToLive] = timeToLive.SecondsToLive;
+            if (!headers.ContainsKey(EventHeaderNames.SentAt) &&
+                EventHeaderValues.GetInt32(headers, EventHeaderNames.TimeToLive) > 0)
+                headers[EventHeaderNames.SentAt] = DateTime.Now;
+            if (!headers.ContainsKey(EventHeaderNames.NoDeduplication) && eventType.GetCustomAttribute<NoDeduplicationAttribute>(true) != null)
+                headers[EventHeaderNames.NoDeduplication] = true;
+            if (!headers.ContainsKey(EventHeaderNames.NoForwarding) && eventType.GetCustomAttribute<NoForwardingAttribute>(true) != null)
+                headers[EventHeaderNames.NoForwarding] = true;
+            if (!headers.ContainsKey(EventHeaderNames.NoBubbling) && eventType.GetCustomAttribute<NoBubblingAttribute>(true) != null)
+                headers[EventHeaderNames.NoBubbling] = true;
+            if (!headers.ContainsKey(EventHeaderNames.NoImplicitInitialization) &&
+                eventType.GetCustomAttribute<NoImplicitInitializationAttribute>(true) != null)
+                headers[EventHeaderNames.NoImplicitInitialization] = true;
+            if (!headers.ContainsKey(EventHeaderNames.NoTracing) && eventType.GetCustomAttribute<NoTracingAttribute>(true) != null)
+                headers[EventHeaderNames.NoTracing] = true;
+            if (!headers.ContainsKey(EventHeaderNames.Volatile) && eventType.GetCustomAttribute<VolatileAttribute>(true) != null)
+                headers[EventHeaderNames.Volatile] = true;
         }
 
         /// <summary>Wraps a token payload in an envelope retaining its declared type.</summary>

@@ -25,7 +25,7 @@ namespace Stateflows.Entities.Context.Classes
 
         public virtual Guid? ExecutionTriggerId => ActionContext.ExecutionTriggerId;
 
-        public virtual IDictionary<string, EventHeader>? Headers => ActionContext.Headers;
+        public virtual IDictionary<string, object>? Headers => ActionContext.Headers;
 
         public CancellationToken CancellationToken => ActionContext.CancellationToken;
     }

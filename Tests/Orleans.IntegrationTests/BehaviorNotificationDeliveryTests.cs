@@ -347,6 +347,42 @@ public sealed partial class BehaviorNotificationTests
     }
 
     [TestMethod]
+    [Timeout(60_000)]
+    public async Task TopicWatchReplaysMatchingRetainedAndRecoversAfterReactivation()
+    {
+        var calls = new NotificationDeliveryCallFilter();
+        using var host = CreateHost(GetFreeTcpPorts(2), calls);
+        await host.StartAsync();
+        try
+        {
+            var publisherId = CreatePublisherId("topic-watch-reactivation");
+            var subscriptions = GetSubscriptions(host.Services, publisherId);
+            var alpha = CreateNotification(new CustomNotification { Text = "alpha-retained" }, publisherId, retained: true);
+            alpha.Headers[EventHeaderNames.Topic] = StateflowsJsonConverter.SerializePolymorphicObject("alpha:one");
+            var beta = CreateNotification(new CustomNotification { Text = "beta-retained" }, publisherId, retained: true);
+            beta.Headers[EventHeaderNames.Topic] = StateflowsJsonConverter.SerializePolymorphicObject("beta:one");
+            await subscriptions.PublishAsync([alpha, beta]).WaitAsync(DeliveryTimeout);
+
+            await using var behavior = new GrainBehavior("host", publisherId,
+                host.Services.GetRequiredService<IClusterClient>(), new DeliveryLogger(), TimeSpan.FromMilliseconds(50));
+            var notifications = Channel.CreateUnbounded<CustomNotification>();
+            await using var watcher = await ((IBehavior)behavior).WatchAsync<CustomNotification>("alpha:*",
+                notification => notifications.Writer.TryWrite(notification));
+            Assert.AreEqual("alpha-retained", (await notifications.Reader.ReadAsync().AsTask().WaitAsync(DeliveryTimeout)).Text);
+
+            var oldActivation = await calls.ReadWatchActivationAsync();
+            await host.Services.GetRequiredService<IGrainFactory>().GetGrain<IManagementGrain>(0)
+                .ForceActivationCollection(TimeSpan.Zero);
+            await calls.ReadDifferentWatchActivationAsync(oldActivation);
+            var live = CreateNotification(new CustomNotification { Text = "alpha-live" }, publisherId);
+            live.Headers[EventHeaderNames.Topic] = StateflowsJsonConverter.SerializePolymorphicObject("alpha:two");
+            await subscriptions.PublishAsync([live]).WaitAsync(DeliveryTimeout);
+            Assert.AreEqual("alpha-live", (await ReadNotificationAsync(notifications.Reader, "alpha-live")).Text);
+        }
+        finally { await host.StopAsync(); }
+    }
+
+    [TestMethod]
     public async Task LostAcknowledgementRetryDeliversSameNotificationId()
     {
         var calls = new NotificationDeliveryCallFilter();
@@ -488,6 +524,7 @@ public sealed partial class BehaviorNotificationTests
         FaultingNotificationsStorage? storage = null,
         IStateflowsValidator? validator = null)
         => Host.CreateDefaultBuilder()
+            .UseDefaultServiceProvider(options => options.ValidateScopes = true)
             .ConfigureServices((_, services) =>
             {
                 services.AddStateflows(stateflows => stateflows
@@ -499,8 +536,8 @@ public sealed partial class BehaviorNotificationTests
                                         .AddEffect(c =>
                                             c.Behavior.SubscribeAsync<RetainedCustomNotification>(c.Behavior.Id)))
                                     .AddInternalTransition<PublishRetainedNotification>(t => t
-                                        .AddEffect(c => c.Behavior.PublishRetained(
-                                            new RetainedCustomNotification { Value = c.Event.Value })))
+                                        .AddEffect(c => c.Behavior.Publish(
+                                            new RetainedCustomNotification { Value = c.Event.Value }, builder => builder.Retain())))
                                     .AddInternalTransition<RetainedCustomNotification>(t => t
                                         .AddEffect(c =>
                                         {
@@ -519,7 +556,7 @@ public sealed partial class BehaviorNotificationTests
                                     .AddEffect(c => retainedValues.TryWrite(c.Event.Value))))))
                     .AddActions(actions => actions.AddAction("publishing-action", c =>
                         {
-                            c.Behavior.PublishTimed(new CustomNotification { Text = "from-action" }, 300);
+                            c.Behavior.Publish(new CustomNotification { Text = "from-action" }, builder => builder.WithTimeToLive(300));
                             return Task.CompletedTask;
                         }, b => b.SetIsStateless(true))
                         .AddAction("stateful-action", c =>
@@ -815,10 +852,10 @@ public sealed partial class BehaviorNotificationTests
         DateTime? sentAt = null)
     {
         EventHolder holder = notification.ToEventHolder(publisherId);
-        holder.Id = Guid.NewGuid();
-        holder.Retained = retained;
-        holder.TimeToLive = timeToLive;
-        holder.SentAt = sentAt ?? DateTime.UtcNow;
+        holder.Headers[EventHeaderNames.EventId] = Guid.NewGuid();
+        holder.Headers[EventHeaderNames.Retain] = retained;
+        holder.Headers[EventHeaderNames.TimeToLive] = timeToLive;
+        holder.Headers[EventHeaderNames.SentAt] = sentAt ?? DateTime.UtcNow;
         return holder;
     }
 
@@ -963,7 +1000,7 @@ public sealed partial class BehaviorNotificationTests
             {
                 System.Threading.Volatile.Write(ref lastSubscriptionsActivation, context.Grain);
                 var method = context.InterfaceMethod.Name;
-                var isWatchRegistration = method == "AddWatchAsync";
+                var isWatchRegistration = method is "AddWatchAsync" or "AddTopicWatchAsync";
                 var isConfirmation = method == nameof(ISubscriptionsGrain.ConfirmDeliveriesAsync);
                 var confirmationKey = isConfirmation
                     ? (string)context.Request.GetArgument(0)!

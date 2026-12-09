@@ -18,28 +18,28 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         // /// <param name="polymorphicTriggers">Value of the polymorphic triggers flag.</param>
         // TReturn SetPolymorphicTriggers(bool polymorphicTriggers);
         
-        /// <summary>Registers event-processing middleware for this State Machine definition.</summary>
+        /// <summary>Registers a behavior interceptor for this State Machine definition.</summary>
         /// <param name="interceptorFactoryAsync">Asynchronous factory receiving the execution's service provider and
-        /// machine action context and producing the local event-processing interceptor.</param>
+        /// machine action context and producing the local behavior interceptor.</param>
         /// <returns>The current machine builder for continued configuration.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/4.5.-Observability" />
         TReturn AddInterceptor(StateMachineInterceptorFactoryAsync interceptorFactoryAsync);
         
-        /// <summary>Registers event-processing middleware for this State Machine definition.</summary>
+        /// <summary>Registers a behavior interceptor for this State Machine definition.</summary>
         /// <param name="interceptorFactory">Factory receiving the execution's service provider and machine action context
-        /// and producing the local event-processing interceptor.</param>
+        /// and producing the local behavior interceptor.</param>
         /// <returns>The current machine builder for continued configuration.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/4.5.-Observability" />
         TReturn AddInterceptor(StateMachineInterceptorFactory interceptorFactory)
             => AddInterceptor((serviceProvider, context) => Task.FromResult(interceptorFactory(serviceProvider, context)));
         
-        /// <summary>Registers event-processing middleware for this State Machine definition.</summary>
-        /// <typeparam name="TInterceptor">Typed machine-local event interceptor implementing
-        /// <see cref="IStateMachineInterceptor" />.</typeparam>
+        /// <summary>Registers a behavior interceptor for this State Machine definition.</summary>
+        /// <typeparam name="TInterceptor">Typed machine-local behavior interceptor implementing
+        /// <see cref="global::Stateflows.Common.IBehaviorInterceptor" />.</typeparam>
         /// <returns>The current machine builder for continued configuration.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/4.5.-Observability" />
         TReturn AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IStateMachineInterceptor;
+            where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor;
 
         /// <summary>Registers an observer for this State Machine definition.</summary>
         /// <param name="observerFactoryAsync">Asynchronous factory receiving the execution's service provider and machine

@@ -19,7 +19,7 @@ namespace Stateflows.StateMachines.Engine
 
         private Edge ConsumedInTransition { get; set; }
 
-        private RootContext Context { get; set; }
+        private RootContext Context => Executor.Context;
 
         public override async Task OnStateEntryAsync(IStateActionContext context, Func<Task> next)
         {
@@ -43,7 +43,7 @@ namespace Stateflows.StateMachines.Engine
             StartupEventIdsToClear.AddRange(startupEventIds);
         }
 
-        public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             if (!Before(context)) return EventStatus.Undelivered;
 
@@ -57,11 +57,9 @@ namespace Stateflows.StateMachines.Engine
                 After(context, status);
             }
 
-            bool Before(IEventContext<TEvent> context)
+            bool Before(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context)
             {
                 var result = true;
-
-                Context = (context as BaseContext).Context;
 
                 if (context.Event is Reset)
                 {
@@ -76,7 +74,7 @@ namespace Stateflows.StateMachines.Engine
                 return result;
             }
 
-            void After(IEventContext<TEvent> context, EventStatus eventStatus)
+            void After(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, EventStatus eventStatus)
             {
                 // fallback: removing time events removed from structure, but still scheduled
                 if (ConsumedInTransition == null)
@@ -106,7 +104,7 @@ namespace Stateflows.StateMachines.Engine
                     stateValues.TimeEventIds.Remove(ConsumedInTransition.Identifier);
                 }
 
-                var currentStack = ((BaseContext)context).Context.Executor.VerticesTree.GetAllNodes().Select(node => node.Value).ToArray();
+                var currentStack = Executor.VerticesTree.GetAllNodes().Select(node => node.Value).ToArray();
 
                 var enteredStack = currentStack
                     .Where(vertex => EnteredStates.Contains(vertex))

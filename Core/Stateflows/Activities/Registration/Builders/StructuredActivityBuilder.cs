@@ -227,6 +227,7 @@ namespace Stateflows.Activities.Registration.Builders
 
         public BehaviorClass BehaviorClass => Graph.Class;
         public int BehaviorVersion => Graph.Version;
+        public Microsoft.Extensions.DependencyInjection.IServiceCollection RegistrationServices => Graph.StateflowsBuilder.ServiceCollection;
         public string Name => Node.Name;
         public NodeType Type => Node.Type;
 
@@ -362,14 +363,6 @@ namespace Stateflows.Activities.Registration.Builders
         IReactiveStructuredActivityBuilder IPublishEventBase<IReactiveStructuredActivityBuilder>.AddPublishEventAction<TEvent>(string actionNodeName,
             PublishEventActionDelegateAsync<TEvent> actionAsync, PublishEventActionBuildAction buildAction)
             => AddPublishEventAction(actionNodeName, actionAsync, buildAction) as IReactiveStructuredActivityBuilder;
-
-        IReactiveStructuredActivityBuilder IPublishEventBase<IReactiveStructuredActivityBuilder>.AddPublishEventAction<TEvent>(string actionNodeName,
-            Func<IActionContext, Task<IEnumerable<TEvent>>> actionAsync, PublishEventActionBuildAction buildAction)
-            => (IReactiveStructuredActivityBuilder)AddPublishEventAction(actionNodeName, actionAsync, buildAction);
-
-        IOverridenReactiveStructuredActivityBuilder IPublishEventBase<IOverridenReactiveStructuredActivityBuilder>.AddPublishEventAction<TEvent>(string actionNodeName,
-            Func<IActionContext, Task<IEnumerable<TEvent>>> actionAsync, PublishEventActionBuildAction buildAction)
-            => (IOverridenReactiveStructuredActivityBuilder)AddPublishEventAction(actionNodeName, actionAsync, buildAction);
 
         IOverridenReactiveStructuredActivityBuilder IPublishEventBase<IOverridenReactiveStructuredActivityBuilder>.AddPublishEventAction<TEvent>(string actionNodeName,
             PublishEventActionDelegateAsync<TEvent> actionAsync, PublishEventActionBuildAction buildAction)

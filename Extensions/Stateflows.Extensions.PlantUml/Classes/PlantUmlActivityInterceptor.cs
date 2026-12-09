@@ -9,7 +9,7 @@ using Stateflows.Extensions.PlantUml.Events;
 
 namespace Stateflows.Extensions.PlantUml.Classes
 {
-    internal class PlantUmlActivityInterceptor : ActivityInterceptor
+    internal class PlantUmlActivityInterceptor : global::Stateflows.Common.Classes.BehaviorInterceptor
     {
         private readonly IActivityInspection Inspection;
 
@@ -18,7 +18,7 @@ namespace Stateflows.Extensions.PlantUml.Classes
             Inspection = inspection;
         }
 
-        public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             var status = EventStatus.Failed;
             try
@@ -30,7 +30,7 @@ namespace Stateflows.Extensions.PlantUml.Classes
                 After(context, status);
             }
 
-            void After(IEventContext<TEvent> context, EventStatus eventStatus)
+            void After(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, EventStatus eventStatus)
             {
                 try
                 {
@@ -40,7 +40,7 @@ namespace Stateflows.Extensions.PlantUml.Classes
                             new PlantUmlInfo()
                             {
                                 PlantUml = Inspection.GetPlantUml()
-                            }
+                            }, _ => { }
                         );
                     }
                 }

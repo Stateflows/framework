@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,9 +20,9 @@ namespace Orleans.IntegrationTests;
 [TestClass]
 public sealed class ActivityStreamingRecoveryTests
 {
-    private static readonly Dictionary<string, EventHeader> StreamHeader = new()
+    private static readonly Dictionary<string, object> StreamHeader = new()
     {
-        [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream()
+        [EventHeaderNames.Stream] = true
     };
 
     [TestMethod]
@@ -237,9 +237,9 @@ public sealed class ActivityStreamingRecoveryTests
                 {
                     if (standalone)
                         return (await behavior.SendAsync(new ActivityCheckpoint())).Status;
-                    return (await behavior.GetStatusAsync(new Dictionary<string, EventHeader>
+                    return (await behavior.GetStatusAsync(new Dictionary<string, object>
                     {
-                        [nameof(Checkpoint)] = new Checkpoint()
+                        [EventHeaderNames.Checkpoint] = true
                     })).Status;
                 }
                 var checkpoint = TakeCheckpointAsync();
@@ -374,9 +374,9 @@ public sealed class ActivityStreamingRecoveryTests
                 payloadFactory.Create("recovery-payload", payload => payload.Set("value", 2))), StreamHeader)
                 .WaitAsync(TimeSpan.FromSeconds(10))).Status);
 
-            var checkpoint = behavior.GetStatusAsync(new Dictionary<string, EventHeader>
+            var checkpoint = behavior.GetStatusAsync(new Dictionary<string, object>
             {
-                [nameof(Checkpoint)] = new Checkpoint()
+                [EventHeaderNames.Checkpoint] = true
             });
             await probe.PauseRequested("payload-recovered").Task.WaitAsync(TimeSpan.FromSeconds(10));
             probe.Gate("payload-recovered").TrySetResult();

@@ -157,7 +157,7 @@ namespace Stateflows.StateMachines.Registration
 
         [DebuggerHidden]
         public void AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IStateMachineInterceptor
+            where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor
             => GlobalInterceptorFactories.Add(
                 async (serviceProvider, context) =>
                 {
@@ -176,7 +176,6 @@ namespace Stateflows.StateMachines.Registration
                     StateMachinesContextHolder.OwnerBehaviorContext.Value = context.TryGetOwnerBehaviorContext(out var ownerBehaviorContext)
                         ? ownerBehaviorContext
                         : null;
-                    StateMachinesContextHolder.StateMachineContext.Value = ((BaseContext)context).StateMachine;
                     StateMachinesContextHolder.ExecutionContext.Value = context;
 
                     return await StateflowsActivator.CreateModelElementInstanceAsync<TInterceptor>(serviceProvider, "interceptor");

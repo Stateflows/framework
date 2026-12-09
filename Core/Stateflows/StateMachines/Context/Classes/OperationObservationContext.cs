@@ -13,7 +13,7 @@ internal abstract class OperationObservationContext(RootContext context, Operati
     public object Event => context.EventHolder.BoxedPayload;
     public string EventName => context.EventHolder.Name;
     public Guid EventId => context.EventHolder.Id;
-    public IDictionary<string, EventHeader> EventHeaders => context.EventHolder.Headers;
+    public IDictionary<string, object> objects => context.EventHolder.Headers;
 }
 
 internal sealed class ActionObservationContext(RootContext context, OperationRegistration registration)

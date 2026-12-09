@@ -1,5 +1,9 @@
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
 using Stateflows.Extensions.MinimalAPIs;
 using Stateflows.Extensions.MinimalAPIs.Interfaces;
+using Stateflows.MAF.AIAgents;
+using Stateflows.MAF.AIAgents.Extensions;
 using Stateflows.StateMachines;
 
 namespace Stateflows.Examples.OrderFulfillment;

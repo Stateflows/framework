@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 using System.Collections.Concurrent;
 using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
@@ -26,7 +26,7 @@ internal static class PayloadEndpoints
         string behaviorType,
         string behaviorName,
         PayloadDefinition definition,
-        Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks,
+        HateoasLinksRegistry customHateoasLinks,
         bool hasDefaultInstance = false,
         BehaviorStatus[]? supportedStatuses = null,
         IAuthorizeData[]? authorization = null
@@ -43,16 +43,17 @@ internal static class PayloadEndpoints
             var endpointMethod = method;
             var endpointRoute = route;
             EndpointRouteRegistry.EnsureUnique(routeBuilder, method, route, definition.Name, isPayload: true);
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 route,
                 [method],
                 (
                     HttpContext context,
                     string instance,
                     [FromQuery] bool implicitInitialization = true,
-                    [FromQuery] bool stream = false
+                    [FromQuery] bool stream = false,
+                    [FromQuery] bool dispatchOnly = false
                 ) => HandleAsync(context, new BehaviorId(behaviorType, behaviorName, instance), definition,
-                    endpointMethod, endpointRoute, implicitInitialization, stream, customHateoasLinks)
+                    endpointMethod, endpointRoute, implicitInitialization, stream, dispatchOnly, customHateoasLinks)
             );
 
             ConfigureEndpoint(routeHandlerBuilder, behaviorClass, definition, interceptor.ValidationSchemaMappers);
@@ -87,14 +88,15 @@ internal static class PayloadEndpoints
             var endpointMethod = method;
             var endpointRoute = defaultInstanceRoute;
             EndpointRouteRegistry.EnsureUnique(routeBuilder, method, defaultInstanceRoute, definition.Name, isPayload: true);
-            var routeHandlerBuilder = routeBuilder.MapMethods(
+            var routeHandlerBuilder = routeBuilder.MapBehaviorMethods(
                 defaultInstanceRoute,
                 [method],
                 (
                     HttpContext context,
-                    [FromQuery] bool stream = false
+                    [FromQuery] bool stream = false,
+                    [FromQuery] bool dispatchOnly = false
                 ) => HandleAsync(context, new BehaviorId(behaviorType, behaviorName, string.Empty), definition,
-                    endpointMethod, endpointRoute, true, stream, customHateoasLinks)
+                    endpointMethod, endpointRoute, true, stream, dispatchOnly, customHateoasLinks)
             );
 
             ConfigureEndpoint(routeHandlerBuilder, behaviorClass, definition, interceptor.ValidationSchemaMappers);
@@ -119,16 +121,17 @@ internal static class PayloadEndpoints
     }
 
     internal static void ConfigureEndpoint(RouteHandlerBuilder routeHandlerBuilder, BehaviorClass behaviorClass, PayloadDefinition definition,
-        IReadOnlyDictionary<Type, Action<ValidationAttribute, Microsoft.OpenApi.OpenApiSchema>> validationSchemaMappers)
+        IReadOnlyDictionary<Type, Action<ValidationAttribute, Microsoft.OpenApi.OpenApiSchema>> validationSchemaMappers,
+        bool activityInput = false)
     {
         routeHandlerBuilder
             .WithTags($"{behaviorClass.Type} {behaviorClass.Name}")
             .WithMetadata(definition)
             .AddOpenApiOperationTransformer((operation, context, cancellationToken)
-                => new PayloadOpenApi(validationSchemaMappers).ApplyAsync(operation, context, definition, cancellationToken));
+                => new PayloadOpenApi(validationSchemaMappers).ApplyAsync(operation, context, definition, cancellationToken, activityInput));
     }
 
-    private static async Task<IResult> HandleAsync(
+    internal static async Task<IResult> HandleAsync(
         HttpContext context,
         BehaviorId behaviorId,
         PayloadDefinition definition,
@@ -136,7 +139,9 @@ internal static class PayloadEndpoints
         string route,
         bool implicitInitialization,
         bool stream,
-        Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks
+        bool dispatchOnly,
+        Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks,
+        BehaviorId? ownerId = null
     )
     {
         var services = context.RequestServices;
@@ -145,9 +150,13 @@ internal static class PayloadEndpoints
         {
             return Results.NotFound();
         }
+        IBehavior? owner = null;
+        if (ownerId.HasValue && !locator.TryLocateBehavior(ownerId.Value, out owner))
+            return Results.NotFound();
 
         var payload = await PayloadRequestReader.ReadAsync(context.Request, definition,
-            services.GetRequiredService<IPayloadFactory>(), services.GetRequiredService<IPayloadsRegister>(), context.RequestAborted);
+            services.GetRequiredService<IPayloadFactory>(), services.GetRequiredService<IPayloadsRegister>(), context.RequestAborted,
+            ignoreRequestedNotifications: dispatchOnly);
         var requestBody = new RequestBody { RequestedNotifications = payload.RequestedNotifications };
 
         var @event = payload.Event;
@@ -160,11 +169,16 @@ internal static class PayloadEndpoints
             }
 
             var result = new SendResult(EventStatus.Invalid, new EventValidation(false, errors));
-            var behaviorInfo = await behavior.GetBehaviorInfo();
+            if (dispatchOnly)
+                return result.ToDispatchResult(ownerId ?? behavior.Id, stream);
+            var behaviorInfo = await (owner ?? behavior).GetBehaviorInfo(context);
             return result.ToResult(method, route, [], behaviorInfo, customHateoasLinks);
         }
 
-        Func<Task<IResult>> processingAction = () => ProcessAsync(context, behavior, definition, @event, requestBody, method, route, implicitInitialization, customHateoasLinks);
+        if (dispatchOnly)
+            return await behavior.DispatchEndpointAsync(@event, context, stream, implicitInitialization, ownerId: ownerId);
+
+        Func<Task<IResult>> processingAction = () => ProcessAsync(context, behavior, definition, @event, requestBody, method, route, implicitInitialization, customHateoasLinks, owner);
 
         if (stream)
         {
@@ -185,22 +199,21 @@ internal static class PayloadEndpoints
         string method,
         string route,
         bool implicitInitialization,
-        Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks
+        Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks,
+        IBehavior? owner
     )
     {
-        var headers = implicitInitialization
-            ? new Dictionary<string, EventHeader>
-            {
-                { nameof(HttpContextHeader), new HttpContextHeader() { Context = context } }
-            }
-            : new Dictionary<string, EventHeader>
-            {
-                { nameof(NoImplicitInitialization), new NoImplicitInitialization() },
-                { nameof(HttpContextHeader), new HttpContextHeader() { Context = context } }
-            };
+        var headers = HttpBehaviorVersion.Headers(context, noImplicitInitialization: !implicitInitialization);
+        if (owner != null)
+        {
+            headers.Remove(EventHeaderNames.BehaviorVersion);
+            headers.Remove(EventHeaderNames.EndpointDefinitionVersions);
+            headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding { OwnerId = owner.Id, ParentId = owner.Id };
+        }
+        headers[EventHeaderNames.HttpContext] = new HttpContextHeader() { Context = context };
 
         var notifications = new ConcurrentQueue<EventHolder>();
-        var notificationNames = requestBody.RequestedNotifications?.Where(n => !string.IsNullOrEmpty(n)).ToArray() ?? [];
+        var notificationNames = requestBody.RequestedNotifications.ToNotificationWatches();
         var watcher = notificationNames.Length > 0
             ? await behavior.WatchAsync(notificationNames, notifications.Enqueue)
             : null;
@@ -210,7 +223,7 @@ internal static class PayloadEndpoints
             if (!definition.IsRequest)
             {
                 var result = await behavior.SendAsync(@event, headers);
-                var behaviorInfo = await behavior.GetBehaviorInfo();
+                var behaviorInfo = await (owner ?? behavior).GetBehaviorInfo(context);
                 if (watcher != null)
                     await watcher.WaitForDeliveryAsync().WaitAsync(context.RequestAborted);
                 return result.ToResult(method, route, notifications.ToArray(), behaviorInfo, customHateoasLinks);
@@ -225,7 +238,7 @@ internal static class PayloadEndpoints
             var responseType = payloadRequest.ResponseType ?? typeof(Payload);
             return await (Task<IResult>)RequestMethod
                 .MakeGenericMethod(responseType)
-                .Invoke(null, [behavior, @event, headers, method, route, notifications, watcher, context.RequestAborted, customHateoasLinks])!;
+                .Invoke(null, [behavior, @event, headers, method, route, notifications, watcher, context, customHateoasLinks, owner])!;
         }
         finally
         {
@@ -239,19 +252,20 @@ internal static class PayloadEndpoints
     private static async Task<IResult> RequestAsync<TResponse>(
         IBehavior behavior,
         Payload request,
-        Dictionary<string, EventHeader> headers,
+        Dictionary<string, object> headers,
         string method,
         string route,
         ConcurrentQueue<EventHolder> notifications,
         IWatcher? watcher,
-        CancellationToken cancellationToken,
-        Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks
+        HttpContext context,
+        Dictionary<string, List<(HateoasLink, BehaviorStatus[])>> customHateoasLinks,
+        IBehavior? owner
     )
     {
         var result = await PayloadExtensions.RequestAsync<TResponse>(behavior, request, headers);
-        var behaviorInfo = await behavior.GetBehaviorInfo();
+        var behaviorInfo = await (owner ?? behavior).GetBehaviorInfo(context);
         if (watcher != null)
-            await watcher.WaitForDeliveryAsync().WaitAsync(cancellationToken);
+            await watcher.WaitForDeliveryAsync().WaitAsync(context.RequestAborted);
         return result.ToResult(method, route, notifications.ToArray(), behaviorInfo, customHateoasLinks);
     }
 }

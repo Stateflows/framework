@@ -11,7 +11,7 @@ namespace Stateflows.Common.Interfaces
         /// <param name="tokensAction">Adds the input token values.</param>
         /// <param name="headers">Optional delivery headers.</param>
         /// <returns>The request result containing all output token types.</returns>
-        Task<RequestResult<TokensOutput>> SendInputAsync(Action<ITokensInput> tokensAction, IDictionary<string, EventHeader> headers = null);
+        Task<RequestResult<TokensOutput>> SendInputAsync(Action<ITokensInput> tokensAction, IDictionary<string, object> headers = null);
 
         /// <summary>Sends input tokens of a single type and awaits the output tokens.</summary>
         /// <typeparam name="TToken">The input token type.</typeparam>

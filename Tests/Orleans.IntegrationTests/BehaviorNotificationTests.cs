@@ -49,28 +49,31 @@ public sealed partial class BehaviorNotificationTests
 
     public sealed class MoveNextEvent { }
 
-    private static IHost CreateHost(int[] ports, IIncomingGrainCallFilter? filter = null)
+    private static IHost CreateHost(int[] ports, IIncomingGrainCallFilter? filter = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         var clusterId = $"orleans-notify-{Guid.NewGuid():N}";
         var serviceId = $"stateflows-notify-{Guid.NewGuid():N}";
 
         return Host.CreateDefaultBuilder()
+            .UseDefaultServiceProvider(options => options.ValidateScopes = true)
             .ConfigureServices((_, services) =>
             {
+                configureServices?.Invoke(services);
                 services.AddStateflows(stateflows => stateflows
                     .AddStateMachines(machines => machines.AddStateMachine(
                         "notifying-machine",
                         machine => machine
                             .AddInitialState("idle", state => state
                                 .AddInternalTransition<PublishCustomNotification>(t => t
-                                    .AddEffect(c => c.Behavior.PublishTimed(
-                                        new CustomNotification { Text = c.Event.Text }, c.Event.TimeToLive)))
+                                    .AddEffect(c => c.Behavior.Publish(
+                                        new CustomNotification { Text = c.Event.Text }, builder => builder.WithTimeToLive(c.Event.TimeToLive))))
                                 .AddInternalTransition<PublishAnotherNotification>(t => t
                                     .AddEffect(c =>
-                                        c.Behavior.Publish(new AnotherNotification { Count = c.Event.Count })))
+                                        c.Behavior.Publish(new AnotherNotification { Count = c.Event.Count }, _ => { })))
                                 .AddInternalTransition<PublishRetainedNotification>(t => t
-                                    .AddEffect(c => c.Behavior.PublishRetained(new RetainedCustomNotification
-                                        { Value = c.Event.Value })))
+                                    .AddEffect(c => c.Behavior.Publish(new RetainedCustomNotification
+                                        { Value = c.Event.Value }, builder => builder.Retain())))
                                 .AddTransition<MoveNextEvent>("running"))
                             .AddState("running"))));
             })

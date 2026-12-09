@@ -30,11 +30,20 @@ namespace Stateflows.Common.Subscription
         
         private readonly CancellationTokenSource CancellationTokenSource = new();
 
-        private static readonly List<INotificationHandler> Handlers = [];
+        private readonly List<INotificationHandler> Handlers = [];
         
         public Task<IEnumerable<EventHolder>> GetNotificationsAsync(BehaviorId behaviorId, string[] notificationNames,
             DateTime? lastNotificationCheck = null)
             => Storage.GetNotificationsAsync(behaviorId, notificationNames, lastNotificationCheck ?? DateTime.MaxValue);
+
+        public Task<IEnumerable<EventHolder>> GetTopicNotificationsAsync(BehaviorId behaviorId, NotificationWatch[] watches,
+            DateTime? lastNotificationCheck = null)
+            => Storage is ITopicNotificationsStorage topicStorage
+                ? topicStorage.GetTopicNotificationsAsync(behaviorId, watches, lastNotificationCheck ?? DateTime.MaxValue)
+                : watches.All(watch => watch.TopicPattern == "*")
+                    ? Storage.GetNotificationsAsync(behaviorId, watches.Select(watch => watch.Name).Distinct().ToArray(),
+                        lastNotificationCheck ?? DateTime.MaxValue)
+                : throw new NotSupportedException("The configured notification storage does not support topic-aware replay.");
 
         public async Task<IEnumerable<TNotification>> GetNotificationsAsync<TNotification>(BehaviorId behaviorId, DateTime? lastNotificationCheck = null)
             => (await Storage.GetNotificationsAsync(behaviorId, new string[] { Event<TNotification>.Name }, lastNotificationCheck ?? DateTime.MaxValue))
@@ -56,7 +65,7 @@ namespace Stateflows.Common.Subscription
             }
         }
 
-        private static Task RunHandlersAsync(EventHolder eventHolder)
+        private Task RunHandlersAsync(EventHolder eventHolder)
         {
             INotificationHandler[] handlers;
             lock (Handlers)

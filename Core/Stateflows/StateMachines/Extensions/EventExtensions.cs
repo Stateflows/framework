@@ -12,7 +12,8 @@ namespace Stateflows.StateMachines.Extensions
         public static bool Triggers(this EventHolder eventHolder, Edge edge)
         {
             var edgeGuardIdentifier = $"{edge.Identifier}.";
-            var guardResponse = eventHolder.Headers.Values.OfType<TransitionGuardResponse>().FirstOrDefault();
+            var guardResponse = EventHeaderValues.Get<TransitionGuardResponse>(
+                eventHolder.Headers, EventHeaderNames.TransitionGuardResponse);
             if (guardResponse != null && !guardResponse.GuardIdentifier.StartsWith(edgeGuardIdentifier))
             {
                 return false;

@@ -61,6 +61,7 @@ namespace Stateflows.Storage.EntityFrameworkCore.Stateflows
             catch (Exception e)
             {
                 logger.LogError(e, LogTemplates.ExceptionLogTemplate, typeof(EntityFrameworkCoreStorage<TDbContext>).FullName, nameof(DehydrateAsync), e);
+                throw;
             }
         }
 
@@ -82,6 +83,7 @@ namespace Stateflows.Storage.EntityFrameworkCore.Stateflows
             catch (Exception e)
             {
                 logger.LogError(e, LogTemplates.ExceptionLogTemplate, typeof(EntityFrameworkCoreStorage<TDbContext>).FullName, nameof(HydrateAsync), e);
+                throw;
             }
 
             result ??= new StateflowsContext(behaviorId);
@@ -101,11 +103,13 @@ namespace Stateflows.Storage.EntityFrameworkCore.Stateflows
             {
                 var contexts = await dbContext.Contexts_v1.FindByClassesAsync(behaviorClasses);
 
-                result = contexts.Select(c => StateflowsJsonConverter.DeserializeObject<StateflowsContext>(c.Data ?? string.Empty)).ToArray();
+                result = contexts.Select(c => StateflowsJsonConverter.DeserializeObject<StateflowsContext>(c.Data ?? string.Empty))
+                    .Where(context => !context.ReceiptOnly).ToArray();
             }
             catch (Exception e)
             {
                 logger.LogError(e, LogTemplates.ExceptionLogTemplate, typeof(EntityFrameworkCoreStorage<TDbContext>).FullName, nameof(GetAllContextsAsync), e);
+                throw;
             }
 
             return result;
@@ -123,11 +127,13 @@ namespace Stateflows.Storage.EntityFrameworkCore.Stateflows
             {
                 var contexts = await dbContext.Contexts_v1.FindByClassesAsync(behaviorClasses);
 
-                result = contexts.Select(c => StateflowsJsonConverter.DeserializeObject<BehaviorId>(c.BehaviorId)).ToArray();
+                result = contexts.Where(c => !StateflowsJsonConverter.DeserializeObject<StateflowsContext>(c.Data ?? string.Empty).ReceiptOnly)
+                    .Select(c => StateflowsJsonConverter.DeserializeObject<BehaviorId>(c.BehaviorId)).ToArray();
             }
             catch (Exception e)
             {
                 logger.LogError(e, LogTemplates.ExceptionLogTemplate, typeof(EntityFrameworkCoreStorage<TDbContext>).FullName, nameof(GetAllContextIdsAsync), e);
+                throw;
             }
 
             return result;
@@ -150,6 +156,7 @@ namespace Stateflows.Storage.EntityFrameworkCore.Stateflows
             catch (Exception e)
             {
                 logger.LogError(e, LogTemplates.ExceptionLogTemplate, typeof(EntityFrameworkCoreStorage<TDbContext>).FullName, nameof(GetTimeTriggeredContextsAsync), e);
+                throw;
             }
 
             return result;
@@ -172,6 +179,7 @@ namespace Stateflows.Storage.EntityFrameworkCore.Stateflows
             catch (Exception e)
             {
                 logger.LogError(e, LogTemplates.ExceptionLogTemplate, typeof(EntityFrameworkCoreStorage<TDbContext>).FullName, nameof(GetTimeTriggeredContextsAsync), e);
+                throw;
             }
 
             return result;

@@ -163,7 +163,7 @@ namespace Stateflows.Activities.Registration
 
         [DebuggerHidden]
         public void AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IActivityInterceptor
+            where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor
             => AddInterceptor(async serviceProvider => await StateflowsActivator.CreateModelElementInstanceAsync<TInterceptor>(serviceProvider, "interceptor"));
 
         [DebuggerHidden]

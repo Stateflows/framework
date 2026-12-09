@@ -1,9 +1,10 @@
-using Stateflows.Common;
+﻿using Stateflows.Common;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Interfaces;
 using Stateflows.Common.Engine;
 using Stateflows.Common.Utilities;
 using Stateflows.Interfaces;
+using Stateflows.Common.Subscription;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -23,7 +24,7 @@ public class GrainBehavior :
     private readonly ILogger<GrainBehavior> logger;
     private readonly TimeSpan renewalInterval;
     private readonly SemaphoreSlim watchGate = new(1, 1);
-    private CancellationTokenSource? renewal;
+    private PeriodicTimer? renewal;
     private bool disposed;
     private Task? disposal;
 
@@ -61,6 +62,8 @@ public class GrainBehavior :
     // private ISignalsGrain SignalsGrain => cancellationGrain ??= client.GetGrain<ISignalsGrain>(GrainKey);
     private sealed record Registration(string[] Names, Func<EventHolder, Task> Handler, DateTime ReplaySince)
     {
+        public Guid Id { get; } = Guid.NewGuid();
+        public NotificationWatchSelection? Selection { get; init; }
         public bool Active { get; set; } = true;
         public Task Tail { get; set; } = Task.CompletedTask;
     }
@@ -142,7 +145,7 @@ public class GrainBehavior :
 
     private void StopRenewal()
     {
-        renewal?.Cancel();
+        renewal?.Dispose();
         renewal = null;
     }
 
@@ -151,51 +154,51 @@ public class GrainBehavior :
         lock (handlers)
         {
             if (disposed || handlers.Count == 0 || renewal != null) return;
-            renewal = new CancellationTokenSource();
-            var cancellation = renewal;
-            _ = Task.Run(() => RenewAsync(cancellation));
+            renewal = new PeriodicTimer(renewalInterval);
+            var timer = renewal;
+            _ = Task.Run(() => RenewAsync(timer));
         }
     }
 
-    private async Task RenewAsync(CancellationTokenSource cancellation)
+    private async Task RenewAsync(PeriodicTimer timer)
     {
-        using (cancellation)
+        using (timer)
         {
-            try
+            while (await timer.WaitForNextTickAsync())
             {
-                using var timer = new PeriodicTimer(renewalInterval);
-                while (await timer.WaitForNextTickAsync(cancellation.Token))
+                await watchGate.WaitAsync();
+                try
                 {
-                    await watchGate.WaitAsync(cancellation.Token);
-                    try
+                    string[] names;
+                    Registration[] topicRegistrations;
+                    DateTime replaySince;
+                    lock (handlers)
                     {
-                        string[] names;
-                        DateTime replaySince;
-                        lock (handlers)
-                        {
-                            if (disposed || cancellation.IsCancellationRequested) return;
-                            names = handlers.Keys.ToArray();
-                            replaySince = handlersByWatcher.Values.Select(r => r.ReplaySince).DefaultIfEmpty(DateTime.Now).Min();
-                        }
-                        if (names.Length > 0)
-                            await SubscriptionsGrain.AddWatchAsync(ObserverReference, names, replaySince, renewal: true);
+                        if (disposed || !ReferenceEquals(renewal, timer)) return;
+                        var registrations = handlersByWatcher.Values.ToArray();
+                        var legacy = registrations.Where(r => r.Selection == null).ToArray();
+                        names = legacy.SelectMany(r => r.Names).Distinct().ToArray();
+                        replaySince = legacy.Select(r => r.ReplaySince).DefaultIfEmpty(DateTime.Now).Min();
+                        topicRegistrations = registrations.Where(r => r.Selection != null).ToArray();
                     }
-                    catch (Exception exception)
-                    {
-                        logger.LogError(exception, "Failed to renew notification watches for {BehaviorId}.", Id);
-                    }
-                    finally
-                    {
-                        watchGate.Release();
-                    }
+                    if (names.Length > 0)
+                        await SubscriptionsGrain.AddWatchAsync(ObserverReference, names, replaySince, renewal: true);
+                    foreach (var registration in topicRegistrations)
+                        await RegisterTopicWatchAsync(registration, registration.ReplaySince);
+                }
+                catch (Exception exception)
+                {
+                    logger.LogError(exception, "Failed to renew notification watches for {BehaviorId}.", Id);
+                }
+                finally
+                {
+                    watchGate.Release();
                 }
             }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-            { }
         }
     }
 
-    public async Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null)
+    public async Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
     {
         var eventHolder = @event.ToTypedEventHolder(headers);
         var observer = BehaviorDispatchAmbient.Current;
@@ -205,12 +208,12 @@ public class GrainBehavior :
         {
             OrleansEventHolder envelope = eventHolder;
             envelope.IsRequest = false;
-            var result = await ProcessAsync(envelope, envelope.Headers.ContainsKey(nameof(Stateflows.Common.Stream)));
+            var result = await ProcessAsync(envelope, EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.Stream));
             return new SendResult(result.Status, result.Validation);
         }
     }
 
-    public async Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null)
+    public async Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
     {
         var eventHolder = @event.ToTypedEventHolder(headers);
         var observer = BehaviorDispatchAmbient.Current;
@@ -220,7 +223,7 @@ public class GrainBehavior :
         {
             OrleansEventHolder envelope = eventHolder;
             envelope.IsRequest = false;
-            _ = ObserveDispatchAsync(ProcessAsync(envelope, envelope.Headers.ContainsKey(nameof(Stateflows.Common.Stream))));
+            _ = ObserveDispatchAsync(ProcessAsync(envelope, EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.Stream)));
             return Task.FromResult(new SendResult(EventStatus.Dispatched, new EventValidation(true)));
         }
     }
@@ -237,7 +240,7 @@ public class GrainBehavior :
         }
     }
 
-    public async Task<RequestResult<TResponseEvent>> RequestAsync<TResponseEvent>(IRequest<TResponseEvent> request, IDictionary<string, EventHeader>? headers = null)
+    public async Task<RequestResult<TResponseEvent>> RequestAsync<TResponseEvent>(IRequest<TResponseEvent> request, IDictionary<string, object>? headers = null)
     {
         var eventHolder = request.ToTypedEventHolder(headers);
         return await RequestEnvelopeAsync<TResponseEvent>(eventHolder);
@@ -269,6 +272,13 @@ public class GrainBehavior :
     {
         try
         {
+            if (behaviorId.Type == BehaviorType.System && behaviorId.Name == OpenNotificationRelay.DefinitionName)
+                return await SubscriptionsGrain.ProcessSystemEventAsync(envelope);
+
+            if (envelope.IsRequest &&
+                ((EventHolder)envelope).BoxedPayload is BehaviorInfoRequest { DefinitionVersionOnly: true })
+                return await BehaviorGrain.GetDefinitionInfoAsync(envelope, CancellationToken.None);
+
             return stream
                 ? await BehaviorGrain.StreamEventAsync(envelope, CancellationToken.None)
                 : await BehaviorGrain.ProcessEventAsync(envelope, CancellationToken.None);
@@ -368,18 +378,104 @@ public class GrainBehavior :
         }
     }
 
-    public BehaviorId Id => behaviorId;
-    
-    public async Task NotifyAsync(OrleansEventHolder[] notifications)
+    public async Task<IWatcher> WatchAsync(NotificationWatch[] notifications, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
     {
-        foreach (var notification in notifications)
+        ArgumentNullException.ThrowIfNull(asyncHandler);
+        var selection = new NotificationWatchSelection(notifications);
+        await watchGate.WaitAsync();
+        var registration = new Registration(selection.Names,
+            notification => selection.Matches(notification) ? asyncHandler(notification) : Task.CompletedTask,
+            replayNotificationsSince ?? DateTime.Now) { Selection = selection };
+        var watcher = new Watcher(this, () => WaitForDeliveryAsync(registration));
+        try
         {
-            EventHolder eventHolder = notification;
-            await eventHolder.NotifyAsync(this);
+            lock (handlers)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                foreach (var name in registration.Names)
+                {
+                    if (!handlers.TryGetValue(name, out var registrations))
+                        handlers[name] = registrations = [];
+                    registrations.Add(registration);
+                }
+                handlersByWatcher.Add(watcher, registration);
+            }
+            try
+            {
+                await RegisterTopicWatchAsync(registration, replayNotificationsSince);
+                lock (handlers) ObjectDisposedException.ThrowIf(disposed, this);
+                StartRenewal();
+                return watcher;
+            }
+            catch
+            {
+                var removed = RemoveLocalWatch(watcher);
+                try
+                {
+                    if (observerReference != null)
+                    {
+                        await SubscriptionsGrain.RemoveTopicWatchAsync(observerReference, registration.Id);
+                        if (removed.Length > 0)
+                            await SubscriptionsGrain.RemoveWatchAsync(observerReference, removed);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    logger.LogError(exception, "Failed to clean up topic watch registration for {BehaviorId}.", Id);
+                }
+                ReleaseObserverIfUnused();
+                throw;
+            }
+        }
+        finally
+        {
+            watchGate.Release();
         }
     }
 
+    private Task RegisterTopicWatchAsync(Registration registration, DateTime? replaySince)
+    {
+        var watches = registration.Selection!.Watches;
+        return SubscriptionsGrain.AddTopicWatchAsync(ObserverReference, registration.Id,
+            watches.Select(watch => watch.Name).ToArray(), watches.Select(watch => watch.TopicPattern).ToArray(),
+            replaySince);
+    }
+
+    public BehaviorId Id => behaviorId;
+    
+    public Task NotifyAsync(OrleansEventHolder[] notifications)
+    {
+        foreach (var notification in notifications)
+            DispatchNotification(notification, legacyOnly: false);
+        return Task.CompletedTask;
+    }
+
+    public Task NotifyLegacyWatchReplayAsync(OrleansEventHolder[] notifications)
+    {
+        foreach (var notification in notifications)
+            DispatchNotification(notification, legacyOnly: true);
+        return Task.CompletedTask;
+    }
+
+    public Task NotifyTopicWatchReplayAsync(Guid watchId, OrleansEventHolder[] notifications)
+    {
+        lock (handlers)
+        {
+            var registration = handlersByWatcher.Values.FirstOrDefault(item => item.Id == watchId && item.Selection != null);
+            if (registration != null)
+                foreach (var notification in notifications)
+                    EnqueueNotification(registration, notification);
+        }
+        return Task.CompletedTask;
+    }
+
     public Task HandleNotificationAsync<T>(EventHolder<T> eventHolder)
+    {
+        DispatchNotification(eventHolder, legacyOnly: false);
+        return Task.CompletedTask;
+    }
+
+    private void DispatchNotification(EventHolder eventHolder, bool legacyOnly)
     {
         if (eventHolder.SenderId == Id)
         {
@@ -389,18 +485,23 @@ public class GrainBehavior :
                 {
                     foreach (var registration in notificationHandlers)
                     {
-                        var previous = registration.Tail;
-                        registration.Tail = Task.Run(async () =>
-                        {
-                            await previous;
-                            await InvokeHandlerAsync(registration, eventHolder);
-                        });
+                        if (!legacyOnly || registration.Selection == null)
+                            EnqueueNotification(registration, eventHolder);
                     }
                 }
             }
         }
 
-        return Task.CompletedTask;
+    }
+
+    private void EnqueueNotification(Registration registration, EventHolder eventHolder)
+    {
+        var previous = registration.Tail;
+        registration.Tail = Task.Run(async () =>
+        {
+            await previous;
+            await InvokeHandlerAsync(registration, eventHolder);
+        });
     }
 
     private async Task InvokeHandlerAsync(Registration registration, EventHolder notification)
@@ -459,9 +560,13 @@ public class GrainBehavior :
             {
                 if (disposed) return;
             }
+            Registration? registration;
+            lock (handlers) handlersByWatcher.TryGetValue(watcher, out registration);
             var removed = RemoveLocalWatch(watcher);
             try
             {
+                if (observerReference != null && registration?.Selection != null)
+                    await SubscriptionsGrain.RemoveTopicWatchAsync(observerReference, registration.Id);
                 if (observerReference != null && removed.Length > 0)
                     await SubscriptionsGrain.RemoveWatchAsync(observerReference, removed);
             }

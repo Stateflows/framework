@@ -34,7 +34,7 @@ public sealed class FailedExecutionTests
     [DataRow(BehaviorType.Entity)]
     public async Task FailedInitializationLeavesNoStoredContext(string type)
     {
-        var storage = new ReferenceStorage();
+        var storage = new ReferenceStorage(new BehaviorId(type, "rollback", "one"));
         await using var provider = CreateProvider(storage, new FailureProbe { Fail = true });
         var processor = provider.GetServices<IEventProcessor>().Single(p => p.BehaviorTypes.Contains(type));
         var errors = new List<Exception>();
@@ -56,7 +56,7 @@ public sealed class FailedExecutionTests
     [DataRow(BehaviorType.Entity)]
     public async Task FailedHydrationIsReportedWithoutDehydration(string type)
     {
-        var storage = new ReferenceStorage { RejectReads = true };
+        var storage = new ReferenceStorage(new BehaviorId(type, "rollback", "one")) { RejectReads = true };
         await using var provider = CreateProvider(storage, new FailureProbe());
         var processor = provider.GetServices<IEventProcessor>().Single(p => p.BehaviorTypes.Contains(type));
         var errors = new List<Exception>();
@@ -138,7 +138,7 @@ public sealed class FailedExecutionTests
             Func<Task<SendResult>> send = () => mode == FailureMode.Clear
                 ? behavior.SendAsync(new Reset())
                 : type == BehaviorType.Entity && mode != FailureMode.Execution
-                ? behavior.SendAsync(new FieldState<List<string>> { Name = "Items", Value = new List<string> { "changed" } })
+                ? behavior.SendAsync(new FieldState<string> { Name = "Items[0]", Value = "changed" })
                 : behavior.SendAsync(new Mutate());
 
             if (mode is FailureMode.Write or FailureMode.Clear)
@@ -195,7 +195,7 @@ public sealed class FailedExecutionTests
     public async Task FailedExecutionDoesNotMutateHydratedStateOrWriteIt(string type)
     {
         var probe = new FailureProbe();
-        var storage = new ReferenceStorage();
+        var storage = new ReferenceStorage(new BehaviorId(type, "rollback", "one"));
         await using var provider = CreateProvider(storage, probe);
         var processor = provider.GetServices<IEventProcessor>().Single(p => p.BehaviorTypes.Contains(type));
         var id = new BehaviorId(type, "rollback", "one");
@@ -232,7 +232,7 @@ public sealed class FailedExecutionTests
     [DataRow(BehaviorType.Entity)]
     public async Task SuccessfulExecutionCommitsExactlyOnce(string type)
     {
-        var storage = new ReferenceStorage();
+        var storage = new ReferenceStorage(new BehaviorId(type, "rollback", "one"));
         await using var provider = CreateProvider(storage, new FailureProbe());
         var processor = provider.GetServices<IEventProcessor>().Single(p => p.BehaviorTypes.Contains(type));
         var errors = new List<Exception>();
@@ -251,7 +251,7 @@ public sealed class FailedExecutionTests
     [TestMethod]
     public async Task HandledActivityExceptionStillRollsBack()
     {
-        var storage = new ReferenceStorage();
+        var storage = new ReferenceStorage(new BehaviorId(BehaviorType.Activity, "handled", "one"));
         var probe = new FailureProbe { Fail = true };
         await using var provider = CreateProvider(storage, probe);
         var processor = provider.GetServices<IEventProcessor>().Single(p => p.BehaviorTypes.Contains(BehaviorType.Activity));
@@ -271,7 +271,7 @@ public sealed class FailedExecutionTests
     [TestMethod]
     public async Task HandledStateMachineExceptionStillRollsBack()
     {
-        var storage = new ReferenceStorage();
+        var storage = new ReferenceStorage(new BehaviorId(BehaviorType.StateMachine, "handled", "one"));
         var probe = new FailureProbe();
         await using var provider = CreateProvider(storage, probe);
         var processor = provider.GetServices<IEventProcessor>().Single(p => p.BehaviorTypes.Contains(BehaviorType.StateMachine));
@@ -298,31 +298,36 @@ public sealed class FailedExecutionTests
         services.AddSingleton(probe);
         services.AddSingleton<IStateflowsStorage>(storage);
         // Processors are exercised directly; the legacy runtime only supplies the IBehaviorFactory required by behavior providers.
-        services.AddStateflows(sf => RegisterBehaviors(sf.AddLegacyRuntime(), probe));
+        services.AddStateflows(sf => RegisterBehaviors(sf.AddLegacyRuntime(), probe, directProcessing: true));
         var provider = services.BuildServiceProvider();
         provider.GetRequiredService<ITenantAccessor>().CurrentTenantId = "host";
         return provider;
     }
 
-    private static void RegisterBehaviors(IStateflowsBuilder sf, FailureProbe probe)
+    private static void RegisterBehaviors(IStateflowsBuilder sf, FailureProbe probe, bool directProcessing = false)
         => sf
             .AddStateMachines(m => m
-                .AddStateMachine("rollback", b => b
-                .AddInitialState("idle", s => s
-                    .AddOnEntry(c =>
-                    {
-                        probe.UpdateContext((IStateflowsContextProvider)c);
-                        probe.ThrowIfRequested();
-                        return Task.CompletedTask;
-                    })
-                    .AddTransition<Mutate>("changed",
-                    t => t.AddEffect(async c =>
-                    {
-                        probe.UpdateContext((IStateflowsContextProvider)c);
-                        await c.Behavior.Values.SetAsync("value", probe.Fail ? "failed" : probe.Value);
-                        probe.ThrowIfRequested();
-                    })))
-                .AddState("changed"))
+                .AddStateMachine("rollback", b =>
+                {
+                    b.AddInitialState("idle", s => s
+                        .AddOnEntry(c =>
+                        {
+                            probe.UpdateContext((IStateflowsContextProvider)c);
+                            probe.ThrowIfRequested();
+                            return Task.CompletedTask;
+                        })
+                        .AddTransition<Mutate>("changed",
+                            t => t.AddEffect(async c =>
+                            {
+                                probe.UpdateContext((IStateflowsContextProvider)c);
+                                await c.Behavior.Values.SetAsync("value", probe.Fail ? "failed" : probe.Value);
+                                probe.ThrowIfRequested();
+                            })))
+                        .AddState("changed");
+                    // Direct processor probes must not start a separate runtime execution of exception events.
+                    if (directProcessing)
+                        b.AddExceptionHandler<DirectProcessorExceptionHandler>();
+                })
                 .AddStateMachine("handled", b => b
                     .AddInitialState("idle", s => s.AddTransition<Mutate>("changed"))
                     .AddState("changed", s => s.AddOnEntry(async c =>
@@ -365,7 +370,7 @@ public sealed class FailedExecutionTests
             .AddEntities(e => e.AddEntity<IRollbackEntity>("rollback", b => b
                 .AddDefaultInitializer(c =>
                 {
-                    c.Entity.Items = new List<string> { "initial" };
+                    c.Entity.Items.Add("initial");
                     probe.ThrowIfRequested();
                 })));
 
@@ -373,9 +378,8 @@ public sealed class FailedExecutionTests
 
     public interface IRollbackEntity
     {
-        // Settable, so the FieldState write in the rejected-write scenario changes state and reaches storage.
-        [Field(FieldAccess.Set)]
-        List<string> Items { get; set; }
+        [CollectionField(CollectionFieldAccess.Insert | CollectionFieldAccess.Update)]
+        IList<string> Items { get; }
 
         [Mutation]
         void Change(Mutate _)
@@ -427,23 +431,38 @@ public sealed class FailedExecutionTests
         }
     }
 
-    private sealed class ReferenceStorage : IStateflowsStorage
+    private sealed class DirectProcessorExceptionHandler : StateMachineExceptionHandler
     {
-        public StateflowsContext? State;
+        public override Task<bool> OnStateEntryExceptionAsync(IStateActionContext context, Exception exception)
+            => Task.FromResult(true);
+
+        public override Task<bool> OnTransitionEffectExceptionAsync<TEvent>(
+            Stateflows.StateMachines.Context.Interfaces.ITransitionContext<TEvent> context, Exception exception)
+            => Task.FromResult(true);
+    }
+
+    private sealed class ReferenceStorage(BehaviorId observedId) : IStateflowsStorage
+    {
+        private readonly ConcurrentDictionary<BehaviorId, StateflowsContext> states = new();
+        public StateflowsContext? State => states.TryGetValue(observedId, out var state) ? state : null;
         public int Reads;
         public int Writes;
         public bool RejectReads;
         public void ResetCounts() => (Reads, Writes) = (0, 0);
         public Task<StateflowsContext> HydrateAsync(BehaviorId id)
         {
-            Reads++;
-            if (RejectReads) throw new InvalidOperationException("Expected hydration failure.");
-            return Task.FromResult(State ?? new StateflowsContext(id));
+            if (id == observedId)
+            {
+                Reads++;
+                if (RejectReads) throw new InvalidOperationException("Expected hydration failure.");
+            }
+            return Task.FromResult(states.TryGetValue(id, out var state) ? state : new StateflowsContext(id));
         }
         public Task DehydrateAsync(StateflowsContext context)
         {
-            Writes++;
-            State = context;
+            if (context.Id == observedId)
+                Writes++;
+            states[context.Id] = context;
             return Task.CompletedTask;
         }
         public Task<IEnumerable<StateflowsContext>> GetAllContextsAsync(IEnumerable<BehaviorClass> classes)

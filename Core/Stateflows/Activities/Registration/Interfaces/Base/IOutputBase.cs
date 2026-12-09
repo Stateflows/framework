@@ -11,12 +11,15 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
     public interface IOutputBase<out TReturn>
     {
         /// <summary>Adds a typed output pin, targeted with OutputPin&lt;TToken&gt; by default.</summary>
+        /// <typeparam name="TToken">Type of tokens carried by the configured pin or flow.</typeparam>
         /// <param name="name">Optional globally unique node name; defaults to OutputPin&lt;TToken&gt;.Name.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         TReturn AddOutputPin<TToken>(string? name = null);
 
         /// <summary>Adds an output pin for payload tokens with the specified names.</summary>
         /// <param name="tokenNames">Payload token names admitted by the pin.</param>
         /// <param name="pinName">Optional globally unique node name.</param>
+        /// <returns>The current builder for continued configuration.</returns>
         TReturn AddPayloadOutputPin(IReadOnlyList<string> tokenNames, string? pinName = null)
             => PayloadFlowScope.With(tokenNames, nameof(tokenNames), () => AddOutputPin<Payload>(pinName));
     }

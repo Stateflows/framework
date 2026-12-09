@@ -53,7 +53,7 @@ namespace Stateflows.StateMachines
         /// <summary>Registers dependency-injected global machine event middleware.</summary>
         /// <typeparam name="TInterceptor">The middleware implementation.</typeparam>
         void AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IStateMachineInterceptor;
+            where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor;
 
         /// <summary>Registers a factory for global failure acknowledgement, not execution recovery.</summary>
         /// <param name="exceptionHandlerFactory">Creates the failure handler.</param>

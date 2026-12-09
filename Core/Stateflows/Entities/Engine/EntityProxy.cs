@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Stateflows.Common.Utilities;
 using Stateflows.Entities.Attributes;
 using Stateflows.Entities.Models;
 
@@ -16,6 +17,7 @@ namespace Stateflows.Entities.Engine
         private Dictionary<string, object> values = null!;
         private Dictionary<string, FieldModel> fieldMap = null!;
         private TTemplate proxy = null!;
+        private bool readOnly;
 
         // Attribute lookups cached once per closed generic type at class-init time.
         private static readonly Dictionary<string, (PropertyInfo Property, bool IsField, bool IsProjection)> TemplateProperties =
@@ -28,7 +30,8 @@ namespace Stateflows.Entities.Engine
                     property => property.Name,
                     property => (
                         property,
-                        property.GetCustomAttribute<FieldAttribute>() != null,
+                        property.GetCustomAttribute<FieldAttribute>() != null || property.GetCustomAttribute<StructuredFieldAttribute>() != null ||
+                        property.GetCustomAttribute<CollectionFieldAttribute>() != null,
                         property.GetCustomAttribute<ProjectionAttribute>() != null
                     )
                 );
@@ -67,6 +70,10 @@ namespace Stateflows.Entities.Engine
                     var key = field.Name.GetFieldKey();
                     if (values.TryGetValue(key, out var stored))
                     {
+                        if (stored is EntityValueData nested)
+                            return EntityValue.Create(field.ValueType, nested, readOnly);
+                        if (stored is EntityValueProxy nestedProxy)
+                            return EntityValue.Create(field.ValueType, nestedProxy.Data, readOnly);
                         return ConvertValue(stored, field.ValueType);
                     }
 
@@ -81,14 +88,20 @@ namespace Stateflows.Entities.Engine
             if (method.Name.StartsWith("set_") && arguments.Length == 1)
             {
                 var propName = method.Name.Substring(4);
+                if (readOnly)
+                    throw new InvalidOperationException($"Cannot set field '{propName}' during a read-only entity operation.");
                 var property = GetFieldProperty(propName);
 
                 if (fieldMap.TryGetValue(propName, out var field))
                 {
+                    if (EntityFieldSchema.IsCollection(field.ValueType))
+                        throw new InvalidOperationException($"Field '{propName}' cannot be replaced.");
                     if (field.IsComputed)
                         throw new InvalidOperationException($"Cannot set value of computed field '{field.Name}'");
 
-                    values[field.Name.GetFieldKey()] = arguments[0];
+                    EntityValue.ValidateStoredValue(field.ValueType, arguments[0]);
+                    values[field.Name.GetFieldKey()] = arguments[0] is EntityValueProxy structured
+                        ? structured.Data : arguments[0]!;
 
                     return null;
                 }
@@ -115,7 +128,7 @@ namespace Stateflows.Entities.Engine
             );
         }
 
-        private static PropertyInfo GetFieldProperty(string propertyName)
+        private PropertyInfo GetFieldProperty(string propertyName)
         {
             if (!TemplateProperties.TryGetValue(propertyName, out var entry))
             {
@@ -124,7 +137,7 @@ namespace Stateflows.Entities.Engine
                 );
             }
 
-            if (!entry.IsField)
+            if (!entry.IsField && !fieldMap.ContainsKey(propertyName))
             {
                 if (entry.IsProjection)
                 {
@@ -174,7 +187,7 @@ namespace Stateflows.Entities.Engine
                 ? Activator.CreateInstance(type)
                 : null;
 
-        internal static (EntityProxy<TTemplate>, TTemplate) Create(Dictionary<string, object> values, EntityModel model)
+        internal static (EntityProxy<TTemplate>, TTemplate) Create(Dictionary<string, object> values, EntityModel model, bool readOnly = false)
         {
             if (!typeof(TTemplate).IsInterface)
                 throw new InvalidOperationException(
@@ -186,6 +199,7 @@ namespace Stateflows.Entities.Engine
             p.proxy = proxy;
             p.values = values;
             p.fieldMap = model.Fields;
+            p.readOnly = readOnly;
             return (p, proxy);
         }
     }

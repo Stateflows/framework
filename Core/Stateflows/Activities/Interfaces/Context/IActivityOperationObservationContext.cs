@@ -22,7 +22,7 @@ public interface IActivityOperationObservationContext : IActivityActionContext
     /// <summary>Gets the current delivery identifier, or null when no delivery is active.</summary>
     Guid? EventId { get; }
     /// <summary>Gets the current delivery headers, or null when no delivery is active.</summary>
-    IDictionary<string, EventHeader>? EventHeaders { get; }
+    IDictionary<string, object>? objects { get; }
 }
 
 /// <summary>An individual node or activity lifecycle action registration.</summary>

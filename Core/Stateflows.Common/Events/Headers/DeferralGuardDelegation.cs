@@ -1,7 +1,7 @@
 namespace Stateflows.Common
 {
     /// <summary>Delegates a deferred-event guard decision to a containing state vertex.</summary>
-    public sealed class DeferralGuardDelegation : EventHeader
+    public sealed class DeferralGuardDelegation
     {
         /// <summary>Gets or sets the identifier of the vertex that owns the deferred event.</summary>
         public string VertexIdentifier { get; set; }

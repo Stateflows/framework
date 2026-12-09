@@ -37,7 +37,7 @@ namespace StateMachine.IntegrationTests.Tests
                     .AddStateMachine("subscribee", b => b
                         .AddInitialState("state1", b => b
                             .AddInternalTransition<OtherEvent>(b => b
-                                .AddEffect(c => c.Behavior.Publish(new SomeNotification()))
+                                .AddEffect(c => c.Behavior.Publish(new SomeNotification(), _ => { }))
                             )
                             .AddTransition<SomeEvent>("state2")
                         )

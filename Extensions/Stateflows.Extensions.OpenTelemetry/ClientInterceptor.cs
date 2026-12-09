@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
@@ -16,11 +16,11 @@ namespace Stateflows.Extensions.OpenTelemetry
         /// <param name="headers">The event's mutable delivery headers.</param>
         /// <param name="next">The remaining interceptors and dispatch.</param>
         public async Task DispatchEventAsync<TEvent>(BehaviorId targetBehaviorId, TEvent @event,
-            IDictionary<string, EventHeader> headers, Func<Task> next)
+            IDictionary<string, object> headers, Func<Task> next)
         {
             if (Activity.Current != null)
             {
-                headers[nameof(ActivityHeader)] = new ActivityHeader { ActivityContext = Activity.Current.Context };
+                headers[EventHeaderNames.OpenTelemetryActivity] = new ActivityHeader { ActivityContext = Activity.Current.Context };
             }
 
             await next();

@@ -11,6 +11,7 @@ using Stateflows.Common.Interfaces;
 using Stateflows.Actions.Registration;
 using Stateflows.Common.Context;
 using Stateflows.Common.Engine;
+using Stateflows.Common.Subscription;
 
 namespace Stateflows.Actions.Engine
 {
@@ -36,38 +37,49 @@ namespace Stateflows.Actions.Engine
 
                 var stateflowsContext = await storage.HydrateAsync(id);
 
-                var key = stateflowsContext.Version != 0
-                    ? $"{id.Name}.{stateflowsContext.Version}"
+                if (!BehaviorVersionSelection.TrySelect(eventHolder.Headers, stateflowsContext.Version, out var selectedVersion))
+                    return EventStatus.Rejected;
+                var key = selectedVersion != 0
+                    ? $"{id.Name}.{selectedVersion}"
                     : $"{id.Name}.current";
 
                 if (!register.Actions.TryGetValue(key, out var action))
                 {
-                    return result;
+                    return eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion) ? EventStatus.Rejected : result;
                 }
 
                 await using var lockHandle = await (
-                    action.IsStateless
+                    action.IsStateless && !eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion)
                         ? stateflowsLock.AquireNoLockAsync(id)
                         : stateflowsLock.AquireLockAsync(id)
                 );
+                if (LegacyExecutionScope.Current is { } legacyScope)
+                    legacyScope.LockLost = lockHandle.LockLost;
 
                 return await ContextExecution.RunAsync(storage, id, exceptions, async execution =>
                 {
                     await using var serviceScope = new StateflowsServiceScope(provider.CreateAsyncScope());
                     var serviceProvider = serviceScope.ServiceProvider;
                     stateflowsContext = execution.Context;
-                    key = stateflowsContext.Version != 0
-                        ? $"{id.Name}.{stateflowsContext.Version}"
+                    if (!BehaviorVersionSelection.TrySelect(eventHolder.Headers, stateflowsContext.Version, out selectedVersion))
+                    {
+                        execution.Persist = false;
+                        return EventStatus.Rejected;
+                    }
+                    key = selectedVersion != 0
+                        ? $"{id.Name}.{selectedVersion}"
                         : $"{id.Name}.current";
                     if (!register.Actions.TryGetValue(key, out action))
                     {
-                        return EventStatus.Undelivered;
+                        execution.Persist = false;
+                        return eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion) ? EventStatus.Rejected : EventStatus.Undelivered;
                     }
                     execution.Persist = !action.IsStateless;
-                    var forcedReset = eventHolder.Headers.Values.Any(h => h is ForcedReset);
+                    var forcedReset = EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.ForcedReset);
                     if (forcedReset)
                     {
                         await valueStorage.ClearAsync(id);
+                        await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(stateflowsContext, serviceProvider);
                     }
 
                     stateflowsContext = action.IsStateless || forcedReset
@@ -82,7 +94,7 @@ namespace Stateflows.Actions.Engine
                         stateflowsContext.Status = BehaviorStatus.NotInitialized;
                     }
 
-                    var embedding = (BehaviorEmbedding?)eventHolder.Headers.Values.FirstOrDefault(h => h is BehaviorEmbedding);
+                    var embedding = EventHeaderValues.Get<BehaviorEmbedding>(eventHolder.Headers, EventHeaderNames.BehaviorEmbedding);
                     if (embedding != null)
                     {
                         stateflowsContext.ContextOwnerId = embedding.OwnerId;
@@ -97,9 +109,8 @@ namespace Stateflows.Actions.Engine
                     using var eventContext = new EventContext<TEvent>(stateflowsContext, executor, eventHolder, serviceProvider);
                     result = await inspector.ProcessEventAsync(eventContext, async () =>
                     {
-                        var noImplicitInitialization =
-                            eventHolder.PayloadType.GetCustomAttributes<NoImplicitInitializationAttribute>().Any() ||
-                            eventHolder.Headers.Values.Any(h => h is NoImplicitInitialization);
+                        var noImplicitInitialization = EventHeaderValues.IsEnabled(
+                            eventHolder.Headers, EventHeaderNames.NoImplicitInitialization);
 
                         if (stateflowsContext.Status is BehaviorStatus.NotInitialized or BehaviorStatus.Unknown && !noImplicitInitialization)
                         {
@@ -115,7 +126,9 @@ namespace Stateflows.Actions.Engine
                             stateflowsContext.Status == BehaviorStatus.Initialized ||
                             eventHolder is EventHolder<BehaviorInfoRequest> ||
                             eventHolder is EventHolder<Finalize> ||
-                            eventHolder is EventHolder<Reset>
+                            eventHolder is EventHolder<Reset> ||
+                            (action.IsStateless &&
+                                (eventHolder is EventHolder<Subscribe> || eventHolder is EventHolder<Unsubscribe>))
                         )
                         {
                             result = await ExecuteBehaviorAsync(eventHolder, result, executor);
@@ -130,7 +143,7 @@ namespace Stateflows.Actions.Engine
                     }
 
                     return result;
-                });
+                }, deduplicate: !action.IsStateless);
             }
             catch (Exception exception)
             {
@@ -145,7 +158,8 @@ namespace Stateflows.Actions.Engine
             {
                 if (Common.Context.Classes.BaseContext.Instances.TryGetValue(id, out var contextList))
                 {
-                    foreach (var context in contextList)
+                    var tenantAccessor = provider.GetRequiredService<ITenantAccessor>();
+                    foreach (var context in contextList.Where(context => context.BelongsTo(tenantAccessor)))
                     {
                         context.CancellationTokenSource.Cancel();
                     }

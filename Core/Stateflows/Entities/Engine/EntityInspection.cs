@@ -24,11 +24,11 @@ namespace Stateflows.Entities.Engine
 
         private readonly IEntityObserver[] observers;
 
-        private readonly IEntityInterceptor[] interceptors;
+        private readonly IBehaviorInterceptor[] interceptors;
 
         private readonly IEntityExceptionHandler[] exceptionHandlers;
 
-        private EntityInspection(EntityActionContext actionContext, IEntityObserver[] observers, IEntityInterceptor[] interceptors, IEntityExceptionHandler[] exceptionHandlers)
+        private EntityInspection(EntityActionContext actionContext, IEntityObserver[] observers, IBehaviorInterceptor[] interceptors, IEntityExceptionHandler[] exceptionHandlers)
         {
             this.actionContext = actionContext;
             this.observers = observers;
@@ -52,11 +52,12 @@ namespace Stateflows.Entities.Engine
             var serviceProvider = behaviorContext.ServiceProvider;
             var context = new EntityActionContext(behaviorContext);
 
-            var interceptors = new List<IEntityInterceptor>();
+            var interceptors = new List<IBehaviorInterceptor>();
             await ResolveAsync(register.GlobalInterceptorFactories, "global", "interceptor", interceptors,
                 factory => factory(serviceProvider, context), behaviorContext);
             await ResolveAsync(registration.InterceptorFactories, "entity", "interceptor", interceptors,
                 factory => factory(serviceProvider, context), behaviorContext);
+            CommonInterceptor.SetScopedInterceptors(behaviorContext.Context, interceptors.ToArray());
 
             var observers = new List<IEntityObserver>();
             await ResolveAsync(register.GlobalObserverFactories, "global", "observer", observers,
@@ -114,6 +115,27 @@ namespace Stateflows.Entities.Engine
             return Observe(
                 async () => { await next(); return true; },
                 (observer, inner) => observer.OnFieldSetAsync(context, () => inner()));
+        }
+
+        public Task FieldDeleteAsync<TTemplate>(TTemplate entity, string fieldName, Func<Task> next)
+        {
+            var context = new FieldDeleteObservationContext<TTemplate>(actionContext, entity, fieldName);
+            return Observe(async () => { await next(); return true; },
+                (observer, inner) => observer.OnFieldDeleteAsync(context, () => inner()));
+        }
+
+        public Task CollectionChangeAsync<TTemplate, TElement>(TTemplate entity, string fieldName,
+            CollectionChangeKind kind, TElement value, Func<Task> next)
+        {
+            var context = new CollectionChangeObservationContext<TTemplate, TElement>(actionContext, entity, fieldName, kind, value);
+            return Observe(async () => { await next(); return true; },
+                (observer, inner) => observer.OnCollectionChangeAsync(context, () => inner()));
+        }
+
+        public Task<TResult> QueryAsync<TTemplate, TQuery, TResult>(TTemplate entity, TQuery query, Func<Task<TResult>> next)
+        {
+            var context = new QueryObservationContext<TTemplate, TQuery>(actionContext, entity, query);
+            return Observe(next, (observer, inner) => observer.OnQueryAsync(context, inner));
         }
 
         /// <summary>Runs a mutation through registered observers (exactly-once continuation enforced).</summary>

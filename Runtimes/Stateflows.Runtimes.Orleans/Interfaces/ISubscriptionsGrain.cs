@@ -5,6 +5,9 @@ namespace Stateflows.Interfaces;
 [Alias("Stateflows.Interfaces.ISubscriptionsGrain")]
 internal interface ISubscriptionsGrain : IGrainWithStringKey, IRemindable
 {
+    [Alias("ProcessSystemEventAsync")]
+    Task<OrleansRequestResult> ProcessSystemEventAsync(OrleansEventHolder command);
+
     /// <summary>
     /// Stores retryable notifications and schedules deliveries. Non-retained notifications with zero TTL
     /// are delivered once without history or subscription retries.
@@ -22,6 +25,13 @@ internal interface ISubscriptionsGrain : IGrainWithStringKey, IRemindable
     Task AddSubscriptionAsync(OrleansBehaviorId behaviorId, string[] notificationNames, DateTime? replayNotificationsSince = null);
     [Alias("RemoveSubscriptionAsync")]
     Task RemoveSubscriptionAsync(OrleansBehaviorId behaviorId, string[]? notificationNames = null);
+
+    [Alias("AddTopicSubscriptionAsync")]
+    Task AddTopicSubscriptionAsync(OrleansBehaviorId behaviorId, string[] notificationNames, string topicPattern);
+    [Alias("AddTopicSubscriptionWithReplayAsync")]
+    Task AddTopicSubscriptionWithReplayAsync(OrleansBehaviorId behaviorId, string[] notificationNames, string topicPattern, DateTime? replayNotificationsSince);
+    [Alias("RemoveTopicSubscriptionAsync")]
+    Task RemoveTopicSubscriptionAsync(OrleansBehaviorId behaviorId, string[] notificationNames, string topicPattern);
     
     /// <summary>
     /// Registers observer for given notification names and returns replay (latest retained plus notifications since given moment),
@@ -30,6 +40,10 @@ internal interface ISubscriptionsGrain : IGrainWithStringKey, IRemindable
     /// </summary>
     [Alias("AddWatchWithRenewalAsync")]
     Task<OrleansEventHolder[]> AddWatchAsync(IBehaviorGrainObserver observer, string[] notificationNames, DateTime? replayNotificationsSince = null, bool renewal = false);
+    [Alias("AddTopicWatchAsync")]
+    Task AddTopicWatchAsync(IBehaviorGrainObserver observer, Guid watchId, string[] names, string[] patterns, DateTime? replayNotificationsSince = null);
+    [Alias("RemoveTopicWatchAsync")]
+    Task RemoveTopicWatchAsync(IBehaviorGrainObserver observer, Guid watchId);
     [Alias("RemoveWatchAsync")]
     Task RemoveWatchAsync(IBehaviorGrainObserver observer, string[]? notificationNames = null);
 

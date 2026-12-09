@@ -21,6 +21,7 @@ internal class EndpointConfigurationRule
     public BehaviorClass? BehaviorClass { get; init; }
     public Type? Event { get; init; }
     public string? EventName { get; init; }
+    public int[]? Versions { get; init; }
     public bool? IsDefaultInstance { get; init; } = null;
 
     public bool Disable { get; init; } = false;
@@ -31,10 +32,19 @@ internal class EndpointConfigurationRule
 internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
 {
     public readonly List<EndpointConfigurationRule> Rules = [];
+    private IEnumerable<EndpointConfigurationRule> VersionRules => Rules.Where(rule =>
+        rule.Versions == null ||
+        EndpointMappingScope.Current is { } scope && rule.Versions.Contains(scope.Version));
+
+    private static void RecordConfigurator(EndpointConfigurationRule rule)
+    {
+        if (rule.EndpointConfigurator != null && EndpointMappingScope.Current is { } scope)
+            scope.Configurators.Add(rule.EndpointConfigurator);
+    }
 
     public override bool BeforeEventEndpointDefinition<TEvent>(BehaviorClass behaviorClass, bool isDefaultInstance, ref string method, ref string route)
     {
-        foreach (var rule in Rules.Where(rule => rule.Kind is EndpointKind.Event or EndpointKind.All))
+        foreach (var rule in VersionRules.Where(rule => rule.Kind is EndpointKind.Event or EndpointKind.All))
         {
             if (rule.BehaviorType == null || rule.BehaviorType == behaviorClass.Type)
             {
@@ -50,6 +60,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
                             }
 
                             route = rule.RouteUpdater?.Invoke(route) ?? route;
+                            RecordConfigurator(rule);
                         }
                     }
                 }
@@ -62,7 +73,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
     public override void AfterEventEndpointDefinition<TEvent>(BehaviorClass behaviorClass, bool isDefaultInstance, string method, string route,
         IEndpointConventionBuilder routeHandlerBuilder)
     {
-        foreach (var rule in Rules.Where(rule => rule.Kind is EndpointKind.Event or EndpointKind.All))
+        foreach (var rule in VersionRules.Where(rule => rule.Kind is EndpointKind.Event or EndpointKind.All))
         {
             if (rule.BehaviorType == null || rule.BehaviorType == behaviorClass.Type)
             {
@@ -85,7 +96,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
            (rule.EventName == null || rule.EventName == eventName);
 
     private IEnumerable<EndpointConfigurationRule> GetPayloadRules(BehaviorClass behaviorClass, PayloadDefinition eventDefinition, bool isDefaultInstance)
-        => Rules.Where(rule =>
+        => VersionRules.Where(rule =>
             rule.Kind is EndpointKind.Event or EndpointKind.All &&
             (rule.BehaviorType == null || rule.BehaviorType == behaviorClass.Type) &&
             (rule.BehaviorClass == null || rule.BehaviorClass == behaviorClass) &&
@@ -104,6 +115,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
             }
 
             route = rule.RouteUpdater?.Invoke(route) ?? route;
+            RecordConfigurator(rule);
         }
 
         return true;
@@ -120,7 +132,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
 
     public override bool BeforeGetClassesEndpointDefinition(string behaviorType, ref string method, ref string route)
     {
-        foreach (var rule in Rules.Where(rule =>
+        foreach (var rule in VersionRules.Where(rule =>
                 rule.Kind is EndpointKind.GetBehaviorClasses or EndpointKind.All &&
                 (
                     rule.BehaviorType == behaviorType ||
@@ -142,7 +154,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
 
     public override void AfterGetClassesEndpointDefinition(string behaviorType, string method, string route, IEndpointConventionBuilder routeHandlerBuilder)
     {
-        foreach (var rule in Rules.Where(rule =>
+        foreach (var rule in VersionRules.Where(rule =>
                 rule.Kind is EndpointKind.GetBehaviorClasses or EndpointKind.All &&
                 (
                     rule.BehaviorType == behaviorType ||
@@ -157,7 +169,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
 
     public override bool BeforeGetAllClassesEndpointDefinition(ref string method, ref string route)
     {
-        foreach (var rule in Rules.Where(rule => rule.Kind is EndpointKind.GetAllBehaviorClasses or EndpointKind.All && rule.BehaviorType == null && rule.BehaviorClass == null))
+        foreach (var rule in VersionRules.Where(rule => rule.Kind is EndpointKind.GetAllBehaviorClasses or EndpointKind.All && rule.BehaviorType == null && rule.BehaviorClass == null))
         {
             if (rule.Disable)
             {
@@ -172,7 +184,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
 
     public override void AfterGetAllClassesEndpointDefinition(string method, string route, IEndpointConventionBuilder routeHandlerBuilder)
     {
-        foreach (var rule in Rules.Where(rule => rule.Kind is EndpointKind.GetAllBehaviorClasses or EndpointKind.All && rule.BehaviorType == null && rule.BehaviorClass == null))
+        foreach (var rule in VersionRules.Where(rule => rule.Kind is EndpointKind.GetAllBehaviorClasses or EndpointKind.All && rule.BehaviorType == null && rule.BehaviorClass == null))
         {
             rule.EndpointConfigurator?.Invoke(routeHandlerBuilder);
         }
@@ -180,7 +192,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
 
     public override bool BeforeGetInstancesEndpointDefinition(BehaviorClass behaviorClass, ref string method, ref string route)
     {
-        foreach (var rule in Rules.Where(rule =>
+        foreach (var rule in VersionRules.Where(rule =>
                      rule.Kind is EndpointKind.GetInstances or EndpointKind.All &&
                      (
                          (rule.BehaviorType == null && rule.BehaviorClass == behaviorClass) ||
@@ -196,6 +208,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
             }
 
             route = rule.RouteUpdater?.Invoke(route) ?? route;
+            RecordConfigurator(rule);
         }
 
         return true;
@@ -203,7 +216,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
 
     public override void AfterGetInstancesEndpointDefinition(BehaviorClass behaviorClass, string method, string route, IEndpointConventionBuilder routeHandlerBuilder)
     {
-        foreach (var rule in Rules.Where(rule =>
+        foreach (var rule in VersionRules.Where(rule =>
                      rule.Kind is EndpointKind.GetInstances or EndpointKind.All &&
                      (
                          (rule.BehaviorType == null && rule.BehaviorClass == behaviorClass) ||
@@ -219,7 +232,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
 
     public override bool BeforeGetInstancesEndpointDefinition(string behaviorType, ref string method, ref string route)
     {
-        foreach (var rule in Rules.Where(rule =>
+        foreach (var rule in VersionRules.Where(rule =>
                 rule.Kind is EndpointKind.GetInstances or EndpointKind.All &&
                 (
                     rule.BehaviorType == behaviorType ||
@@ -242,7 +255,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
     public override void AfterGetInstancesEndpointDefinition(string behaviorType, string method, string route,
         IEndpointConventionBuilder routeHandlerBuilder)
     {
-        foreach (var rule in Rules.Where(rule =>
+        foreach (var rule in VersionRules.Where(rule =>
                 rule.Kind is EndpointKind.GetInstances or EndpointKind.All &&
                 (
                     rule.BehaviorType == behaviorType ||
@@ -257,7 +270,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
 
     public override bool BeforeGetAllInstancesEndpointDefinition(ref string method, ref string route)
     {
-        foreach (var rule in Rules.Where(rule => rule.Kind is EndpointKind.GetAllInstances or EndpointKind.All && rule.BehaviorType == null && rule.BehaviorClass == null))
+        foreach (var rule in VersionRules.Where(rule => rule.Kind is EndpointKind.GetAllInstances or EndpointKind.All && rule.BehaviorType == null && rule.BehaviorClass == null))
         {
             if (rule.Disable)
             {
@@ -273,7 +286,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
     public override void AfterGetAllInstancesEndpointDefinition(string method, string route,
         IEndpointConventionBuilder routeHandlerBuilder)
     {
-        foreach (var rule in Rules.Where(rule => rule.Kind is EndpointKind.GetAllInstances or EndpointKind.All && rule.BehaviorType == null && rule.BehaviorClass == null))
+        foreach (var rule in VersionRules.Where(rule => rule.Kind is EndpointKind.GetAllInstances or EndpointKind.All && rule.BehaviorType == null && rule.BehaviorClass == null))
         {
             rule.EndpointConfigurator?.Invoke(routeHandlerBuilder);
         }
@@ -281,7 +294,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
 
     public override bool BeforeCustomEndpointDefinition(BehaviorClass behaviorClass, bool isDefaultInstance, ref string[] methods, ref string route)
     {
-        foreach (var rule in Rules.Where(rule => rule.Kind is EndpointKind.Custom or EndpointKind.All))
+        foreach (var rule in VersionRules.Where(rule => rule.Kind is EndpointKind.Custom or EndpointKind.All))
         {
             if (rule.BehaviorType == null || rule.BehaviorType == behaviorClass.Type)
             {
@@ -295,6 +308,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
                         }
 
                         route = rule.RouteUpdater?.Invoke(route) ?? route;
+                        RecordConfigurator(rule);
                     }
                 }
             }
@@ -306,7 +320,7 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
     public override void AfterCustomEndpointDefinition(BehaviorClass behaviorClass, bool isDefaultInstance, string[] methods, string route,
         IEndpointConventionBuilder routeHandlerBuilder)
     {
-        foreach (var rule in Rules.Where(rule => rule.Kind is EndpointKind.Custom or EndpointKind.All))
+        foreach (var rule in VersionRules.Where(rule => rule.Kind is EndpointKind.Custom or EndpointKind.All))
         {
             if (rule.BehaviorType == null || rule.BehaviorType == behaviorClass.Type)
             {
@@ -325,6 +339,9 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
         => behaviorClasses.Where(c =>
             !Rules.Any(rule =>
                 rule.Disable &&
+                rule.Versions == null &&
+                rule.IsDefaultInstance == null &&
+                rule.Event == null && rule.EventName == null &&
                 rule.Kind is EndpointKind.All &&
                 (
                     rule.BehaviorClass == c ||
@@ -332,4 +349,12 @@ internal class ConfigurationInterceptor : EndpointDefinitionInterceptor
                 )
             )
         ).ToArray();
+
+    internal IEnumerable<int> FilterBehaviorVersions(BehaviorClass behaviorClass, IEnumerable<int> versions)
+        => versions.Where(version => !Rules.Any(rule =>
+            rule.Disable && rule.Kind == EndpointKind.All && rule.IsDefaultInstance == null &&
+            rule.Event == null && rule.EventName == null &&
+            (rule.BehaviorClass == null || rule.BehaviorClass == behaviorClass) &&
+            (rule.BehaviorType == null || rule.BehaviorType == behaviorClass.Type) &&
+            (rule.Versions == null || rule.Versions.Contains(version))));
 }

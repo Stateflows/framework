@@ -27,6 +27,14 @@ internal partial class Graph
         {
             var parentId = node.Parent is Graph ? null : node.Parent?.DefinitionIdentifier;
             await visitor.NodeAddedAsync(node.DefinitionIdentifier, Name, Version, node.Name, node.Type, parentId);
+            if (node.Type == NodeType.CallBehaviorAction)
+            {
+                await visitor.EmbeddedBehaviorAddedAsync(node.EmbeddingIdentifier, Name, Version,
+                    node.DefinitionIdentifier, node.EmbeddedBehaviorClass.Value, node.RegisteredForEmbedding);
+                if (node.EmbeddedBehaviorImplementationType != null)
+                    await DispatchAsync(visitor, nameof(IActivityVisitor.EmbeddedBehaviorTypeAddedAsync),
+                        [node.EmbeddedBehaviorImplementationType], node.EmbeddingIdentifier, Name, Version);
+            }
             var eventMethod = node.Type switch
             {
                 NodeType.AcceptEventAction or NodeType.TimeEventAction => nameof(IActivityVisitor.AcceptEventNodeAddedAsync),
@@ -56,6 +64,8 @@ internal partial class Graph
             {
                 await DispatchAsync(visitor, node.Type == NodeType.InputPin ? nameof(IActivityVisitor.InputPinAddedAsync) : nameof(IActivityVisitor.OutputPinAddedAsync),
                     [node.PinTokenType], node.DefinitionIdentifier, Name, Version, node.Parent is Graph ? null : node.Parent?.DefinitionIdentifier);
+                if (node.Type == NodeType.OutputPin)
+                    await visitor.OutputPinConfigurationAddedAsync(node.DefinitionIdentifier, Name, Version, node.StreamingOutput);
                 if (node.PinTokenNames != null)
                     await visitor.TokenNamesDeclaredAsync(node.DefinitionIdentifier, Name, Version,
                         node.Type == NodeType.InputPin ? TokenNamesDeclarationKind.InputPin : TokenNamesDeclarationKind.OutputPin,

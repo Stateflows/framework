@@ -1,15 +1,16 @@
-using System;
+﻿using System;
 using System.Threading.Tasks;
 using System.Linq;
 using System.Reflection;
 using Stateflows.Common;
+using Stateflows.Common.Engine;
 using Stateflows.Activities.Context.Interfaces;
 
 namespace Stateflows.Activities.Engine;
 
 internal class Behaviors : ActivityPlugin
 {
-    public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+    public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
     {
         var status = EventStatus.Failed;
         try
@@ -23,13 +24,14 @@ internal class Behaviors : ActivityPlugin
                 if (status == EventStatus.NotConsumed)
                 {
                     var headers = context.Headers
-                        .Where(p => p.Value is not BehaviorEmbedding)
+                        .Where(p => p.Key != EventHeaderNames.BehaviorEmbedding)
                         .ToDictionary();
 
-                    var noBubblingAttribute = context.Event.GetType().GetCustomAttribute<NoBubblingAttribute>();
-                    if (!headers.Values.Any(h => h is NoBubbling) && noBubblingAttribute == null)
+                    if (!EventHeaderValues.IsEnabled(headers, EventHeaderNames.NoBubbling))
                     {
-                        headers[nameof(NoForwarding)] = new NoForwarding();
+                        headers[EventHeaderNames.NoForwarding] = true;
+                        if (LegacyExecutionScope.Current != null)
+                            headers[EventHeaderNames.EventId] = Guid.NewGuid();
 
                         if (context.TryGetParentBehaviorContext(out var parentBehaviorContext))
                         {

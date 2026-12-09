@@ -72,6 +72,22 @@ public sealed class SqlServerDistributedLockGate
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    [Timeout(60_000)]
+    public async Task DirectProviderDisposesMonitoredHandlesPromptly(bool multiplexing, bool monitor)
+    {
+        for (var index = 0; index < 100; index++)
+        {
+            var handle = await CreateSqlLock(Id.ToString(), multiplexing).AcquireAsync(LockTimeout);
+            if (monitor)
+                _ = handle.HandleLostToken;
+            await handle.DisposeAsync().AsTask().WaitAsync(LockTimeout);
+        }
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     [Timeout(60_000)]

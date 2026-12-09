@@ -37,7 +37,7 @@ internal sealed class BehaviorObservation : IBehaviorDispatchObserver
         var previous = Current.Value;
         var previousOperation = ParentOperation.Value;
         var previousDispatch = SynchronousDispatch.Value;
-        var frame = new Frame(id, services.GetServices<IBehaviorObserver>().ToArray());
+        var frame = new Frame(id, id.Type == BehaviorType.System ? [] : services.GetServices<IBehaviorObserver>().ToArray());
         Current.Value = frame;
         ParentOperation.Value = null;
         SynchronousDispatch.Value = null;
@@ -57,7 +57,7 @@ internal sealed class BehaviorObservation : IBehaviorDispatchObserver
     public Task<SendResult> SendAsync(BehaviorId target, EventHolder envelope, Func<Task<SendResult>> next)
     {
         var frame = Active;
-        if (frame == null || SynchronousDispatch.Value is { Active: true }) return next();
+        if (target.Type == BehaviorType.System || frame == null || SynchronousDispatch.Value is { Active: true }) return next();
         var context = new BehaviorCallContext(frame.Source, target, envelope, CurrentOperationId);
         return ObserverPipeline.RunAsync(frame.Observers, next, (observer, inner) => observer.OnSendAsync(context, inner));
     }
@@ -65,7 +65,7 @@ internal sealed class BehaviorObservation : IBehaviorDispatchObserver
     public Task<RequestResult<TResponse>> RequestAsync<TResponse>(BehaviorId target, EventHolder envelope, Func<Task<RequestResult<TResponse>>> next)
     {
         var frame = Active;
-        if (frame == null) return next();
+        if (target.Type == BehaviorType.System || frame == null) return next();
         var context = new BehaviorCallContext(frame.Source, target, envelope, CurrentOperationId);
         return ObserverPipeline.RunAsync(frame.Observers, next, (observer, inner) => observer.OnRequestAsync(context, inner));
     }
@@ -93,7 +93,7 @@ internal sealed class BehaviorObservation : IBehaviorDispatchObserver
     public static void Dispatch(BehaviorId target, EventHolder envelope, System.Action<BehaviorCallContext> next)
     {
         var frame = Active;
-        if (frame == null)
+        if (target.Type == BehaviorType.System || frame == null)
         {
             next(new BehaviorCallContext(default, target, envelope, null));
             return;

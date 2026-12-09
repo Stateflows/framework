@@ -23,6 +23,32 @@ internal class MinimalAPIsBuilder(IServiceProvider serviceProvider) :
     public string? CurrentEventName = null;
     public EndpointKind CurrentKind = EndpointKind.All;
     public bool? CurrentIsDefaultInstance = null;
+    public int[]? CurrentVersions = null;
+
+    public IBehaviorClassEndpointsConfiguration ConfigureVersions(int[] versions,
+        Action<IBehaviorClassEndpointsConfiguration> configureVersionsAction)
+    {
+        ArgumentNullException.ThrowIfNull(versions);
+        ArgumentNullException.ThrowIfNull(configureVersionsAction);
+        if (versions.Length == 0 || versions.Any(version => version <= 0))
+            throw new ArgumentException("Select at least one positive behavior definition version.", nameof(versions));
+
+        var previous = (CurrentKind, CurrentType, CurrentClass, CurrentEvent, CurrentEventName, CurrentIsDefaultInstance, CurrentVersions);
+        CurrentVersions = CurrentVersions == null
+            ? versions.Distinct().ToArray()
+            : CurrentVersions.Intersect(versions).ToArray();
+        try
+        {
+            configureVersionsAction(this);
+        }
+        finally
+        {
+            (CurrentKind, CurrentType, CurrentClass, CurrentEvent, CurrentEventName, CurrentIsDefaultInstance, CurrentVersions) = previous;
+        }
+        return this;
+    }
+
+    internal string ApiRoutePrefix { get; private set; } = "stateflows";
 
     private ConfigurationInterceptor Interceptor
     {
@@ -58,7 +84,8 @@ internal class MinimalAPIsBuilder(IServiceProvider serviceProvider) :
 
     public IMinimalAPIsBuilder SetApiRoutePrefix(string apiRoutePrefix)
     {
-        DependencyInjection.ApiRoutePrefix = apiRoutePrefix;
+        ArgumentNullException.ThrowIfNull(apiRoutePrefix);
+        ApiRoutePrefix = apiRoutePrefix.Trim('/');
         return this;
     }
 
@@ -165,6 +192,7 @@ internal class MinimalAPIsBuilder(IServiceProvider serviceProvider) :
                 BehaviorClass = CurrentClass,
                 Event = CurrentEvent,
                 EventName = CurrentEventName,
+                Versions = CurrentVersions?.ToArray(),
                 Disable = true,
                 IsDefaultInstance = CurrentIsDefaultInstance,
             }
@@ -181,6 +209,7 @@ internal class MinimalAPIsBuilder(IServiceProvider serviceProvider) :
                 BehaviorClass = CurrentClass,
                 Event = CurrentEvent,
                 EventName = CurrentEventName,
+                Versions = CurrentVersions?.ToArray(),
                 RouteUpdater = routeUpdater,
                 IsDefaultInstance = CurrentIsDefaultInstance,
             }
@@ -199,6 +228,7 @@ internal class MinimalAPIsBuilder(IServiceProvider serviceProvider) :
                 BehaviorClass = CurrentClass,
                 Event = CurrentEvent,
                 EventName = CurrentEventName,
+                Versions = CurrentVersions?.ToArray(),
                 EndpointConfigurator = routeHandlerBuilderAction,
                 IsDefaultInstance = CurrentIsDefaultInstance,
             }
@@ -545,7 +575,10 @@ internal class MinimalAPIsBuilder(IServiceProvider serviceProvider) :
     }
 
     IBehaviorInstanceEndpointsConfiguration IBehaviorInstanceEndpointsConfiguration.ConfigureAllEndpoints(Action<IEndpointConfiguration> configureEndpointAction)
-        => ConfigureAllEndpoints(configureEndpointAction);
+    {
+        ((IBehaviorClassEndpointsConfiguration)this).ConfigureAllEndpoints(configureEndpointAction);
+        return this;
+    }
 
     IBehaviorInstanceEndpointsConfiguration IBehaviorInstanceEndpointsConfiguration.ConfigureCustomEndpoints(Action<IEndpointConfiguration> configureEndpointAction)
         => ConfigureCustomEndpoints(configureEndpointAction);

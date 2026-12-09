@@ -206,11 +206,11 @@ public sealed partial class BehaviorNotificationTests
         void Add(AddCounter mutation) => Count += mutation.Amount;
     }
 
-    private sealed class EntityHookProbe : IEntityObserver, IEntityInterceptor
+    private sealed class EntityHookProbe : global::Stateflows.Common.Classes.BehaviorInterceptor, IEntityObserver
     {
         public ConcurrentQueue<string> Operations { get; } = new();
 
-        public async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+        public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
             await Task.Yield();
             return context.Event is BlockCounter ? EventStatus.Rejected : await next();

@@ -7,7 +7,7 @@ using Stateflows.StateMachines.Context.Interfaces;
 
 namespace Stateflows.StateMachines.Context.Classes
 {
-    internal class EventContext<TEvent> : BaseContext, IEventContext<TEvent>, IRootContext
+    internal class EventContext<TEvent> : BaseContext, IEventContext<TEvent>, Common.Context.Interfaces.IEventContext<TEvent>, IRootContext
     {
         public EventContext(RootContext context) : base(context)
         {
@@ -42,9 +42,9 @@ namespace Stateflows.StateMachines.Context.Classes
 
         public Guid EventId => Context.EventHolder.Id;
 
-        public override Dictionary<string, EventHeader> Headers => Context.EventHolder.Headers;
+        public override Dictionary<string, object> Headers => Context.EventHolder.Headers;
         
-        IDictionary<string, EventHeader> IEventContext<TEvent>.EventHeaders => Context.EventHolder.Headers;
+        IDictionary<string, object> IEventContext<TEvent>.objects => Context.EventHolder.Headers;
 
         public IReadOnlyTree<IStateContext> CurrentStates => StateMachine.CurrentStates;
         public bool TryGetStateContext(string stateName, out IStateContext stateContext)

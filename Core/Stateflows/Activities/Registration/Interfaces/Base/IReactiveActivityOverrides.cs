@@ -82,12 +82,26 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
             => UseParallelActivity<TParallelizationToken>(ActivityNode<TParallelActivity>.Name, buildAction);
 
         /// <summary>Overrides a parallel activity for payload tokens with the specified names.</summary>
+        /// <param name="parallelizationTokenNames">Nonempty set of payload token names identifying work items. Names
+        /// must be distinct and cannot be null, empty, or whitespace.</param>
+        /// <param name="actionNodeName">Registered name of this node in the containing activity scope.</param>
+        /// <param name="buildAction">Callback reconfiguring the inherited nested activity graph; it does not add a new
+        /// node.</param>
+        /// <returns>The current builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.-Behaviors#definition-reuse-and-versions" />
         public TReturn UsePayloadParallelActivity(IReadOnlyList<string> parallelizationTokenNames, string actionNodeName,
             OverridenParallelActivityBuildAction buildAction)
             => PayloadFlowScope.With(parallelizationTokenNames, nameof(parallelizationTokenNames),
                 () => UseParallelActivity<Payload>(actionNodeName, buildAction));
 
-        /// <summary>Overrides the default-named parallel activity for payload tokens with the specified names.</summary>
+        /// <summary>Overrides the default-named parallel activity for payload tokens with the specified
+        /// names.</summary>
+        /// <param name="parallelizationTokenNames">Nonempty set of payload token names identifying work items. Names
+        /// must be distinct and cannot be null, empty, or whitespace.</param>
+        /// <param name="buildAction">Callback reconfiguring the inherited nested activity graph; it does not add a new
+        /// node.</param>
+        /// <returns>The current builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.-Behaviors#definition-reuse-and-versions" />
         public TReturn UsePayloadParallelActivity(IReadOnlyList<string> parallelizationTokenNames,
             OverridenParallelActivityBuildAction buildAction)
             => UsePayloadParallelActivity(parallelizationTokenNames, ParallelActivityNode.GetName(parallelizationTokenNames), buildAction);
@@ -130,12 +144,26 @@ namespace Stateflows.Activities.Registration.Interfaces.Base
             => UseIterativeActivity<TIterationToken>(ActivityNode<TIterativeActivity>.Name, buildAction);
 
         /// <summary>Overrides an iterative activity for payload tokens with the specified names.</summary>
+        /// <param name="iterationTokenNames">Nonempty set of payload token names identifying work items. Names must be
+        /// distinct and cannot be null, empty, or whitespace.</param>
+        /// <param name="actionNodeName">Registered name of this node in the containing activity scope.</param>
+        /// <param name="buildAction">Callback reconfiguring the inherited nested activity graph; it does not add a new
+        /// node.</param>
+        /// <returns>The current builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.-Behaviors#definition-reuse-and-versions" />
         public TReturn UsePayloadIterativeActivity(IReadOnlyList<string> iterationTokenNames, string actionNodeName,
             OverridenIterativeActivityBuildAction buildAction)
             => PayloadFlowScope.With(iterationTokenNames, nameof(iterationTokenNames),
                 () => UseIterativeActivity<Payload>(actionNodeName, buildAction));
 
-        /// <summary>Overrides the default-named iterative activity for payload tokens with the specified names.</summary>
+        /// <summary>Overrides the default-named iterative activity for payload tokens with the specified
+        /// names.</summary>
+        /// <param name="iterationTokenNames">Nonempty set of payload token names identifying work items. Names must be
+        /// distinct and cannot be null, empty, or whitespace.</param>
+        /// <param name="buildAction">Callback reconfiguring the inherited nested activity graph; it does not add a new
+        /// node.</param>
+        /// <returns>The current builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.-Behaviors#definition-reuse-and-versions" />
         public TReturn UsePayloadIterativeActivity(IReadOnlyList<string> iterationTokenNames,
             OverridenIterativeActivityBuildAction buildAction)
             => UsePayloadIterativeActivity(iterationTokenNames, IterativeActivityNode.GetName(iterationTokenNames), buildAction);

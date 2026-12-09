@@ -23,7 +23,7 @@ public interface IActionObservability<out TReturn>
     /// <typeparam name="TInterceptor">The interceptor type.</typeparam>
     /// <returns>The current builder.</returns>
     TReturn AddInterceptor<TInterceptor>()
-        where TInterceptor : class, IActionInterceptor;
+        where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor;
 
     /// <summary>Adds an observer using a synchronous factory.</summary>
     /// <param name="observerFactory">Factory that creates an observer from the current service provider.</param>

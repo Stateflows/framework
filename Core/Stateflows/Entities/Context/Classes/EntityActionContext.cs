@@ -42,7 +42,7 @@ namespace Stateflows.Entities.Context.Classes
 
         public Guid? ExecutionTriggerId => BehaviorContext.Context.ExecutionTriggerHolder?.Id;
 
-        public IDictionary<string, EventHeader>? Headers
+        public IDictionary<string, object>? Headers
             => BehaviorContext.Context.ExecutionTriggerHolder?.Headers;
 
         public CancellationToken CancellationToken => BehaviorContext.CancellationToken;

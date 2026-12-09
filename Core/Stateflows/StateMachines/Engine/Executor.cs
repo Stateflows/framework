@@ -467,21 +467,20 @@ namespace Stateflows.StateMachines.Engine
                     if (
                         (vertex.BehaviorEventTypes.Contains(eventHolder.PayloadType) ||
                          vertex.BehaviorPayloads.Contains(eventHolder.Name)) &&
-                        !eventHolder.Headers.Values.Any(h => h is NoForwarding) &&
-                        !eventHolder.PayloadType.GetCustomAttributes<NoForwardingAttribute>().Any()
+                        !EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.NoForwarding)
                     )
                     {
                         var locator = ServiceProvider.GetRequiredService<IBehaviorLocator>();
                         var behaviorId = vertex.GetBehaviorId(Context.Id);
                         {
                             var headers = eventHolder.Headers.ToDictionary();
-                            headers[nameof(BehaviorEmbedding)] = new BehaviorEmbedding
+                            headers[EventHeaderNames.BehaviorEmbedding] = new BehaviorEmbedding
                             {
                                 OwnerId = Context.Context.ContextOwnerId ?? Context.Context.Id,
                                 ParentId = Context.Context.Id,
                             };
                             var delivery = eventHolder.Payload.ToTypedEventHolder();
-                            delivery.Id = eventHolder.Id;
+                            delivery.Headers[EventHeaderNames.EventId] = eventHolder.Id;
                             delivery.Headers = headers;
                             await Inspector.OnHostedBehaviorEventForwardAsync(
                                 new HostedBehaviorObservationContext(Context, vertex, behaviorId, delivery), () =>
@@ -590,8 +589,8 @@ namespace Stateflows.StateMachines.Engine
                 return EventStatus.Deferred;
             }
             
-            var guardDelegations = Context.EventHolder.Headers.Values.OfType<TransitionGuardDelegation>();
-            if (guardDelegations.Any())
+            if (EventHeaderValues.Get<TransitionGuardDelegation>(
+                    Context.EventHolder.Headers, EventHeaderNames.TransitionGuardDelegation) != null)
             {
                 return EventStatus.Forwarded;
             }

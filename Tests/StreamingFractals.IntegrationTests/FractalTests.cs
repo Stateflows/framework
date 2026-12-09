@@ -105,7 +105,7 @@ public sealed class FractalTests
         using var contract = await http.GetFromJsonAsync<JsonDocument>("/api/fractal", timeout.Token);
         Assert.IsNotNull(contract);
         var eventName = contract.RootElement.GetProperty("outputEvent").GetString();
-        using var sse = await http.GetAsync($"{route}/output/tileResult?stream=true",
+        using var sse = await http.GetAsync($"{route}/notifications?names={Uri.EscapeDataString(eventName!)}&stream=true",
             HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         sse.EnsureSuccessStatusCode();
         Assert.AreEqual("text/event-stream", sse.Content.Headers.ContentType?.MediaType);

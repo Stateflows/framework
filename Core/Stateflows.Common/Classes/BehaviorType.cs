@@ -11,5 +11,7 @@
         public const string Entity = nameof(Entity);
         /// <summary>Behavior kind for a state machine.</summary>
         public const string StateMachine = nameof(StateMachine);
+        /// <summary>Behavior kind for internal framework services.</summary>
+        public const string System = nameof(System);
     }
 }

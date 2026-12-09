@@ -16,6 +16,6 @@ internal sealed class DeferralObservationContext(
     public object Event => candidate.BoxedPayload;
     public string EventName => candidate.Name;
     public Guid EventId => candidate.Id;
-    public IDictionary<string, EventHeader> EventHeaders => candidate.Headers;
+    public IDictionary<string, object> objects => candidate.Headers;
     public bool IsReevaluation => isReevaluation;
 }

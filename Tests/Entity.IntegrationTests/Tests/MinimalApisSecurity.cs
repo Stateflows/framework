@@ -16,6 +16,7 @@ using Microsoft.Extensions.Options;
 using Stateflows.Entities.Attributes;
 using Stateflows.Entities.Enums;
 using Stateflows.Extensions.MinimalAPIs;
+using Stateflows.Extensions.MinimalAPIs.Attributes;
 
 namespace Entity.IntegrationTests.Tests;
 
@@ -126,6 +127,7 @@ public interface IAccessorAuthorizationTemplate : IAccessorAuthorizationBase
 }
 
 public record MethodMutation(int Amount);
+public record SecuredQuery(int Offset) : IQuery<int>;
 public record MethodPolicyMutation(int Amount);
 public record MethodSchemeMutation(int Amount);
 public class MethodProjection
@@ -140,6 +142,9 @@ public interface IMethodAuthorizationBase
 
     [Mutation, Authorize]
     void Increment(MethodMutation mutation) { Count += mutation.Amount; }
+
+    [Query, Authorize]
+    int Read(SecuredQuery query) => Count + query.Offset;
 
     [Projection(PublishScope.Self)]
     MethodProjection View
@@ -166,6 +171,39 @@ public interface IMethodAuthorizationTemplate : IMethodAuthorizationBase
         [Authorize(Policy = "writer")]
         get => new() { Count = Count };
     }
+}
+
+public interface INestedSecureFields
+{
+    [Field(FieldAccess.Get | FieldAccess.Set | FieldAccess.Delete)]
+    string? Secret
+    {
+        [Authorize(Policy = "writer")] get;
+        [Authorize(Policy = "writer")] set;
+    }
+
+    [Field(FieldAccess.Get | FieldAccess.Set)] int Number { get; set; }
+    [Field(FieldAccess.Get | FieldAccess.Set)] string Open { get; set; }
+    [Field(FieldAccess.Get), NoApiMapping] string Hidden { get; set; }
+}
+
+public interface IWritableSecureFields
+{
+    [Field(FieldAccess.Get | FieldAccess.Set)]
+    string Name { get; [Authorize(Policy = "writer")] set; }
+}
+
+public interface INestedSecurityTemplate
+{
+    [StructuredField(FieldAccess.Get | FieldAccess.Set)]
+    INestedSecureFields Protected { [Authorize] get; set; }
+    [StructuredField]
+    INestedSecureFields Excluded { [NoApiMapping] get; }
+    [CollectionField(CollectionFieldAccess.Get | CollectionFieldAccess.Insert | CollectionFieldAccess.Update)]
+    IDictionary<string, INestedSecureFields> Entries { [Authorize] get; }
+    [StructuredField(FieldAccess.Get | FieldAccess.Set)] IWritableSecureFields Writable { get; set; }
+    [CollectionField(CollectionFieldAccess.Get | CollectionFieldAccess.Insert)]
+    IList<IWritableSecureFields> WritableItems { get; }
 }
 
 [TestClass]
@@ -205,6 +243,10 @@ public class MinimalApisSecurity
             .AddEntity<IAccessorAuthorizationTemplate>("securedAccessors")
             .AddEntity<IMethodAuthorizationTemplate>("methods")
             .AddEntity<IMethodAuthorizationTemplate>("securedMethods")
+            .AddEntity<INestedSecurityTemplate>("nestedSecurity")
+            .AddEntity<INestedSecurityTemplate>("nestedConfigured")
+            .AddEntity<INestedSecurityTemplate>("nestedDisabled")
+            .AddEntity<INestedSecurityTemplate>("nestedMoved")
             .AddEntity<ISecurityApiTemplate>("securedRoutes")
             .AddEntity<ISecurityApiTemplate>("secureInitializer", entity =>
                 entity.AddInitializer<AuthorizedInitialization>(c => c.Entity.Count = c.InitializationEvent.Amount))));
@@ -218,7 +260,15 @@ public class MinimalApisSecurity
                 .ConfigureEntity("securedAccessors", entity => entity.ConfigureAllEndpoints(endpoint =>
                     endpoint.ConfigureHandler(handler => handler.RequireAuthorization("admin"))))
                 .ConfigureEntity("securedMethods", entity => entity.ConfigureAllEndpoints(endpoint =>
-                    endpoint.ConfigureHandler(handler => handler.RequireAuthorization("admin"))))));
+                    endpoint.ConfigureHandler(handler => handler.RequireAuthorization("admin"))))
+                .ConfigureEntity("nestedConfigured", entity => entity
+                    .ConfigureEventEndpoint<FieldStateRequest<int>>(endpoint =>
+                        endpoint.ConfigureHandler(handler => handler.RequireAuthorization("admin"))))
+                .ConfigureEntity("nestedDisabled", entity => entity
+                    .ConfigureEventEndpoint<FieldStateRequest<int>>(endpoint => endpoint.Disable()))
+                .ConfigureEntity("nestedMoved", entity => entity
+                    .ConfigureEventEndpoint<FieldStateRequest<int>>(endpoint =>
+                        endpoint.UpdateRoute(route => route.Replace("/protected/", "/profile/"))))));
         await app.StartAsync();
         http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
     }
@@ -243,6 +293,79 @@ public class MinimalApisSecurity
         if (body && method != HttpMethod.Get && method != HttpMethod.Delete)
             request.Content = new StringContent(JsonSerializer.Serialize(new { @event = value }), Encoding.UTF8, "application/json");
         return await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+    }
+
+    [TestMethod]
+    public async Task QueryEndpointsHonorMethodAuthorization()
+    {
+        using var anonymous = await SendAsync(HttpMethod.Post, "methods/a/queries/securedQuery", new { offset = 1 });
+        Assert.AreEqual(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using var denied = await SendAsync(HttpMethod.Post, "methods/a/queries/securedQuery", new { offset = 1 }, "basic");
+        Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
+        using var allowed = await SendAsync(HttpMethod.Post, "methods/a/queries/securedQuery?implicitInitialization=true", new { offset = 1 }, "mfa");
+        Assert.AreEqual(HttpStatusCode.OK, allowed.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task NestedFieldsCombineAncestorAndTargetAuthorization()
+    {
+        const string prefix = "nestedSecurity/a/protected/";
+        Assert.AreEqual(HttpStatusCode.Forbidden,
+            (await SendAsync(HttpMethod.Get, "nestedSecurity/a/protected?implicitInitialization=true", user: "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Get, "nestedSecurity/a/protected?implicitInitialization=true", user: "mfa,writer")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden,
+            (await SendAsync(HttpMethod.Get, "nestedSecurity/a/entries", user: "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Get, "nestedSecurity/a/entries", user: "mfa,writer")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden,
+            (await SendAsync(HttpMethod.Put, "nestedSecurity/a/writable", new { name = "test" }, "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Put, "nestedSecurity/a/writable", new { name = "test" }, "mfa,writer")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden,
+            (await SendAsync(HttpMethod.Post, "nestedSecurity/a/writableItems", new { name = "test" }, "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Post, "nestedSecurity/a/writableItems", new { name = "test" }, "mfa,writer")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized,
+            (await SendAsync(HttpMethod.Get, prefix + "open?implicitInitialization=true")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden,
+            (await SendAsync(HttpMethod.Get, prefix + "open?implicitInitialization=true", user: "basic")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Get, prefix + "open?implicitInitialization=true", user: "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden,
+            (await SendAsync(HttpMethod.Put, prefix + "secret", "value", "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Put, prefix + "secret", "value", "mfa,writer")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Delete, prefix + "secret", user: "mfa,writer")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound,
+            (await SendAsync(HttpMethod.Get, prefix + "hidden", user: "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound,
+            (await SendAsync(HttpMethod.Get, "nestedSecurity/a/excluded/open", user: "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized,
+            (await SendAsync(HttpMethod.Put, "nestedSecurity/a/entries/key", new { open = "x" })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized,
+            (await SendAsync(HttpMethod.Put, prefix + "secret", body: false)).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task NestedFieldsHonorTypeSpecificEndpointConfiguration()
+    {
+        const string prefix = "nestedConfigured/a/protected/";
+        Assert.AreEqual(HttpStatusCode.Forbidden,
+            (await SendAsync(HttpMethod.Get, prefix + "number?implicitInitialization=true", user: "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Get, prefix + "number?implicitInitialization=true", user: "mfa,admin")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Get, prefix + "open", user: "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.MethodNotAllowed,
+            (await SendAsync(HttpMethod.Get, "nestedDisabled/a/protected/number", user: "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Get, "nestedDisabled/a/protected/open?implicitInitialization=true", user: "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.MethodNotAllowed,
+            (await SendAsync(HttpMethod.Get, "nestedMoved/a/protected/number", user: "mfa")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.OK,
+            (await SendAsync(HttpMethod.Get, "nestedMoved/a/profile/number?implicitInitialization=true", user: "mfa")).StatusCode);
     }
 
     [TestMethod]

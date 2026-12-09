@@ -23,7 +23,7 @@ namespace Stateflows.Common
         /// <param name="event">The event to send.</param>
         /// <param name="headers">Optional metadata attached to this delivery.</param>
         /// <returns>The asynchronous send result, including delivery status and validation information.</returns>
-        Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null);
+        Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null);
 
         /// <summary>Starts dispatch of an event and returns after client interceptors have completed.</summary>
         /// <typeparam name="TEvent">The event payload type.</typeparam>
@@ -31,33 +31,33 @@ namespace Stateflows.Common
         /// <param name="headers">Optional metadata attached to this delivery.</param>
         /// <returns><see cref="EventStatus.Dispatched"/> when dispatch starts, or <see cref="EventStatus.Undelivered"/> if an interceptor short-circuits it.</returns>
         /// <remarks>The returned task does not wait for event processing to finish.</remarks>
-        Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader>? headers = null);
+        Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null);
         
         /// <summary>Sends a request and awaits its typed response.</summary>
         /// <typeparam name="TResponseEvent">The expected response payload type.</typeparam>
         /// <param name="request">The request payload implementing <see cref="IRequest{TResponseEvent}"/>.</param>
         /// <param name="headers">Optional metadata attached to this delivery.</param>
         /// <returns>The asynchronous request result containing the response and send status.</returns>
-        Task<RequestResult<TResponseEvent>> RequestAsync<TResponseEvent>(IRequest<TResponseEvent> request, IDictionary<string, EventHeader>? headers = null);
+        Task<RequestResult<TResponseEvent>> RequestAsync<TResponseEvent>(IRequest<TResponseEvent> request, IDictionary<string, object>? headers = null);
         
         /// <summary>Resets this behavior instance.</summary>
         /// <param name="resetMode">Controls whether the reset is full or partial.</param>
         /// <param name="headers">Optional metadata attached to the reset event.</param>
         /// <returns>The reset delivery result.</returns>
-        public Task<SendResult> ResetAsync(ResetMode resetMode = ResetMode.Full, IDictionary<string, EventHeader> headers = null)
+        public Task<SendResult> ResetAsync(ResetMode resetMode = ResetMode.Full, IDictionary<string, object> headers = null)
             => SendAsync(new Reset { Mode = resetMode }, headers);
 
         /// <summary>Finalizes this behavior instance.</summary>
         /// <param name="finalizationMode">Controls whether finalization is immediate or deferred.</param>
         /// <param name="headers">Optional metadata attached to the finalize event.</param>
         /// <returns>The finalize delivery result.</returns>
-        public Task<SendResult> FinalizeAsync(FinalizationMode finalizationMode = FinalizationMode.Immediate, IDictionary<string, EventHeader> headers = null)
+        public Task<SendResult> FinalizeAsync(FinalizationMode finalizationMode = FinalizationMode.Immediate, IDictionary<string, object> headers = null)
             => SendAsync(new Finalize() { Mode = finalizationMode }, headers);
 
         /// <summary>Requests the current status and metadata of this behavior.</summary>
         /// <param name="headers">Optional metadata attached to the request.</param>
         /// <returns>The request result containing a <see cref="BehaviorInfo"/> snapshot.</returns>
-        public Task<RequestResult<BehaviorInfo>> GetStatusAsync(IDictionary<string, EventHeader> headers = null)
+        public Task<RequestResult<BehaviorInfo>> GetStatusAsync(IDictionary<string, object> headers = null)
             => RequestAsync(new BehaviorInfoRequest(), headers);
 
         /// <summary>Watches status-change notifications for this behavior.</summary>

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Stateflows.Common;
+using Stateflows.Common.Subscription;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Context;
 using Stateflows.Common.Engine;
@@ -27,6 +28,8 @@ namespace Stateflows.StateMachines.Engine
     {
         public string[] BehaviorTypes => [Constants.StateMachine];
 
+        public bool RequiresLock => true;
+
         [DebuggerHidden]
         private Task<EventStatus> TryHandleEventAsync<TEvent>(EventContext<TEvent> context)
         {
@@ -47,11 +50,15 @@ namespace Stateflows.StateMachines.Engine
 
                 var serviceProvider = serviceScope.ServiceProvider;
 
-                var forcedReset = eventHolder.Headers.Values.Any(h => h is ForcedReset);
-                if (forcedReset)
+                if (!BehaviorVersionSelection.TrySelect(eventHolder.Headers, execution.Context.Version, out var selectedVersion))
                 {
-                    await valueStorage.ClearAsync(id);
+                    execution.Persist = false;
+                    return EventStatus.Rejected;
                 }
+
+                var forcedReset = EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.ForcedReset);
+                if (forcedReset && !eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion))
+                    selectedVersion = 0;
 
                 var stateflowsContext = forcedReset
                     ? new StateflowsContext(id)
@@ -60,16 +67,23 @@ namespace Stateflows.StateMachines.Engine
 
                 stateflowsContext.ExecutionTriggerHolder = eventHolder;
 
-                var key = stateflowsContext.Version != 0
-                    ? $"{id.Name}.{stateflowsContext.Version}"
+                var key = selectedVersion != 0
+                    ? $"{id.Name}.{selectedVersion}"
                     : $"{id.Name}.current";
 
                 if (!register.StateMachines.TryGetValue(key, out var graph))
                 {
-                    return result;
+                    execution.Persist = false;
+                    return eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion) ? EventStatus.Rejected : result;
                 }
 
-                var embedding = (BehaviorEmbedding?)eventHolder.Headers.Values.FirstOrDefault(h => h is BehaviorEmbedding);
+                if (forcedReset)
+                {
+                    await valueStorage.ClearAsync(id);
+                    await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(stateflowsContext, serviceProvider);
+                }
+
+                var embedding = EventHeaderValues.Get<BehaviorEmbedding>(eventHolder.Headers, EventHeaderNames.BehaviorEmbedding);
                 if (embedding != null)
                 {
                     stateflowsContext.ContextOwnerId = embedding.OwnerId;
@@ -182,9 +196,8 @@ namespace Stateflows.StateMachines.Engine
 
             return await executor.Inspector.ProcessEventAsync(eventContext, commonEventContext, async () =>
             {
-                var noImplicitInitialization =
-                    eventHolder.PayloadType.GetCustomAttributes<NoImplicitInitializationAttribute>().Any() ||
-                    eventHolder.Headers.Values.Any(h => h is NoImplicitInitialization);
+                var noImplicitInitialization = EventHeaderValues.IsEnabled(
+                    eventHolder.Headers, EventHeaderNames.NoImplicitInitialization);
 
                 if (!executor.Initialized && !typeof(Exception).IsAssignableFrom(eventHolder.PayloadType))
                 {

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using Stateflows.Common;
 using Stateflows.Common.Classes;
 using Stateflows.StateMachines.Context.Interfaces;
@@ -10,13 +12,17 @@ namespace StateMachine.IntegrationTests.Tests
     [TestClass]
     public class Interception : StateflowsTestClass
     {
+        private readonly FactoryObservations factoryObservations = new();
         public static bool Executed = false;
         public static bool Intercepted = false;
         public static bool GloballyIntercepted = false;
 
         [TestInitialize]
         public override void Initialize()
-            => base.Initialize();
+        {
+            ServiceCollection.AddSingleton(factoryObservations);
+            base.Initialize();
+        }
 
         [TestCleanup]
         public override void Cleanup()
@@ -24,7 +30,7 @@ namespace StateMachine.IntegrationTests.Tests
 
         public class GlobalInterceptor : BehaviorInterceptor
         {
-            public override Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, EventHeader> headers)
+            public override Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
             {
                 GloballyIntercepted = true;
                 
@@ -32,9 +38,9 @@ namespace StateMachine.IntegrationTests.Tests
             }
         }
 
-        public class Interceptor : StateMachineInterceptor
+        public class Interceptor : BehaviorInterceptor
         {
-            public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+            public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
             {
                 try
                 {
@@ -47,13 +53,30 @@ namespace StateMachine.IntegrationTests.Tests
             }
         }
 
+        public sealed class FactoryObservations
+        {
+            public ConcurrentQueue<(StateMachineId Injected, BehaviorId Actual, bool SameScope)> Values { get; } = new();
+        }
+
+        public sealed class FactoryInterceptor(IStateMachineContext machine, FactoryObservations observations) : BehaviorInterceptor
+        {
+            public override Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+            {
+                observations.Values.Enqueue((machine.Id, context.Behavior.Id,
+                    ReferenceEquals(machine.ServiceProvider, context.Behavior.ServiceProvider)));
+                return next();
+            }
+        }
+
         protected override void InitializeStateflows(IStateflowsBuilder builder)
         {
             builder
                 .AddInterceptor<GlobalInterceptor>()
                 .AddStateMachines(b => b
+                    .AddInterceptor<FactoryInterceptor>()
                     .AddStateMachine("simple", b => b
                         .AddInterceptor<Interceptor>()
+                        .AddInterceptor<FactoryInterceptor>()
                         .AddInitialState("initial", b => b
                             .AddOnEntry(c => Executed = true)
                             .AddDefaultTransition<FinalState>()
@@ -62,6 +85,21 @@ namespace StateMachine.IntegrationTests.Tests
                     )
                 )
                 ;
+        }
+
+        [TestMethod]
+        public async Task InterceptorFactoriesReceiveTheirOwnMachineContext()
+        {
+            Assert.IsTrue(StateMachineLocator.TryLocateStateMachine(new StateMachineId("simple", "one"), out var first));
+            Assert.IsTrue(StateMachineLocator.TryLocateStateMachine(new StateMachineId("simple", "two"), out var second));
+            var results = await Task.WhenAll(first.SendAsync(new Initialize()), second.SendAsync(new Initialize()));
+            Assert.IsTrue(results.All(result => result.Status == EventStatus.Initialized));
+            var observed = factoryObservations.Values.ToArray();
+            Assert.HasCount(4, observed);
+            Assert.IsTrue(observed.All(item => item.Injected.BehaviorId == item.Actual));
+            Assert.IsTrue(observed.All(item => item.SameScope));
+            Assert.AreEqual(2, observed.Count(item => item.Injected.Instance == "one"));
+            Assert.AreEqual(2, observed.Count(item => item.Injected.Instance == "two"));
         }
 
         [TestMethod]

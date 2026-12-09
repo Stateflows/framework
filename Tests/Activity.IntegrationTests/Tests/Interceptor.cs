@@ -25,7 +25,7 @@ namespace Activity.IntegrationTests.Tests
 
         public class GlobalInterceptor : BehaviorInterceptor
         {
-            public override Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, EventHeader> headers)
+            public override Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification, IDictionary<string, object> headers)
             {
                 GloballyIntercepted = true;
                 
@@ -33,9 +33,9 @@ namespace Activity.IntegrationTests.Tests
             }
         }
 
-        public class Interceptor : ActivityInterceptor
+        public class Interceptor : BehaviorInterceptor
         {
-            public override async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
+            public override async Task<EventStatus> ProcessEventAsync<TEvent>(global::Stateflows.Common.Context.Interfaces.IEventContext<TEvent> context, Func<Task<EventStatus>> next)
             {
                 try
                 {
@@ -63,7 +63,7 @@ namespace Activity.IntegrationTests.Tests
                             async c =>
                             {
                                 Executed = true;
-                                c.Behavior.Publish(new SomeEvent());
+                                c.Behavior.Publish(new SomeEvent(), _ => { });
                             },
                             b => b.AddControlFlow<FinalNode>()
                         )

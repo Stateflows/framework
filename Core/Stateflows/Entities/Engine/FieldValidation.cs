@@ -14,11 +14,13 @@ namespace Stateflows.Entities.Engine;
 internal static class FieldValidation
 {
     public static async Task<EventValidation> ValidateAsync<T>(
-        T value, MemberInfo member, object entity, IServiceProvider services)
+        T value, MemberInfo? member, object entity, IServiceProvider services, string? fieldName = null)
     {
         var errors = new List<ValidationResult>();
-        var context = new ValidationContext(entity, services, null) { MemberName = member.Name, DisplayName = member.Name };
-        var valid = Validator.TryValidateValue(value, context, errors, member.GetCustomAttributes<ValidationAttribute>());
+        var name = fieldName ?? member!.Name;
+        var context = new ValidationContext(entity, services, null) { MemberName = name, DisplayName = name };
+        var valid = Validator.TryValidateValue(value, context, errors,
+            member?.GetCustomAttributes<ValidationAttribute>() ?? Enumerable.Empty<ValidationAttribute>());
         foreach (var validator in services.GetServices<IStateflowsValidator>())
         {
             if (value == null && validator is AttributeValidator)
@@ -31,7 +33,7 @@ internal static class FieldValidation
         if (value != null)
         {
             // Registered validators check the root value; DataAnnotations on child objects also apply.
-            ValidateChildren(value, member.Name, services, new HashSet<object>(ReferenceEqualityComparer.Instance), errors);
+            ValidateChildren(value, name, services, new HashSet<object>(ReferenceEqualityComparer.Instance), errors);
         }
 
         return new EventValidation(valid && errors.Count == 0, errors);
@@ -74,6 +76,9 @@ internal static class FieldValidation
         foreach (var property in value.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
                      .Where(property => property.CanRead && property.GetIndexParameters().Length == 0))
         {
+            if (value is EntityValueProxy proxy && EntityValue.IsFieldInterface(property.PropertyType) &&
+                !proxy.Data.SerializedValues.ContainsKey(property.Name))
+                continue;
             if (property.GetValue(value) is { } child)
             {
                 ValidateChild(child, $"{path}.{property.Name}", services, visited, errors);

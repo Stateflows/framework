@@ -14,7 +14,11 @@ public abstract class BehaviorInterceptor : IBehaviorInterceptor
         => next();
 
     /// <inheritdoc />
-    public virtual Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext actionContext, TNotification notification, IDictionary<string, EventHeader> headers)
+    public virtual Task TokenOutputAsync<TToken>(IBehaviorActionContext actionContext, TToken token)
+        => Task.CompletedTask;
+
+    /// <inheritdoc />
+    public virtual Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext actionContext, TNotification notification, IDictionary<string, object> headers)
         => Task.CompletedTask;
 
     /// <inheritdoc />

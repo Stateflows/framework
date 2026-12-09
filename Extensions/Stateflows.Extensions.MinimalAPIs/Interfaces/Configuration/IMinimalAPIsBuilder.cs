@@ -8,7 +8,10 @@ public interface IMinimalAPIsBuilder : IEventsConfiguration<IMinimalAPIsBuilder>
     /// <summary>
     /// Sets prefix for all routes of Stateflows' Minimal APIs endpoints (default = "stateflows").
     /// </summary>
-    /// <remarks>An empty prefix maps at the supplied route builder's root and can conflict with application routes.</remarks>
+    /// <remarks>
+    /// Applies only to this mapping, including its HATEOAS links. Leading and trailing slashes are optional.
+    /// An empty prefix maps at the supplied route builder's root and can conflict with application routes.
+    /// </remarks>
     /// <param name="apiRoutePrefix">New value for API route prefix</param>
     /// <returns>This API mapping builder.</returns>
     IMinimalAPIsBuilder SetApiRoutePrefix(string apiRoutePrefix);
@@ -34,6 +37,7 @@ public interface IMinimalAPIsBuilder : IEventsConfiguration<IMinimalAPIsBuilder>
     /// <summary>
     /// Configures an endpoint that returns all behavior classes (GET "/classes" by default)
     /// </summary>
+    /// <remarks>Each entry contains type, name, and a sorted versions array. An empty array means the provider does not report definition versions.</remarks>
     /// <param name="configureEndpointAction">Configuration action</param>
     /// <returns>This API mapping builder.</returns>
     IMinimalAPIsBuilder ConfigureGetAllClassesEndpoint(Action<IEndpointConfiguration> configureEndpointAction);

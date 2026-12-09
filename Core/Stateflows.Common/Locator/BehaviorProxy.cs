@@ -31,7 +31,7 @@ namespace Stateflows.Common.Locator
             logger = serviceProvider.GetRequiredService<ILogger<BehaviorProxy>>();
         }
 
-        public async Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers = null)
+        public async Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
         {
             var eventHolder = @event.ToTypedEventHolder(headers);
             return dispatchObserver == null
@@ -64,7 +64,7 @@ namespace Stateflows.Common.Locator
             }
         }
 
-        public async Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers = null)
+        public async Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
         {
             var eventHolder = @event.ToTypedEventHolder(headers);
             return dispatchObserver == null
@@ -86,7 +86,7 @@ namespace Stateflows.Common.Locator
             }
         }
 
-        public async Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, EventHeader> headers = null)
+        public async Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, object> headers = null)
         {
             var eventHolder = request.ToTypedEventHolder(headers);
             return dispatchObserver == null
@@ -153,6 +153,9 @@ namespace Stateflows.Common.Locator
 
         public Task<IWatcher> WatchAsync(string[] notificationNames, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
             => Behavior.WatchAsync(notificationNames, asyncHandler, replayNotificationsSince);
+
+        public Task<IWatcher> WatchAsync(NotificationWatch[] notifications, Func<EventHolder, Task> asyncHandler, DateTime? replayNotificationsSince = null)
+            => Behavior.WatchAsync(notifications, asyncHandler, replayNotificationsSince);
 
         public void Dispose()
         {

@@ -301,12 +301,14 @@ public sealed class BehaviorSchedulingTests
         Probe.FailuresRemaining = 1;
         await machine.SendAsync(new StartFlaky());
         var trigger = cluster.TriggerOf(machine.Id);
+        var triggerId = cluster.Storage.GetContext(machine.Id)!.PendingTimeEvents.Values.Single().Id;
 
         await WaitForStateAsync(machine, "recovered", trigger + Period + Lateness + Lateness);
         var attempts = Probe.Times(machine.Id, "flaky-attempt");
         Assert.AreEqual(2, attempts.Length, "A failed occurrence must be retried until it commits, and then not again.");
         Assert.IsTrue(attempts[0] >= trigger - ClockTolerance);
         Assert.IsTrue(attempts[1] - attempts[0] <= Period + Lateness, "Retry must happen within one reminder period.");
+        Assert.AreEqual(1, Probe.Count(machine.Id, $"original-trigger:ShortDelay:{triggerId}"));
         await WaitUntilAsync(() => cluster.Reminders.Find(machine.Id) == null, DateTime.UtcNow + Lateness, "Reminder must be removed after successful retry.");
     }
 
@@ -529,6 +531,14 @@ public sealed class BehaviorSchedulingTests
                     await Probe.Record(c.Behavior.Id, "flaky-attempt");
                     if (Interlocked.Decrement(ref Probe.FailuresRemaining) >= 0)
                         throw new InvalidOperationException("Expected callback failure.");
+                }))
+                .AddInternalTransition<InvalidOperationException>(t => t.AddEffect(c =>
+                {
+                    var original = EventHeaderValues.Get<EventHolder>(
+                        c.Headers, EventHeaderNames.OriginalExecutionTrigger);
+                    return Probe.Record(c.Behavior.Id, original == null
+                        ? "original-trigger:missing"
+                        : $"original-trigger:{original.PayloadType.Name}:{original.Id}");
                 })))
             .AddState("recovered")
             .AddState("finished")))

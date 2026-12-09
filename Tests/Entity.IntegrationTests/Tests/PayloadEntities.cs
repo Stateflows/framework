@@ -1,4 +1,4 @@
-using System.Reflection;
+﻿using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using OneOf;
 using Stateflows.Common.Context;
@@ -134,8 +134,8 @@ namespace Entity.IntegrationTests.Tests
         public override void Cleanup()
             => base.Cleanup();
 
-        private static readonly Dictionary<string, EventHeader> NoImplicitInitializationHeaders
-            = new() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } };
+        private static readonly Dictionary<string, object> NoImplicitInitializationHeaders
+            = new() { { EventHeaderNames.NoImplicitInitialization, true } };
 
         private static void RegisterPayloads(IStateflowsBuilder builder)
             => builder

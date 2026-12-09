@@ -1,83 +1,63 @@
 using Microsoft.Extensions.AI;
+using Stateflows.Common;
 using Stateflows.Common.Utilities;
 using Stateflows.StateMachines.Context.Interfaces;
 using Stateflows.StateMachines.Registration.Interfaces;
 
 namespace Stateflows.MAF.AIAgents.Extensions;
 
-/// <summary>Contains internal transition formatting helpers for agentic guards and effects.</summary>
+/// <summary>Provides effects and guards that dispatch messages to active agents.</summary>
 public static class TransitionBuilderExtensions
 {
-    internal static ITransitionBuilder<TEvent> AddAgenticEffect<TEvent>(this ITransitionBuilder<TEvent> transitionBuilder,
-        Func<TEvent, AIContent> aiContentFactory)
-        => transitionBuilder.AddEffect(c => c.Behavior.DispatchAsync(new ChatMessage()
-            {
-                Contents = [ aiContentFactory(c.Event) ],
-                Role = ChatRole.System
-            }
-        ));
+    /// <summary>Dispatches a message to the state machine's active do-behaviors.</summary>
+    public static ITransitionBuilder<TEvent> AddAgentEffect<TEvent>(
+        this ITransitionBuilder<TEvent> builder, Func<TEvent, AIContent> contentFactory)
+        => builder.AddEffect(c => c.Behavior.DispatchAsync(CreateMessage(contentFactory(c.Event))));
 
-    internal static IInternalTransitionBuilder<TEvent> AddAgenticEffect<TEvent>(
-        this IInternalTransitionBuilder<TEvent> transitionBuilder,
-        Func<ITransitionContext<TEvent>, AIContent> aiContentFactory)
-        => transitionBuilder.AddEffect(c => c.Behavior.DispatchAsync(new ChatMessage()
-            {
-                Contents = [ aiContentFactory(c) ],
-                Role = ChatRole.System
-            }
-        ));
+    /// <summary>Dispatches a message from an internal transition to active do-behaviors.</summary>
+    public static IInternalTransitionBuilder<TEvent> AddAgentEffect<TEvent>(
+        this IInternalTransitionBuilder<TEvent> builder, Func<TEvent, AIContent> contentFactory)
+        => builder.AddEffect(c => c.Behavior.DispatchAsync(CreateMessage(contentFactory(c.Event))));
 
-    internal static IInternalTransitionBuilder<TEvent> AddAgenticEffect<TEvent>(
-        this IInternalTransitionBuilder<TEvent> transitionBuilder,
-        Func<ITransitionContext<TEvent>, ChatMessage> chatMessageFactory)
-        => transitionBuilder.AddEffect(c => c.Behavior.DispatchAsync(chatMessageFactory(c)));
+    /// <summary>Asks an agent to evaluate a transition guard.</summary>
+    public static ITransitionBuilder<TEvent> AddAgentGuard<TEvent>(
+        this ITransitionBuilder<TEvent> builder, Func<TEvent, AIContent> contentFactory)
+    {
+        var guardId = Guid.NewGuid().ToString("N");
+        return builder.AddGuard(c => EvaluateGuardAsync(c, contentFactory, guardId));
+    }
 
-    internal static ITransitionBuilder<TEvent> AddAgenticGuard<TEvent>(this ITransitionBuilder<TEvent> transitionBuilder,
-        Func<TEvent, AIContent> aiContentFactory)
-        => transitionBuilder.AddGuard(async c =>
+    /// <summary>Asks an agent to evaluate an internal transition guard.</summary>
+    public static IInternalTransitionBuilder<TEvent> AddAgentGuard<TEvent>(
+        this IInternalTransitionBuilder<TEvent> builder, Func<TEvent, AIContent> contentFactory)
+    {
+        var guardId = Guid.NewGuid().ToString("N");
+        return builder.AddGuard(c => EvaluateGuardAsync(c, contentFactory, guardId));
+    }
+
+    private static AgenticMessage CreateMessage(AIContent content)
+        => AgenticMessage.FromChatMessage(new ChatMessage(ChatRole.System, [content]));
+
+    private static async Task<bool> EvaluateGuardAsync<TEvent>(
+        ITransitionContext<TEvent> context, Func<TEvent, AIContent> contentFactory, string guardId)
+    {
+        if (context.Headers.TryGetValue(EventHeaderNames.TransitionGuardInquiryAcceptance, out var accepted))
         {
-            var inquiryAcceptance = c.Headers.Values.OfType<TransitionGuardInquiryAcceptance>().FirstOrDefault();
-            if (inquiryAcceptance != null)
-            {
+            if (accepted is string acceptedGuard && acceptedGuard == guardId)
                 return true;
-            }
+            if (accepted is string[] acceptedGuards && acceptedGuards.Contains(guardId, StringComparer.Ordinal))
+                return true;
+        }
 
-            await c.Behavior.DispatchAsync(new AgenticChatInquiry()
-                {
-                    Message = new ChatMessage()
-                    {
-                        Contents = [ aiContentFactory(c.Event) ],
-                        Role = ChatRole.System
-                    },
-                    GuardTriggerHolder = c.Event.ToEventHolder(c.Headers)
-                }
-            );
-
-            return false;
-        });
-
-    internal static IInternalTransitionBuilder<TEvent> AddAgenticGuard<TEvent>(
-        this IInternalTransitionBuilder<TEvent> transitionBuilder,
-        Func<TEvent, AIContent> aiContentFactory)
-        => transitionBuilder.AddGuard(async c =>
+        var continuation = context.Event.ToEventHolder(context.Headers);
+        // The accepted continuation is a new delivery; repeated acceptance of this inquiry shares its ID.
+        continuation.Headers[EventHeaderNames.EventId] = Guid.NewGuid();
+        await context.Behavior.DispatchAsync(new AgenticChatInquiry
         {
-            var inquiryAcceptance = c.Headers.Values.OfType<TransitionGuardInquiryAcceptance>().FirstOrDefault();
-            if (inquiryAcceptance != null)
-            {
-                return true;
-            }
-
-            await c.Behavior.DispatchAsync(new AgenticChatInquiry()
-                {
-                    Message = new ChatMessage()
-                    {
-                        Contents = [ aiContentFactory(c.Event) ],
-                        Role = ChatRole.System
-                    },
-                    GuardTriggerHolder = c.Event.ToEventHolder(c.Headers)
-                }
-            );
-
-            return false;
+            Message = new ChatMessage(ChatRole.System, [contentFactory(context.Event)]),
+            GuardTriggerHolder = continuation,
+            GuardIdentifier = guardId
         });
+        return false;
+    }
 }

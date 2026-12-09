@@ -1,9 +1,10 @@
-using Stateflows.Interfaces;
+﻿using Stateflows.Interfaces;
 using Stateflows.Common;
 using Stateflows.Common.Context;
 using Stateflows.Common.Utilities;
 using Stateflows.Common.Interfaces;
 using Stateflows.Common.Engine.Interfaces;
+using Stateflows.Entities;
 using Stateflows.Activities.Streams;
 using Stateflows.Storage;
 using Microsoft.Extensions.Logging;
@@ -25,7 +26,7 @@ internal class StateflowsBehavior(
     IEnumerable<IStateflowsValidator> validators,
     IEnumerable<IEventProcessor> processors,
     IStateflowsTenantExecutor tenantExecutor,
-    IStateflowsResources resources,
+    StateflowsResources resources,
     LocalBehaviorCatalog catalog,
     IOptions<ReminderOptions> reminderOptions,
     IOptions<StateflowsRuntimeOptions> runtimeOptions,
@@ -71,7 +72,7 @@ internal class StateflowsBehavior(
         .ToDictionary(p => p.Type, p => p.Processor);
     private readonly IStateflowsValidator[] Validators = validators.ToArray();
 
-    private sealed record AdmittedStreamEvent(OrleansEventHolder Event, IDisposable ResourceLease, Guid? TimeEventId = null);
+    private sealed record AdmittedStreamEvent(OrleansEventHolder Event, IDisposable? ResourceLease, Guid? TimeEventId = null);
 
     public override async Task OnActivateAsync(CancellationToken cancellationToken)
     {
@@ -80,7 +81,7 @@ internal class StateflowsBehavior(
             var tenantBehaviorId = StateflowsGrainKeys.ParseBehavior(this.GetPrimaryKeyString());
             TenantId = tenantBehaviorId.TenantId;
             BehaviorId = tenantBehaviorId.BehaviorId;
-            if (!catalog.Classes.Contains(BehaviorId.BehaviorClass))
+            if (!catalog.Supports(BehaviorId.BehaviorClass, 0))
             {
                 throw new InvalidOperationException($"This silo does not host Stateflows behavior '{BehaviorId.BehaviorClass}'.");
             }
@@ -160,11 +161,54 @@ internal class StateflowsBehavior(
         }
     }
 
+    public Task<OrleansRequestResult> GetDefinitionInfoAsync(
+        OrleansEventHolder eventHolder, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var lifetime = executionWork.TryEnter();
+        if (lifetime == null)
+            return Task.FromResult<OrleansRequestResult>(new RequestResult(null, EventStatus.Overloaded, new EventValidation(true)));
+        ValidateCommittedVersion();
+        var request = (EventHolder)eventHolder;
+        if (!eventHolder.IsRequest || request.BoxedPayload is not BehaviorInfoRequest { DefinitionVersionOnly: true })
+            return Task.FromResult<OrleansRequestResult>(new RequestResult(null, EventStatus.Rejected, new EventValidation(true)));
+
+        var sessionInfo = Processors.GetValueOrDefault(BehaviorId.Type) is IActivityStreamSessionProcessor sessions
+            ? sessions.GetActivitySessionDefinitionInfo(BehaviorId)
+            : null;
+        var context = streamLiveContext ?? committedContext;
+        var version = sessionInfo?.DefinitionVersion ?? context?.Version ?? 0;
+        if (!BehaviorVersionSelection.TrySelect(request.Headers, version, out version) ||
+            !catalog.Supports(BehaviorId.BehaviorClass, version))
+            return Task.FromResult<OrleansRequestResult>(new RequestResult(null, EventStatus.Rejected, new EventValidation(true)));
+        if (version == 0)
+        {
+            if (!catalog.Versions.TryGetValue(BehaviorId.BehaviorClass, out var versions) || versions.Length == 0)
+                throw new InvalidOperationException($"Definition versions are not reported for '{BehaviorId.BehaviorClass}'.");
+            version = versions.Max();
+        }
+
+        var info = new BehaviorInfo
+        {
+            Id = BehaviorId,
+            DefinitionVersion = version,
+            BehaviorStatus = sessionInfo?.BehaviorStatus ?? context?.Status ?? BehaviorStatus.NotInitialized
+        };
+        return Task.FromResult<OrleansRequestResult>(new RequestResult(info.ToEventHolder(), EventStatus.Consumed, new EventValidation(true)));
+    }
+
     private async Task<OrleansRequestResult> ProcessEventCoreAsync(
         OrleansEventHolder orleansEventHolder, CancellationToken cancellationToken)
     {
         var previousIncomingEvent = incomingEvent.Value;
         var queuedFinalize = false;
+        var initialEvent = (EventHolder)orleansEventHolder;
+        if (!BehaviorVersionSelection.TrySelect(initialEvent.Headers,
+                (streamLiveContext ?? committedContext)?.Version ?? 0, out var initialVersion) ||
+            (initialEvent.Headers.ContainsKey(EventHeaderNames.BehaviorVersion) &&
+                !catalog.Supports(BehaviorId.BehaviorClass, initialVersion)))
+            return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
+
         var standaloneCheckpoint = ((EventHolder)orleansEventHolder).BoxedPayload is ActivityCheckpoint;
         if (standaloneCheckpoint && BehaviorId.Type != BehaviorType.Activity)
             return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
@@ -200,7 +244,8 @@ internal class StateflowsBehavior(
                 await active.WaitAsync(cancellationToken);
         }
 
-        var checkpointRequestedByCall = standaloneCheckpoint || orleansEventHolder.Headers.ContainsKey(nameof(Checkpoint));
+        var checkpointRequestedByCall = standaloneCheckpoint ||
+            EventHeaderValues.IsEnabled(((EventHolder)orleansEventHolder).Headers, EventHeaderNames.Checkpoint);
         if (HasActiveStream() && checkpointRequestedByCall)
         {
             Task checkpointTask;
@@ -236,16 +281,16 @@ internal class StateflowsBehavior(
                 throw;
             }
         }
-        orleansEventHolder.Headers.Remove(nameof(Checkpoint));
+        orleansEventHolder.Headers.Remove(EventHeaderNames.Checkpoint);
         // Every regular Activity event runs in the activation-owned session, so a stream admitted while it is in flight
         // joins the very same network (Executor/RootContext) instead of a separate per-event instance. Only resets
         // without a live stream replace the context and keep the ordinary per-event path.
         var isReset = ((EventHolder)orleansEventHolder).BoxedPayload is Reset ||
-            orleansEventHolder.Headers.ContainsKey(nameof(ForcedReset));
+            EventHeaderValues.IsEnabled(((EventHolder)orleansEventHolder).Headers, EventHeaderNames.ForcedReset);
         var ordinaryActivityCall = BehaviorId.Type == BehaviorType.Activity && isReset && !HasActiveStream();
         if (BehaviorId.Type == BehaviorType.Activity && !ordinaryActivityCall)
         {
-            orleansEventHolder.Headers[nameof(ActivitySessionExecution)] =
+            orleansEventHolder.Headers[EventHeaderNames.ActivitySessionExecution] =
                 StateflowsJsonConverter.SerializePolymorphicObject(new ActivitySessionExecution
                 {
                     Checkpoint = checkpointRequestedByCall
@@ -293,9 +338,13 @@ internal class StateflowsBehavior(
                 return new RequestResult(null, EventStatus.Invalid, new EventValidation(false));
             }
 
+            if (!BehaviorVersionSelection.TrySelect(eventHolder.Headers,
+                    (streamLiveContext ?? committedContext)?.Version ?? 0, out var selectedVersion))
+                return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
+
             if (Processors.TryGetValue(BehaviorId.Type, out var processor) &&
                 (processor is not Actions.Engine.Processor actions ||
-                    actions.IsStateful(BehaviorId, committedContext?.Version ?? 0)) &&
+                    actions.IsStateful(BehaviorId, selectedVersion)) &&
                 !IsDeduplicationDisabled(eventHolder))
             {
                 if (committedContext?.EventReceipts.TryGetValue(orleansEventHolder.Id, out var expiresAt) == true &&
@@ -307,6 +356,7 @@ internal class StateflowsBehavior(
                 incomingEvent.Value = orleansEventHolder;
             }
 
+            using var visibility = Stateflows.Common.Engine.BehaviorExecutionVisibility.Enter(BehaviorId);
             var validation = await eventHolder.ValidateAsync(Validators);
 
             // Tenant executors may log and swallow callbacks; infrastructure failures must reach the caller.
@@ -418,9 +468,10 @@ internal class StateflowsBehavior(
         OrleansEventHolder orleansEventHolder, CancellationToken cancellationToken)
     {
         EventHolder original = orleansEventHolder;
+        var systemOutput = original.BoxedPayload is BehaviorOutput;
         if (BehaviorId.Type != BehaviorType.Activity ||
-            original.BoxedPayload is not TokensInputEvent ||
-            !original.Headers.Values.Any(header => header is Common.Stream))
+            original.BoxedPayload is not TokensInputEvent and not BehaviorOutput ||
+            !EventHeaderValues.IsEnabled(original.Headers, EventHeaderNames.Stream))
         {
             return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
         }
@@ -440,9 +491,10 @@ internal class StateflowsBehavior(
 
         if (!Processors.TryGetValue(BehaviorType.Activity, out var activityProcessor) ||
             activityProcessor is not IActivityStreamAdmissionPolicy streamPolicy ||
-            !streamPolicy.CanAdmitStream(BehaviorId, streamLiveContext ?? committedContext ?? new StateflowsContext(BehaviorId)) ||
-            !streamPolicy.AcceptsInput(BehaviorId, streamLiveContext ?? committedContext ?? new StateflowsContext(BehaviorId),
-                (TokensInputEvent)original.BoxedPayload))
+            !streamPolicy.CanAdmitStream(BehaviorId, streamLiveContext ?? committedContext ?? new StateflowsContext(BehaviorId), original) ||
+            (original.BoxedPayload is TokensInputEvent input &&
+                !streamPolicy.AcceptsInput(BehaviorId, streamLiveContext ?? committedContext ?? new StateflowsContext(BehaviorId),
+                    input, original)))
         {
             return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
         }
@@ -459,6 +511,12 @@ internal class StateflowsBehavior(
         }
         if (sessionInitialized == false)
             return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
+        if (sessionInitialized == true &&
+            (!streamPolicy.CanAdmitStream(BehaviorId, streamLiveContext ?? committedContext ?? new StateflowsContext(BehaviorId), original) ||
+             (original.BoxedPayload is TokensInputEvent initializedInput &&
+                 !streamPolicy.AcceptsInput(BehaviorId, streamLiveContext ?? committedContext ?? new StateflowsContext(BehaviorId),
+                    initializedInput, original))))
+            return new RequestResult(null, EventStatus.Rejected, new EventValidation(true));
 
         var maximum = runtimeOptions.Value.MaxQueuedActivityStreamEvents;
         if (maximum < 1)
@@ -469,15 +527,19 @@ internal class StateflowsBehavior(
 
         lock (streamSync)
         {
-            if (stoppingStreamAdmission || streamQueue.Count + streamNextEpochQueue.Count + streamInFlight >= maximum)
+            if (stoppingStreamAdmission || !systemOutput &&
+                streamQueue.Count + streamNextEpochQueue.Count + streamInFlight >= maximum)
                 return new RequestResult(null, EventStatus.Overloaded, new EventValidation(true));
         }
 
-        var admission = await resource.TryAcquireAsync(cancellationToken);
-        if (!admission.IsAdmitted)
-            return new RequestResult(null, EventStatus.Overloaded, new EventValidation(true));
-
-        var lease = admission.Lease!;
+        IDisposable? lease = null;
+        if (!systemOutput)
+        {
+            var admission = await resource.TryAcquireAsync(cancellationToken);
+            if (!admission.IsAdmitted)
+                return new RequestResult(null, EventStatus.Overloaded, new EventValidation(true));
+            lease = admission.Lease!;
+        }
         try
         {
             var validation = await original.ValidateAsync(Validators);
@@ -487,7 +549,11 @@ internal class StateflowsBehavior(
             var current = streamLiveContext ?? committedContext;
             if (sessionInitialized != true && current?.Status is not BehaviorStatus.Initialized)
             {
+                if (original.BoxedPayload is BehaviorOutput)
+                    return new RequestResult(null, EventStatus.Rejected, validation);
                 var initialization = new Initialize().ToEventHolder();
+                if (original.Headers.TryGetValue(EventHeaderNames.BehaviorVersion, out var version))
+                    initialization.Headers[EventHeaderNames.BehaviorVersion] = version;
                 var initialized = EventStatus.Undelivered;
                 try
                 {
@@ -505,12 +571,13 @@ internal class StateflowsBehavior(
 
             lock (streamSync)
             {
-                if (stoppingStreamAdmission || streamQueue.Count + streamNextEpochQueue.Count + streamInFlight >= maximum)
+                if (stoppingStreamAdmission || !systemOutput &&
+                    streamQueue.Count + streamNextEpochQueue.Count + streamInFlight >= maximum)
                     return new RequestResult(null, EventStatus.Overloaded, new EventValidation(true));
 
                 var streamed = (EventHolder)StateflowsJsonConverter.Clone(original);
-                streamed.Headers.Remove(nameof(Common.Stream));
-                streamed.Headers[nameof(StreamedActivityExecution)] = new StreamedActivityExecution();
+                streamed.Headers.Remove(EventHeaderNames.Stream);
+                streamed.Headers[EventHeaderNames.StreamedActivityExecution] = new StreamedActivityExecution();
                 if (streamed.BoxedPayload is TokensInputEvent tokensInput)
                 {
                     foreach (var token in tokensInput.Tokens)
@@ -593,13 +660,7 @@ internal class StateflowsBehavior(
 
     private static EventHolder CopyEnvelope(EventHolder source, TokensInputEvent payload)
     {
-        var result = payload.ToTypedEventHolder(source.Headers);
-        result.Id = source.Id;
-        result.Retained = source.Retained;
-        result.SenderId = source.SenderId;
-        result.SentAt = source.SentAt;
-        result.TimeToLive = source.TimeToLive;
-        return result;
+        return payload.ToTypedEventHolder(source.Headers);
     }
 
     private async Task RecoverActivityAsync()
@@ -682,9 +743,9 @@ internal class StateflowsBehavior(
             try
             {
                 var holder = timeEvent.ToTypedEventHolder();
-                holder.Id = timeEvent.Id;
+                holder.Headers[EventHeaderNames.EventId] = timeEvent.Id;
                 // Live time events use transactional execution provenance even when delivered by the stream pump.
-                holder.Headers[nameof(StreamedActivityExecution)] = new StreamedActivityExecution { TransactionalSource = true };
+                holder.Headers[EventHeaderNames.StreamedActivityExecution] = new StreamedActivityExecution { TransactionalSource = true };
                 var work = new AdmittedStreamEvent((OrleansEventHolder)holder, admission.Lease!, timeEvent.Id);
                 lock (streamSync)
                 {
@@ -710,7 +771,7 @@ internal class StateflowsBehavior(
 
     private void ReleaseAdmittedStreamEvent(AdmittedStreamEvent work)
     {
-        work.ResourceLease.Dispose();
+        work.ResourceLease?.Dispose();
         if (work.TimeEventId.HasValue)
         {
             lock (streamSync)
@@ -1097,10 +1158,14 @@ internal class StateflowsBehavior(
 
     public async Task<EventStatus> DoProcessAsync<TEvent>(EventHolder<TEvent> eventHolder)
     {
-        var transactionalSource = eventHolder.Headers.Values.OfType<StreamedActivityExecution>().Any(header => header.TransactionalSource);
+        var streamedActivityExecution = EventHeaderValues.Get<StreamedActivityExecution>(
+            eventHolder.Headers, EventHeaderNames.StreamedActivityExecution);
+        var activitySessionExecution = EventHeaderValues.Get<ActivitySessionExecution>(
+            eventHolder.Headers, EventHeaderNames.ActivitySessionExecution);
+        var transactionalSource = streamedActivityExecution?.TransactionalSource == true;
         // Transactional session calls and transactional live deliveries share the checkpoint gate.
         var checkpointGateHeld = transactionalSource ||
-            eventHolder.Headers.Values.Any(header => header is ActivitySessionExecution);
+            activitySessionExecution != null;
         if (checkpointGateHeld)
             await streamCheckpointGate.WaitAsync();
 
@@ -1165,8 +1230,8 @@ internal class StateflowsBehavior(
                     var response = eventHolder.GetResponseHolder();
                     if (response != null)
                     {
-                        response.SenderId = BehaviorId;
-                        response.SentAt = DateTime.Now;
+                        response.Headers[EventHeaderNames.SenderId] = BehaviorId;
+                        response.Headers[EventHeaderNames.SentAt] = DateTime.Now;
                     }
                     interceptor.AfterExecute(BehaviorId, eventHolder);
                 }
@@ -1178,7 +1243,7 @@ internal class StateflowsBehavior(
                     streamFinalizationRequested && streamFinalizeContext == null && pendingContext != null)
                     streamFinalizeContext = pendingContext;
             }
-            else if (eventHolder.Headers.Values.Any(header => header is ActivitySessionExecution))
+            else if (activitySessionExecution != null)
             {
                 await streamAdmissionGate.WaitAsync();
                 try
@@ -1191,7 +1256,7 @@ internal class StateflowsBehavior(
                                 streamLiveContext = pendingContext;
                         }
 
-                        if (eventHolder.Headers.Values.OfType<ActivitySessionExecution>().Any(header => header.Checkpoint) &&
+                        if (activitySessionExecution.Checkpoint &&
                             result != EventStatus.Failed && exceptions.Count == 0)
                         {
                             pendingContext ??= CloneCommittedContext();
@@ -1255,7 +1320,7 @@ internal class StateflowsBehavior(
             if (streamExecutionGeneration.Value.HasValue)
                 await PublishActivityStreamFailureAsync(eventHolder, [e]);
 
-            if (eventHolder.Headers.Values.Any(header => header is ActivitySessionExecution) &&
+            if (activitySessionExecution != null &&
                 !HasActiveStream() &&
                 Processors.TryGetValue(BehaviorType.Activity, out var activityProcessor) &&
                 activityProcessor is IActivityStreamSessionProcessor sessionProcessor)
@@ -1335,8 +1400,9 @@ internal class StateflowsBehavior(
     }
 
     private static bool IsDeduplicationDisabled(EventHolder eventHolder)
-        => Attribute.IsDefined(eventHolder.PayloadType, typeof(NoDeduplicationAttribute)) ||
-            eventHolder.Headers.Values.Any(header => header is NoDeduplication);
+        => EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.NoDeduplication) ||
+            Attribute.IsDefined(eventHolder.PayloadType, typeof(NoDeduplicationAttribute)) ||
+            QueryContract.ResultTypes(eventHolder.PayloadType).Length != 0;
 
     // Compares with the committed context, ignoring LastExecutedAt, which every delivered execution refreshes.
     private bool HasChanged(StateflowsContext context)
@@ -1425,7 +1491,7 @@ internal class StateflowsBehavior(
                 context.EventReceipts.Remove(id);
 
             // Deleted is intentionally not serialized. Persist a metadata-only tombstone, never deleted behavior data.
-            var live = !IsStatelessAction() && IsLive(context);
+            var live = !IsStatelessAction(context) && IsLive(context);
             var tombstone = !live && context.EventReceipts.Count > 0;
             if (tombstone)
             {
@@ -1474,10 +1540,10 @@ internal class StateflowsBehavior(
     {
         var previousTrigger = GetScheduledTrigger(committedContext);
         var trigger = GetScheduledTrigger(context);
-        var live = !IsStatelessAction() && IsLive(context);
+        var live = !IsStatelessAction(context) && IsLive(context);
 
         // Indexed before commit, so a committed instance is never missing from listings. A failure fails the event.
-        if (live && !indexed)
+        if (live && !indexed && BehaviorId.Type != BehaviorType.System)
         {
             await AddToIndexAsync();
         }
@@ -1519,7 +1585,7 @@ internal class StateflowsBehavior(
         else if (!trigger.HasValue && registeredTrigger.HasValue && registrationKnown)
             await TryUnregisterReminderAsync();
         var live = committedContext != null && !IsStatelessAction() && IsLive(committedContext);
-        if (live && !indexed)
+        if (live && !indexed && BehaviorId.Type != BehaviorType.System)
             await AddToIndexAsync();
         else if (!live && indexed)
             await TryRemoveFromIndexAsync();
@@ -1636,10 +1702,10 @@ internal class StateflowsBehavior(
         }
     }
 
-    private bool IsStatelessAction()
+    private bool IsStatelessAction(StateflowsContext? context = null)
         => Processors.TryGetValue(BehaviorId.Type, out var processor) &&
            processor is Actions.Engine.Processor actions &&
-           !actions.IsStateful(BehaviorId, committedContext?.Version ?? 0);
+           !actions.IsStateful(BehaviorId, (context ?? committedContext)?.Version ?? 0);
 
     private async Task RegisterReminderAsync(DateTime trigger)
     {
@@ -1745,7 +1811,7 @@ internal class StateflowsBehavior(
             attempted.Add(timeEvent.Id);
             var holder = timeEvent.ToTypedEventHolder();
             // The occurrence id makes duplicate ticks hit the event receipt instead of executing again.
-            holder.Id = timeEvent.Id;
+            holder.Headers[EventHeaderNames.EventId] = timeEvent.Id;
             var result = await ProcessEventAsync(holder, CancellationToken.None);
             if (result.Status is EventStatus.Failed or EventStatus.Overloaded)
             {

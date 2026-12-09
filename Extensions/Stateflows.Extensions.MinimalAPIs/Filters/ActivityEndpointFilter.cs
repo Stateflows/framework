@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Http;
+﻿using Microsoft.AspNetCore.Http;
 using Stateflows.Common;
 using Stateflows.Activities;
 
@@ -26,7 +26,7 @@ internal class ActivityEndpointFilter(
         }
 
         // Behavior state is never hydrated outside of behavior execution; endpoints work on status info only.
-        var activityInfo = await activity.GetStatusAsync(new Dictionary<string, EventHeader>() { { nameof(NoImplicitInitialization), new NoImplicitInitialization() } });
+        var activityInfo = await activity.GetStatusAsync(new Dictionary<string, object>() { { EventHeaderNames.NoImplicitInitialization, true } });
 
         if (activityInfo is not { Response: not null } ||
             !(
@@ -59,7 +59,7 @@ internal class ActivityEndpointFilter(
                 ? new ActivityNodeContext()
                 {
                     Name = metadata.ScopeName,
-                    NodeType = ActivityVisitor.GetNodeType(metadata.BehaviorClass.Name, metadata.ScopeName)
+                    NodeType = metadata.ActivityNodeType!(info.DefinitionVersion, metadata.ScopeName)
                 }
                 : null;
         }
@@ -81,6 +81,11 @@ internal class ActivityEndpointFilter(
         endpointContext.Locator = behaviorLocator;
         endpointContext.Behavior = behaviorContext;
         endpointContext.Status = info.BehaviorStatus;
+        endpointContext.DefinitionVersion = info.DefinitionVersion;
+        if (endpointContext is ActivityEndpointContext activityContext)
+        {
+            activityContext.GetNodeType = metadata.ActivityNodeType!;
+        }
         endpointContext.ExpectedEventNames = info.ExpectedEvents ?? [];
         endpointContext.HateoasLinks = metadata.HateoasLinks;
         endpointContext.ElementsTree = info.ActiveNodes ?? new Tree<string>();

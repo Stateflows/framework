@@ -123,7 +123,7 @@ namespace StateMachine.IntegrationTests.Tests
                             .AddOnEntryAction(async c =>
                             {
                                 if (c.TryGetOwnerBehaviorContext(out var ownerContext))
-                                    ownerContext.Publish(new SomeEvent() { TheresSomethingHappeningHere = "42" });
+                                    ownerContext.Publish(new SomeEvent() { TheresSomethingHappeningHere = "42" }, _ => { });
                             })
                         )
                     )

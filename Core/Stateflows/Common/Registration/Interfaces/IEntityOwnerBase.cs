@@ -52,7 +52,7 @@ namespace Stateflows.Common.Registration.Interfaces
         }
         
         public override Task NotificationPublishedAsync<TNotification>(IBehaviorActionContext context, TNotification notification,
-            IDictionary<string, EventHeader> headers)
+            IDictionary<string, object> headers)
             => InterceptBehaviorInfo(context, notification);
 
         public override Task RequestRespondedAsync<TRequest, TResponse>(IBehaviorActionContext context, TRequest request, TResponse response)

@@ -42,7 +42,7 @@ public struct OrleansEventHolder
     {
         var headers = orleansEventHolder.Headers.ToDictionary(
             p => p.Key,
-            p => (EventHeader)StateflowsJsonConverter.DeserializeObject(p.Value)
+            p => (object)StateflowsJsonConverter.DeserializeObject(p.Value)
         );
         EventHolder result;
         if (orleansEventHolder.PayloadType is { } typeName)
@@ -58,14 +58,11 @@ public struct OrleansEventHolder
         {
             // Envelopes persisted before declared payload types were recorded use runtime-type reconstruction.
             var payload = StateflowsJsonConverter.DeserializeObject(orleansEventHolder.Payload);
-            result = payload.ToTypedEventHolder(headers);
+            var holderType = typeof(EventHolder<>).MakeGenericType(payload.GetType());
+            result = (EventHolder)Activator.CreateInstance(holderType)!;
+            holderType.GetProperty(nameof(EventHolder<object>.Payload))!.SetValue(result, payload);
+            result.Headers = headers;
         }
-        result.Id = orleansEventHolder.Id;
-        result.Retained = orleansEventHolder.Retained;
-        result.SenderId = orleansEventHolder.SenderId;
-        result.SentAt = orleansEventHolder.SentAt;
-        result.TimeToLive = orleansEventHolder.TimeToLive;
-     
         return result;
     }
 
@@ -113,16 +110,13 @@ public struct OrleansEventHolder<TEvent>
     public static implicit operator EventHolder<TEvent>(OrleansEventHolder<TEvent> orleansEventHolder)
     {
         var payload = StateflowsJsonConverter.DeserializeObject<TEvent>(orleansEventHolder.Payload);
-        var result = payload.ToEventHolder(orleansEventHolder.Headers.ToDictionary(
-            p => p.Key,
-            p => (EventHeader)StateflowsJsonConverter.DeserializeObject(p.Value)
-        ));
-        result.Retained = orleansEventHolder.Retained;
-        result.SenderId = orleansEventHolder.SenderId;
-        result.SentAt = orleansEventHolder.SentAt;
-        result.TimeToLive = orleansEventHolder.TimeToLive;
-     
-        return result;
+        return new EventHolder<TEvent>
+        {
+            Payload = payload,
+            Headers = orleansEventHolder.Headers.ToDictionary(
+                p => p.Key,
+                p => (object)StateflowsJsonConverter.DeserializeObject(p.Value))
+        };
     }
 
     public static implicit operator OrleansEventHolder<TEvent>(EventHolder<TEvent> eventHolder)

@@ -49,7 +49,7 @@ public class ClearScriptPayloads : StateflowsTestClass
             .AddPayloads(b => b
                 .AddPayload("submit", b => b
                     .AddField("quantity", FieldType.Int32)
-                    .AddObjectField("address", b => b.AddField("city", FieldType.String))
+                    .AddStructuredField("address", b => b.AddField("city", FieldType.String))
                     .AddCollectionField("tags", FieldType.String)))
             .AddStateMachines(b => b
                 .AddStateMachine("scriptedPayload", b => b
@@ -62,7 +62,7 @@ public class ClearScriptPayloads : StateflowsTestClass
     private Payload Submit(int quantity, string city)
         => Factory.Create("submit", b => b
             .Set("quantity", quantity)
-            .SetObject("address", b => b.Set("city", city))
+            .SetStructure("address", b => b.Set("city", city))
             .Set("tags", new[] { "a", "b" }));
 
     [TestMethod]

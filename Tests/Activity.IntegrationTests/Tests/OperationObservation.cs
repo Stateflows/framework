@@ -174,7 +174,7 @@ public sealed class OperationObservation : StateflowsTestClass
                         transformations++;
                         return Task.FromResult(int.Parse(context.Token) + 1);
                     })))
-                .AddOutputPin<int>("result", pin => pin.SetTimeToLive(300))
+                .AddOutputPin<int>("result")
                 .AddObserver(_ => observer))
             .AddActivity("observed-rejected-pipeline", activity => activity
                 .AddInputPin<int>(pin => pin.AddFlow("result", flow => flow
@@ -185,7 +185,7 @@ public sealed class OperationObservation : StateflowsTestClass
                         transformations++;
                         return Task.FromResult(1);
                     })))
-                .AddOutputPin<int>("result", pin => pin.SetTimeToLive(300))
+                .AddOutputPin<int>("result")
                 .AddObserver(_ => observer))
             .AddActivity("observed-lifecycle", activity => activity
                 .AddInitializer<Start>(_ => { invoked.Enqueue("event-0"); return Task.FromResult(true); })
@@ -278,8 +278,9 @@ public sealed class OperationObservation : StateflowsTestClass
         var definitions = await Definitions("observed-pipeline");
         var activity = Locate("observed-pipeline");
         var input = new TokensInput().Add(12);
-        Assert.AreEqual(EventStatus.Consumed, (await activity.SendAsync(input)).Status);
-        CollectionAssert.AreEqual(new[] { 13 }, (await activity.GetOutputAsync<int>(DateTime.MinValue)).ToArray());
+        var result = await activity.RequestAsync(input);
+        Assert.AreEqual(EventStatus.Consumed, result.Status);
+        CollectionAssert.AreEqual(new[] { 13 }, result.Response.GetOfType<int>().ToArray());
         AssertIdentity(definitions);
 
         var guards = observer.Entered.OfType<IActivityPredicateObservationContext>().Where(predicate => !predicate.Operation.HasValue).ToArray();

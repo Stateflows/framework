@@ -17,7 +17,7 @@ namespace Stateflows.Common
         Guid? ExecutionTriggerId { get; }
 
         /// <summary>Gets triggering event headers, or null when no event trigger is associated with this invocation.</summary>
-        IDictionary<string, EventHeader>? Headers { get; }
+        IDictionary<string, object>? Headers { get; }
         
         /// <summary>Gets the cancellation token for the current execution.</summary>
         CancellationToken CancellationToken { get; }

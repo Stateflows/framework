@@ -149,6 +149,6 @@ namespace Stateflows.Entities
         /// <typeparam name="TInterceptor">The type of the interceptor.</typeparam>
         /// <returns>This builder for fluent configuration.</returns>
         IEntitiesBuilder AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IEntityInterceptor;
+            where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor;
     }
 }

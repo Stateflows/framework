@@ -1,4 +1,4 @@
-import type { DiagramDocument, DiagramEdge, DiagramNode, DiagramOperation, LabelParts } from './model.js';
+import type { BreakpointTarget, DiagramDocument, DiagramEdge, DiagramNode, DiagramOperation, LabelParts } from './model.js';
 
 export function triggerNames(edge: DiagramEdge): readonly string[] {
   const names = edge.triggers ?? (edge.parts ? [edge.parts.trigger] : []);
@@ -17,8 +17,16 @@ export function searchElements(document: DiagramDocument, query: string): string
   ])];
 }
 
-export function operationId(elementId: string, operation: string): string {
-  return JSON.stringify(['operation', elementId, operation]);
+export function operationId(elementId: string, operation: string, actionIndex?: number): string {
+  return JSON.stringify(actionIndex === undefined
+    ? ['operation', elementId, operation] : ['operation', elementId, operation, actionIndex]);
+}
+
+export function sameBreakpointTarget(a: BreakpointTarget, b: BreakpointTarget): boolean {
+  const index = (target: BreakpointTarget) =>
+    target.operation === 'state.entry' && target.actionIndex === 0 ? null : target.actionIndex ?? null;
+  return a.elementId === b.elementId && a.operation === b.operation &&
+    index(a) === index(b);
 }
 
 export function operationRows(node: DiagramNode): readonly DiagramOperation[] {

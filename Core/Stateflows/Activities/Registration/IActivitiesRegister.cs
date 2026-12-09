@@ -42,6 +42,7 @@ namespace Stateflows.Activities
         
         /// <summary>Visits all registered activity definitions.</summary>
         /// <param name="visitor">The visitor that receives registration metadata.</param>
+        /// <returns>A task that completes when the requested definition traversal finishes.</returns>
         Task VisitActivitiesAsync(IActivityVisitor visitor);
 
         #region Observability
@@ -57,7 +58,7 @@ namespace Stateflows.Activities
         /// <summary>Registers a global activity interceptor implementation type.</summary>
         /// <typeparam name="TInterceptor">The interceptor type.</typeparam>
         void AddInterceptor<TInterceptor>()
-            where TInterceptor : class, IActivityInterceptor;
+            where TInterceptor : class, global::Stateflows.Common.IBehaviorInterceptor;
 
         /// <summary>Registers an asynchronously constructed global activity exception handler.</summary>
         /// <param name="exceptionHandlerFactory">The handler factory.</param>

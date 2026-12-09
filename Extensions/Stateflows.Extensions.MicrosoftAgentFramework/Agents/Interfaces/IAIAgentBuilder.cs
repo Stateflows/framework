@@ -1,11 +1,28 @@
 using Microsoft.Extensions.AI;
 using Stateflows.Common;
+using Stateflows.Common.Attributes;
 
 namespace Stateflows.MAF.AIAgents;
 
 /// <summary>Configures agent metadata, prompts, and event/token formatting for a registered agent action.</summary>
 public interface IAIAgentBuilder
 {
+    /// <summary>Selects an entity owned by the parent or owner behavior for session persistence.</summary>
+    /// <param name="scope">The parent or owner behavior.</param>
+    /// <param name="entityName">The registered name, or null for the default session entity name.</param>
+    /// <returns>This builder for chaining.</returns>
+    IAIAgentBuilder SetSessionEntity(EntityScope scope, string? entityName = null);
+
+    /// <summary>Exposes agentic transitions belonging to the named groups as tools.</summary>
+    /// <param name="transitionsGroupNames">Names of the agentic transition groups whose transitions are exposed as
+    /// agent tools.</param>
+    /// <returns>The current builder for continued configuration.</returns>
+    IAIAgentBuilder ExposeAgenticTransitionGroup(params string[] transitionsGroupNames);
+
+    /// <summary>Exposes ungrouped agentic transitions as tools.</summary>
+    /// <returns>The current builder for continued configuration.</returns>
+    IAIAgentBuilder ExposeDefaultAgenticTransitionGroup();
+
     /// <summary>Sets the name supplied to the framework agent configuration.</summary>
     /// <param name="name">The agent name.</param>
     /// <returns>This builder for chaining.</returns>

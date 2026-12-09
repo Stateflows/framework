@@ -33,6 +33,15 @@ internal partial class Graph
         registration.Behavior = behavior;
     }
 
+    internal string GetStateEmbeddingName(Vertex vertex, string operation, string behaviorType, string name)
+    {
+        var logic = StateLogic(vertex, operation);
+        return logic.Registrations.Values.Any(registration =>
+            registration.Behavior is { } behavior && behavior.Type == behaviorType && behavior.Name == name)
+            ? $"{name}.site{logic.Actions.Count}"
+            : name;
+    }
+
     private static Logic<StateMachineActionAsync> StateLogic(Vertex vertex, string operation) => operation switch
     {
         Constants.Entry => vertex.Entry,

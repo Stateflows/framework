@@ -8,10 +8,19 @@ namespace Stateflows.Activities.Registration.Interfaces;
 public interface IPublishEventActionBuilder : IControlFlowBase<IPublishEventActionBuilder>
 {
     /// <summary>Sets the behaviors on whose behalf notifications are published.</summary>
+    /// <param name="scope">Publisher identities selected from the activity itself, its parent, and its owner.</param>
+    /// <returns>The current builder for continued configuration.</returns>
     IPublishEventActionBuilder SetPublishScope(PublishScope scope);
-    /// <summary>Sets the notification lifetime in seconds; zero disables history and subscription retries unless retained.</summary>
+    /// <summary>Sets the notification lifetime in seconds; zero disables history and subscription retries unless
+    /// retained.</summary>
+    /// <param name="secondsToLive">Notification lifetime in seconds. Zero disables expiry; unretained zero-TTL
+    /// notifications do not keep history or retry state.</param>
+    /// <returns>The current builder for continued configuration.</returns>
     IPublishEventActionBuilder SetTimeToLive(int secondsToLive);
-    /// <summary>Sets whether the latest notification of each type is retained.</summary>
+    /// <summary>Sets whether the latest notification for each event type and concrete topic is retained.</summary>
+    /// <param name="retain">True to retain the latest notification for subsequent queries and subscription replay;
+    /// false to publish without retained replay.</param>
+    /// <returns>The current builder for continued configuration.</returns>
     IPublishEventActionBuilder SetRetain(bool retain);
 }
 

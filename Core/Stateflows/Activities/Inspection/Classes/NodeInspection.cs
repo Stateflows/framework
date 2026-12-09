@@ -35,7 +35,7 @@ namespace Stateflows.Activities.Inspection.Classes
 
         public bool Active => Executor.NodesTree.Contains(Node);
 
-        public NodeStatus Status => Executor.Context.ActiveNodes.Keys.Contains(Node.Identifier)
+        public NodeStatus Status => Executor.Context.IsNodeActive(Node.Identifier)
             ? NodeStatus.Active
             : Executor.Context.ActivatedNodes.Contains(Node.Identifier)
                 ? NodeStatus.Executed

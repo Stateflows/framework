@@ -13,5 +13,5 @@ public interface ISends<TReturn>
     /// <typeparam name="TEvent">The event payload type.</typeparam>
     /// <param name="event">The event payload to dispatch.</param>
     /// <param name="headers">Optional delivery headers.</param>
-    Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, EventHeader> headers = null);
+    Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null);
 }

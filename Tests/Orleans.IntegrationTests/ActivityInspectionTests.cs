@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.Extensions.DependencyInjection;
@@ -17,9 +17,9 @@ namespace Orleans.IntegrationTests;
 public sealed class ActivityInspectionTests
 {
     private const string ActivityName = "inspection-session";
-    private static readonly Dictionary<string, EventHeader> StreamHeaders = new()
+    private static readonly Dictionary<string, object> StreamHeaders = new()
     {
-        [nameof(Stateflows.Common.Stream)] = new Stateflows.Common.Stream()
+        [EventHeaderNames.Stream] = true
     };
 
     [TestMethod]

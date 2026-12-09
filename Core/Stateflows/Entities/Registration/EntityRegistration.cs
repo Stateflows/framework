@@ -39,9 +39,23 @@ namespace Stateflows.Entities.Registration
                 BehaviorClassesInitializations.Instance.DefaultInstanceInitializationTokens.Any(token => token.BehaviorClass == new EntityClass(Name)));
             if (EntityType != null)
                 await Invoke(nameof(visitor.EntityTypeAddedAsync), [template, EntityType], Identifier, Name, Version);
+            var definitions = new EntityFieldDefinitions();
             foreach (var field in Model.Fields.Values)
+            {
                 await Invoke(nameof(visitor.FieldAddedAsync), [template, field.ValueType], $"{Identifier}/field:{field.Name}",
-                    Name, Version, field.Name, field.HasDefaultValue, field.DefaultValue ?? (field.ValueType.IsValueType ? Activator.CreateInstance(field.ValueType) : null), field.IsComputed, field.Access);
+                    Name, Version, field.Name, field.HasDefaultValue, field.DefaultValue ?? (field.ValueType.IsValueType ? Activator.CreateInstance(field.ValueType) : null), field.IsComputed,
+                    EntityFieldSchema.IsCollection(field.ValueType)
+                        ? field.CollectionAccess.HasFlag(Stateflows.Entities.Attributes.CollectionFieldAccess.Get)
+                            ? Stateflows.Entities.Attributes.FieldAccess.Get : Stateflows.Entities.Attributes.FieldAccess.None
+                        : field.Access);
+                var fieldId = $"{Identifier}/field:{field.Name}";
+                if (EntityValue.IsFieldInterface(field.ValueType))
+                    await Invoke(nameof(visitor.StructuredFieldAddedAsync), [template, field.ValueType], fieldId, Name, Version, field.Name,
+                        definitions.Structured(field.ValueType, field.StructuredSchema, fieldId));
+                else if (EntityFieldSchema.IsCollection(field.ValueType))
+                    await Invoke(nameof(visitor.CollectionFieldAddedAsync), [template, field.ValueType], fieldId, Name, Version, field.Name,
+                        field.CollectionAccess, definitions.Collection(field.ValueType, fieldId));
+            }
             for (var index = 0; index < Model.DefaultInitializerInvoke.Count; index++)
                 await Invoke(nameof(visitor.DefaultInitializerAddedAsync), [template], $"{Identifier}/default-initializer:{index}", Name, Version, index);
             foreach (var group in Model.Initializers.GroupBy(pair => pair.Value))
@@ -51,6 +65,9 @@ namespace Stateflows.Entities.Registration
             foreach (var projection in Model.Projections.Values)
                 await Invoke(nameof(visitor.ProjectionAddedAsync), [template, projection.ProjectionType],
                     $"{Identifier}/projection:{Event.GetName(projection.ProjectionType)}", Name, Version, projection.PublishScope);
+            foreach (var query in Model.Queries)
+                await Invoke(nameof(visitor.QueryAddedAsync), [template, query.Key, query.Value.ResultType],
+                    $"{Identifier}/query:{query.Key.AssemblyQualifiedName}", Name, Version);
             await Invoke(nameof(visitor.EntityAddedAsync), [template], Identifier, Name, Version);
         }
 

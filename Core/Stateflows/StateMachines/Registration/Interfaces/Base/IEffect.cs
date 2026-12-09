@@ -6,6 +6,7 @@ using Stateflows.Actions;
 using Stateflows.Actions.Registration.Interfaces;
 using Stateflows.Activities;
 using Stateflows.Activities.Registration.Interfaces;
+using Stateflows.Common;
 using Stateflows.Common.Classes;
 using Stateflows.Common.Interfaces;
 using Stateflows.Common.Registration.Builders;
@@ -56,6 +57,19 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         [DebuggerHidden]
         public TReturn AddEffectActivity<TActivity>(ActivityUtilsBuildAction buildAction = null)
             where TActivity : class, IActivity
+            => AddEffectActivity<TActivity>(buildAction, null);
+
+        /// <summary>Runs a new embedded Activity whenever this transition effect executes.</summary>
+        /// <typeparam name="TActivity">Embedded behavior implementation of <see cref="IActivity" />. Its definition is
+        /// registered for this embedding site.</typeparam>
+        /// <param name="buildAction">Optional callback configuring the typed embedded Activity's utilities and
+        /// middleware without redefining its graph.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current transition builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
+        public TReturn AddEffectActivity<TActivity>(ActivityUtilsBuildAction buildAction, BehaviorInstanceIdSelectorAsync<ITransitionContext<TEvent>> instanceIdSelector)
+            where TActivity : class, IActivity
         {
             var edge = ((IEdgeBuilder)this).Edge;
             var vertex = edge.Source;
@@ -69,7 +83,7 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             vertex.Graph.StateflowsBuilder.AddActivities(b => b.AddActivity<TActivity>(activityName, buildAction: buildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             edge.Graph.RecordTransitionActionType(edge, Constants.Effect, edge.Effects.Actions.Count, typeof(TActivity));
             edge.Graph.RecordTransitionActionBehavior(edge, Constants.Effect, edge.Effects.Actions.Count, new BehaviorClass(BehaviorType.Activity, activityName));
-            return AddEffect(c => StateMachineActivityExtensions.RunEffectActivity(c, activityName));
+            return AddEffect(c => StateMachineActivityExtensions.RunEffectActivity(c, activityName, instanceIdSelector));
         }
 
         /// <summary>Runs a new embedded Activity whenever this transition effect executes.</summary>
@@ -78,6 +92,16 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         /// <returns>The current transition builder for continued configuration.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddEffectActivity(ReactiveActivityBuildAction activityBuildAction)
+            => AddEffectActivity(activityBuildAction, null);
+
+        /// <summary>Runs a new embedded Activity whenever this transition effect executes.</summary>
+        /// <param name="activityBuildAction">Callback configuring the embedded Activity's nodes, flows, and
+        /// lifecycle.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current transition builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
+        public TReturn AddEffectActivity(ReactiveActivityBuildAction activityBuildAction, BehaviorInstanceIdSelectorAsync<ITransitionContext<TEvent>> instanceIdSelector)
         {
             var edge = ((IEdgeBuilder)this).Edge;
             var vertex = edge.Source;
@@ -90,7 +114,7 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             
             vertex.Graph.StateflowsBuilder.AddActivities(b => b.AddActivity(activityName, activityBuildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             edge.Graph.RecordTransitionActionBehavior(edge, Constants.Effect, edge.Effects.Actions.Count, new BehaviorClass(BehaviorType.Activity, activityName));
-            return AddEffect(c => StateMachineActivityExtensions.RunEffectActivity(c, activityName));
+            return AddEffect(c => StateMachineActivityExtensions.RunEffectActivity(c, activityName, instanceIdSelector));
         }
         
         /// <summary>Runs a new embedded Action whenever this transition effect executes.</summary>
@@ -102,6 +126,19 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         [DebuggerHidden]
         public TReturn AddEffectAction<TAction>(ActionBuildAction<TAction> buildAction = null)
+            where TAction : class, IAction
+            => AddEffectAction<TAction>(buildAction, null);
+
+        /// <summary>Runs a new embedded Action whenever this transition effect executes.</summary>
+        /// <typeparam name="TAction">Embedded behavior implementation of <see cref="IAction" />. Its definition is
+        /// registered for this embedding site.</typeparam>
+        /// <param name="buildAction">Optional callback configuring the embedded Action's execution and middleware
+        /// options.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current transition builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
+        public TReturn AddEffectAction<TAction>(ActionBuildAction<TAction> buildAction, BehaviorInstanceIdSelectorAsync<ITransitionContext<TEvent>> instanceIdSelector)
             where TAction : class, IAction
         {
             var edge = ((IEdgeBuilder)this).Edge;
@@ -116,7 +153,7 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             vertex.Graph.StateflowsBuilder.AddActions(b => b.AddAction<TAction>(actionName, buildAction: buildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             edge.Graph.RecordTransitionActionType(edge, Constants.Effect, edge.Effects.Actions.Count, typeof(TAction));
             edge.Graph.RecordTransitionActionBehavior(edge, Constants.Effect, edge.Effects.Actions.Count, new BehaviorClass(BehaviorType.Action, actionName));
-            return AddEffect(c => StateMachineActionExtensions.RunEffectActionAsync(c, actionName));
+            return AddEffect(c => StateMachineActionExtensions.RunEffectActionAsync(c, actionName, instanceIdSelector));
         }
 
         /// <summary>Runs a new embedded Action whenever this transition effect executes.</summary>
@@ -127,6 +164,18 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
         /// <returns>The current transition builder for continued configuration.</returns>
         /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
         public TReturn AddEffectAction(ActionDelegateAsync actionDelegate, ActionBuildAction buildAction = null)
+            => AddEffectAction(actionDelegate, buildAction, null);
+
+        /// <summary>Runs a new embedded Action whenever this transition effect executes.</summary>
+        /// <param name="actionDelegate">Asynchronous implementation receiving the embedded Action's execution
+        /// context.</param>
+        /// <param name="buildAction">Optional callback configuring the embedded Action's execution and middleware
+        /// options.</param>
+        /// <param name="instanceIdSelector">Optional asynchronous selector for the variable instance-ID suffix. A null
+        /// selector uses the default suffix; the framework-owned embedding prefix is preserved.</param>
+        /// <returns>The current transition builder for continued configuration.</returns>
+        /// <seealso href="https://github.com/Stateflows/framework/wiki/5.3.-Behavioral-Groups" />
+        public TReturn AddEffectAction(ActionDelegateAsync actionDelegate, ActionBuildAction buildAction, BehaviorInstanceIdSelectorAsync<ITransitionContext<TEvent>> instanceIdSelector)
         {
             var edge = ((IEdgeBuilder)this).Edge;
             var vertex = edge.Source;
@@ -139,7 +188,7 @@ namespace Stateflows.StateMachines.Registration.Interfaces.Base
             
             vertex.Graph.StateflowsBuilder.AddActions(b => b.AddAction(actionName, actionDelegate, buildAction: buildAction), vertex.Graph.OwnerClass ?? vertex.Graph.Class, vertex.Graph.Class);
             edge.Graph.RecordTransitionActionBehavior(edge, Constants.Effect, edge.Effects.Actions.Count, new BehaviorClass(BehaviorType.Action, actionName));
-            return AddEffect(c => StateMachineActionExtensions.RunEffectActionAsync(c, actionName));
+            return AddEffect(c => StateMachineActionExtensions.RunEffectActionAsync(c, actionName, instanceIdSelector));
         }
         
         /// <summary>Registers effects to execute when the current transition is selected.</summary>

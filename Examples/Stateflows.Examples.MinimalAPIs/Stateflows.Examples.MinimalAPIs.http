@@ -1,0 +1,397 @@
+@host = http://localhost:5157
+@api = {{host}}/stateflows
+@machine = {{api}}/stateMachines/workflow/demo
+@activity = {{api}}/activities/pipeline/demo
+@action = {{api}}/actions/logger/demo
+@entity = {{api}}/entities/profile/demo
+
+### OpenAPI and discovery
+GET {{host}}/openapi/v1.json
+
+###
+GET {{api}}/classes
+
+###
+GET {{api}}/classes/stateMachines
+
+###
+GET {{api}}/classes/activities
+
+###
+GET {{api}}/classes/actions
+
+###
+GET {{api}}/classes/entities
+
+###
+GET {{api}}/
+
+###
+GET {{api}}/stateMachines/workflow
+
+###
+GET {{api}}/activities/pipeline
+
+###
+GET {{api}}/actions/logger
+
+###
+GET {{api}}/entities/profile
+
+### Default instances omit the instance segment.
+GET {{api}}/stateMachines/defaultWorkflow/status
+
+###
+GET {{api}}/activities/defaultPipeline/status
+
+###
+GET {{api}}/actions/defaultLogger/status
+
+### Typed requests and events also omit the instance segment.
+POST {{api}}/stateMachines/defaultWorkflow/describeWorkflow
+Content-Type: application/json
+
+{ "event": { "prefix": "default" } }
+
+###
+POST {{api}}/actions/defaultLogger/logMessage
+Content-Type: application/json
+
+{ "event": { "text": "default action event" } }
+
+### State machine: initialize, then send requests and events.
+POST {{machine}}/initialize
+Content-Type: application/json
+
+{}
+
+###
+GET {{machine}}/status
+
+###
+GET {{machine}}/about
+
+###
+GET {{machine}}/open-only
+
+### Initialize the embedded profile on its first read; it has its own data.
+GET {{machine}}/profile/name?implicitInitialization=true
+
+###
+PUT {{machine}}/profile/name
+Content-Type: application/json
+
+{ "event": "Grace" }
+
+###
+PUT {{machine}}/profile/nickname
+Content-Type: application/json
+
+{ "event": "Amazing Grace" }
+
+### The nickname getter is exposed only while the workflow is open.
+GET {{machine}}/profile/nickname
+
+###
+POST {{machine}}/profile/renameProfile
+Content-Type: application/json
+
+{ "event": { "name": "Ada" } }
+
+### Named payload mutation, separate from the workflow's own /notice event.
+POST {{machine}}/profile/notice
+Content-Type: application/json
+
+{ "event": { "message": "Alan" } }
+
+###
+GET {{machine}}/profile/profileSummary
+
+###
+POST {{machine}}/profile/queries/getGreeting
+Content-Type: application/json
+
+{ "event": { "upperCase": true } }
+
+### Open this stream in a separate tab, then send another profile mutation.
+GET {{machine}}/profile/profileSummary?stream=true
+Accept: text/event-stream
+
+### Typed request: response contains state and prefix.
+POST {{machine}}/describeWorkflow
+Content-Type: application/json
+
+{ "event": { "prefix": "hello" } }
+
+### Named event.
+POST {{machine}}/notice
+Content-Type: application/json
+
+{ "event": { "message": "a notice" } }
+
+### Named request with a named response.
+POST {{machine}}/lookup
+Content-Type: application/json
+
+{ "event": { "message": "hello from a payload" } }
+
+### After closing, /open-only returns 404.
+POST {{machine}}/closeWorkflow
+Content-Type: application/json
+
+{ "event": {} }
+
+###
+GET {{machine}}/open-only
+
+### The scoped getter also returns 404; root-level profile endpoints remain available.
+GET {{machine}}/profile/nickname
+
+###
+GET {{machine}}/profile/name
+
+###
+DELETE {{machine}}/profile/nickname
+
+###
+POST {{machine}}/reopenWorkflow
+Content-Type: application/json
+
+{ "event": {} }
+
+### Activity: initialize and send typed and named events.
+POST {{activity}}/initialize
+Content-Type: application/json
+
+{}
+
+###
+GET {{activity}}/about
+
+### Initialize the named embedded entity on its first read.
+GET {{activity}}/pipelineProfile/name?implicitInitialization=true
+
+###
+POST {{activity}}/pipelineProfile/renameProfile
+Content-Type: application/json
+
+{ "event": { "name": "Katherine" } }
+
+###
+GET {{activity}}/pipelineProfile/name
+
+###
+POST {{activity}}/setLabel
+Content-Type: application/json
+
+{ "event": { "label": "demo" } }
+
+###
+POST {{activity}}/notice
+Content-Type: application/json
+
+{ "event": { "message": "activity event" } }
+
+### Ordinary typed input: output Reading value is 14.
+POST {{activity}}/input/sample
+Content-Type: application/json
+
+{ "tokens": [{ "value": 7 }], "requestedTokens": ["Reading"], "requestedNotifications": [{ "name": "Reading", "topic": "pipeline:*" }] }
+
+### SSE returns one event per requested output token and remains open.
+POST {{activity}}/input/sample?stream=true
+Content-Type: application/json
+Accept: text/event-stream
+
+{ "tokens": [{ "value": 11 }], "requestedTokens": ["Reading"], "requestedNotifications": ["Reading"] }
+
+### Streamed admission returns 202 and does not return requested tokens.
+POST {{activity}}/input/sample?sendAsStream=true
+Content-Type: application/json
+
+{ "tokens": [{ "value": 11 }] }
+
+### Default-instance input, with no instance segment.
+POST {{api}}/activities/defaultPipeline/input/sample
+Content-Type: application/json
+
+{ "tokens": [{ "value": 5 }] }
+
+### Select a named payload output token.
+POST {{activity}}/input/notice
+Content-Type: application/json
+
+{ "event": { "message": "payload token" }, "requestedTokens": ["notice"] }
+
+### Action: events execute the action and log to the host console.
+POST {{action}}/logMessage
+Content-Type: application/json
+
+{ "event": { "text": "typed action event" } }
+
+###
+POST {{action}}/notice
+Content-Type: application/json
+
+{ "event": { "message": "named action event" } }
+
+### Custom typed action endpoint; initialize its separate instance first.
+POST {{api}}/actions/customAction/demo/initialize
+
+###
+GET {{api}}/actions/customAction/demo/about
+
+### Entity: initialize, then direct scalar and structured field operations.
+POST {{entity}}/initialize
+Content-Type: application/json
+
+{}
+
+###
+GET {{entity}}/name
+
+###
+PUT {{entity}}/name
+Content-Type: application/json
+
+{ "event": "Grace" }
+
+###
+PUT {{entity}}/nickname
+Content-Type: application/json
+
+{ "event": "Amazing Grace" }
+
+###
+DELETE {{entity}}/nickname
+
+###
+GET {{entity}}/contact
+
+###
+PUT {{entity}}/secondaryContact
+Content-Type: application/json
+
+{ "event": { "city": "Berlin" } }
+
+###
+GET {{entity}}/secondaryContact
+
+###
+DELETE {{entity}}/secondaryContact
+
+###
+GET {{entity}}/contact/city
+
+###
+PUT {{entity}}/contact/city
+Content-Type: application/json
+
+{ "event": "Paris" }
+
+###
+DELETE {{entity}}/contact/city
+
+### List: append atomically, read, update, and delete.
+POST {{entity}}/tags
+Content-Type: application/json
+
+{ "event": "math" }
+
+###
+GET {{entity}}/tags
+
+###
+GET {{entity}}/tags/0
+
+###
+PUT {{entity}}/tags/0
+Content-Type: application/json
+
+{ "event": "programming" }
+
+###
+DELETE {{entity}}/tags/0
+
+### Dictionary: insert a structured value, address its child, then remove it.
+PUT {{entity}}/contacts/home
+Content-Type: application/json
+
+{ "event": { "city": "Rome" } }
+
+###
+GET {{entity}}/contacts/home/city
+
+###
+PUT {{entity}}/contacts/home/city
+Content-Type: application/json
+
+{ "event": "Florence" }
+
+###
+DELETE {{entity}}/contacts/home
+
+### Mutation, projection, and parameterized query.
+POST {{entity}}/renameProfile
+Content-Type: application/json
+
+{ "event": { "name": "Ada" } }
+
+###
+POST {{entity}}/notice
+Content-Type: application/json
+
+{ "event": { "message": "Alan" } }
+
+###
+GET {{entity}}/profileSummary
+
+###
+POST {{entity}}/queries/getGreeting
+Content-Type: application/json
+
+{ "event": { "upperCase": true } }
+
+### Open projection SSE separately, then send a mutation.
+GET {{entity}}/profileSummary?stream=true
+Accept: text/event-stream
+
+### Notifications can be retrieved or streamed for any behavior.
+GET {{entity}}/notifications?names=ProfileSummary
+
+###
+GET {{entity}}/notifications?names=ProfileSummary&stream=true
+Accept: text/event-stream
+
+### Status streams are also available on state machines, activities and actions.
+GET {{machine}}/status?stream=true
+Accept: text/event-stream
+
+###
+GET {{activity}}/status?stream=true
+Accept: text/event-stream
+
+###
+GET {{action}}/status?stream=true
+Accept: text/event-stream
+
+### Lifecycle examples: finalize, then reset when ready to start over.
+POST {{machine}}/finalize
+
+###
+DELETE {{machine}}
+
+###
+POST {{activity}}/finalize
+
+###
+DELETE {{activity}}
+
+###
+POST {{action}}/finalize
+
+###
+DELETE {{action}}
+
+### Entities can be reset; they do not have a finalize endpoint.
+DELETE {{entity}}
