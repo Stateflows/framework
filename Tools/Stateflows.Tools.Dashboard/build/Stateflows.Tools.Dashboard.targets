@@ -28,5 +28,19 @@
     <Message Text="Stateflows Dashboard: copied SPA files to $(OutDir)Dashboard\" Importance="normal" />
   </Target>
 
+  <Target Name="CopyStateflowsInspectionDashboardSpaFiles"
+          AfterTargets="Build;Publish"
+          Condition="Exists('$(MSBuildThisFileDirectory)..\staticfiles\InspectionDashboard\index.html')">
+    <ItemGroup>
+      <_StateflowsInspectionFiles Include="$(MSBuildThisFileDirectory)..\staticfiles\InspectionDashboard\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_StateflowsInspectionFiles)"
+          DestinationFiles="@(_StateflowsInspectionFiles->'$(OutDir)InspectionDashboard\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy Condition="'$(PublishDir)' != ''" SourceFiles="@(_StateflowsInspectionFiles)"
+          DestinationFiles="@(_StateflowsInspectionFiles->'$(PublishDir)InspectionDashboard\%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
+
 </Project>
 

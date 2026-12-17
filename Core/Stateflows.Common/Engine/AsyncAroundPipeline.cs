@@ -11,7 +11,7 @@ internal static class AsyncAroundPipeline
     public static Task RunAsync<TInterceptor>(
         IReadOnlyList<TInterceptor> interceptors,
         Func<Task> next,
-        Func<TInterceptor, Func<Task>, Task> intercept)
+        Func<TInterceptor, Func<Task>, Task> intercept, bool required = false)
     {
         var pipeline = next;
         for (var i = interceptors.Count - 1; i >= 0; i--)
@@ -31,7 +31,7 @@ internal static class AsyncAroundPipeline
                     throw;
                 }
 
-                await continuation.VerifyAsync();
+                await continuation.VerifyAsync(required);
             };
         }
 
@@ -81,7 +81,7 @@ internal static class AsyncAroundPipeline
             }
         }
 
-        public async Task VerifyAsync()
+        public async Task VerifyAsync(bool required)
         {
             if (Interlocked.CompareExchange(ref invocationCount, 0, 0) > 1)
             {
@@ -89,7 +89,12 @@ internal static class AsyncAroundPipeline
                 throw new InvalidOperationException($"{Description} invoked its continuation more than once.");
             }
 
-            if (Interlocked.CompareExchange(ref invocationCount, 0, 0) == 0) return;
+            if (Interlocked.CompareExchange(ref invocationCount, 0, 0) == 0)
+            {
+                if (required)
+                    throw new InvalidOperationException($"{Description} did not invoke its continuation.");
+                return;
+            }
 
             var task = Interlocked.CompareExchange(ref inFlight, null, null);
             if (task == null || !task.IsCompleted)

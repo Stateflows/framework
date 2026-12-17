@@ -807,7 +807,7 @@ internal class StateflowsSubscriptions(
             result.Add(new NotificationDelivery
             {
                 DeliveryId = delivery.DeliveryId,
-                Notification = stored.Notification
+                Notification = WithDeliveryId(stored.Notification, delivery.DeliveryId)
             });
 
             if (result.Count == maxCount)
@@ -913,7 +913,7 @@ internal class StateflowsSubscriptions(
             try
             {
                 var subscriber = grainFactory.GetGrain<IBehaviorGrain>(subscriberKey);
-                var result = await subscriber.ProcessEventAsync(notification, CancellationToken.None);
+                var result = await subscriber.ProcessEventAsync(WithDeliveryId(notification, Guid.NewGuid()), CancellationToken.None);
                 if (!NotificationDeliveryStatuses.IsAcknowledged(result.Status))
                 {
                     StateflowsOrleansDiagnostics.PublicationFailed("delivery.transient.status");
@@ -930,6 +930,15 @@ internal class StateflowsSubscriptions(
                     notification.Name, notification.Id, subscriberKey);
             }
         }
+    }
+
+    private static OrleansEventHolder WithDeliveryId(OrleansEventHolder notification, Guid deliveryId)
+    {
+        notification.Headers = new Dictionary<string, string>(notification.Headers)
+        {
+            [EventHeaderNames.DeliveryId] = StateflowsJsonConverter.SerializePolymorphicObject(deliveryId)
+        };
+        return notification;
     }
 
     private void KickDelivery(string subscriberKey)

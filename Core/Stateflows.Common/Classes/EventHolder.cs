@@ -58,6 +58,20 @@ namespace Stateflows.Common
                     headers[EventHeaderNames.EventId] = existingEventId.Value;
             }
         }
+
+        internal EventHolder CopyForDispatch()
+        {
+            var copy = (EventHolder)MemberwiseClone();
+            copy.headers = new Dictionary<string, object>(headers);
+            return copy;
+        }
+
+        internal EventHolder CopyForNotificationDelivery()
+        {
+            var copy = CopyForDispatch();
+            copy.Headers[EventHeaderNames.DeliveryId] = Guid.NewGuid();
+            return copy;
+        }
         
         /// <summary>Gets the delivery time-to-live in seconds from the headers.</summary>
         [JsonIgnore]

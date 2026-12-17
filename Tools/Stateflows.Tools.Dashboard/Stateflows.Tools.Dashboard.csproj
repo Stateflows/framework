@@ -17,13 +17,26 @@
         <PackageLicenseFile>LICENSE</PackageLicenseFile>
         <PackageOutputPath>..\..\NuGet</PackageOutputPath>
         <LangVersion>default</LangVersion>
+        <InterceptorsNamespaces>$(InterceptorsNamespaces);Microsoft.AspNetCore.OpenApi.Generated</InterceptorsNamespaces>
         <RootNamespace>Stateflows</RootNamespace>
         <!-- Relative path from this .csproj to the Angular browser build output -->
         <DashboardDistPath>$(MSBuildProjectDirectory)\Dashboard\dist\stateflows-dashboard\browser</DashboardDistPath>
+        <InspectionDistPath>$(MSBuildProjectDirectory)\Dashboard.Svelte\dist</InspectionDistPath>
+        <DefaultItemExcludes>$(DefaultItemExcludes);Dashboard.Svelte\node_modules\**;Dashboard.Svelte\dist\**</DefaultItemExcludes>
     </PropertyGroup>
 
     <ItemGroup>
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+
+    <ItemGroup Condition="Exists('$(InspectionDistPath)\index.html')">
+        <Content Include="$(InspectionDistPath)\**\*">
+            <Link>InspectionDashboard\%(RecursiveDir)%(Filename)%(Extension)</Link>
+            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+            <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+            <Pack>true</Pack>
+            <PackagePath>staticfiles\InspectionDashboard\%(RecursiveDir)%(Filename)%(Extension)</PackagePath>
+        </Content>
     </ItemGroup>
 
     <ItemGroup>

@@ -15,6 +15,7 @@ public class GrainBehavior :
     IEnvelopeRequestBehavior,
     IAsyncDisposable,
     IBehaviorGrainObserver,
+    IWatchClientInterceptorHost,
     IUnwatcher,
     ITypedNotificationHandler
 {
@@ -23,10 +24,14 @@ public class GrainBehavior :
     private readonly IClusterClient client;
     private readonly ILogger<GrainBehavior> logger;
     private readonly TimeSpan renewalInterval;
+    private ClientInterceptor? watchInterceptor;
     private readonly SemaphoreSlim watchGate = new(1, 1);
     private PeriodicTimer? renewal;
     private bool disposed;
     private Task? disposal;
+
+    void IWatchClientInterceptorHost.SetWatchClientInterceptor(ClientInterceptor interceptor)
+        => watchInterceptor = interceptor;
 
     public GrainBehavior(string tenantId, BehaviorId behaviorId, IClusterClient client)
         : this(tenantId, behaviorId, client, NullLogger<GrainBehavior>.Instance, TimeSpan.FromMinutes(4))
@@ -60,9 +65,8 @@ public class GrainBehavior :
     private ISubscriptionsGrain SubscriptionsGrain => subscriptionsGrain ??= client.GetGrain<ISubscriptionsGrain>(GrainKey);
     // private ISignalsGrain? cancellationGrain;
     // private ISignalsGrain SignalsGrain => cancellationGrain ??= client.GetGrain<ISignalsGrain>(GrainKey);
-    private sealed record Registration(string[] Names, Func<EventHolder, Task> Handler, DateTime ReplaySince)
+    private sealed record Registration(Guid Id, string[] Names, Func<EventHolder, Task> Handler, DateTime ReplaySince)
     {
-        public Guid Id { get; } = Guid.NewGuid();
         public NotificationWatchSelection? Selection { get; init; }
         public bool Active { get; set; } = true;
         public Task Tail { get; set; } = Task.CompletedTask;
@@ -319,9 +323,13 @@ public class GrainBehavior :
         if (notificationNames.Length == 0 || notificationNames.Any(string.IsNullOrEmpty))
             throw new ArgumentException("At least one nonempty notification name is required.", nameof(notificationNames));
 
-        await watchGate.WaitAsync();
-        var registration = new Registration(notificationNames.Distinct().ToArray(), asyncHandler, replayNotificationsSince ?? DateTime.Now);
+        var names = notificationNames.Distinct().ToArray();
+        var watchId = Guid.NewGuid();
+        var handler = watchInterceptor?.ObserveWatch(watchId, Id, names.Select(name => (name, "*")),
+            replayNotificationsSince, asyncHandler) ?? asyncHandler;
+        var registration = new Registration(watchId, names, handler, replayNotificationsSince ?? DateTime.Now);
         var watcher = new Watcher(this, () => WaitForDeliveryAsync(registration));
+        await watchGate.WaitAsync();
         try
         {
             lock (handlers)
@@ -382,11 +390,14 @@ public class GrainBehavior :
     {
         ArgumentNullException.ThrowIfNull(asyncHandler);
         var selection = new NotificationWatchSelection(notifications);
-        await watchGate.WaitAsync();
-        var registration = new Registration(selection.Names,
-            notification => selection.Matches(notification) ? asyncHandler(notification) : Task.CompletedTask,
+        var watchId = Guid.NewGuid();
+        var handler = watchInterceptor?.ObserveWatch(watchId, Id, selection.Watches.Select(watch => (watch.Name, watch.TopicPattern)),
+            replayNotificationsSince, asyncHandler) ?? asyncHandler;
+        var registration = new Registration(watchId, selection.Names,
+            notification => selection.Matches(notification) ? handler(notification) : Task.CompletedTask,
             replayNotificationsSince ?? DateTime.Now) { Selection = selection };
         var watcher = new Watcher(this, () => WaitForDeliveryAsync(registration));
+        await watchGate.WaitAsync();
         try
         {
             lock (handlers)
@@ -512,7 +523,8 @@ public class GrainBehavior :
             {
                 if (disposed || !registration.Active) return;
             }
-            await registration.Handler(notification);
+            using var deliveryScope = BehaviorDispatchAmbient.Enter(null!, null);
+            await registration.Handler(notification.CopyForNotificationDelivery());
         }
         catch (Exception exception)
         {

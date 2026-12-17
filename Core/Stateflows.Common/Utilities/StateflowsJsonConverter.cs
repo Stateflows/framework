@@ -102,6 +102,31 @@ namespace Stateflows.Common.Utilities
             return result;
         }
 
+        /// <summary>Serializes data with replacements supplied by the obfuscator, without modifying the source.</summary>
+        public static string SerializeObfuscatedObject(object value, IStateflowsObfuscator obfuscator,
+            bool useCamelCase = false, Formatting formatting = Formatting.None)
+            => SerializeObfuscated(value, obfuscator, false, useCamelCase, formatting);
+
+        /// <summary>Serializes obfuscated data with CLR type metadata, for trusted Stateflows data only.</summary>
+        public static string SerializeObfuscatedPolymorphicObject(object value, IStateflowsObfuscator obfuscator,
+            bool useCamelCase = false, Formatting formatting = Formatting.None)
+            => SerializeObfuscated(value, obfuscator, true, useCamelCase, formatting);
+
+        private static string SerializeObfuscated(object value, IStateflowsObfuscator obfuscator,
+            bool polymorphic, bool useCamelCase, Formatting formatting)
+        {
+            ArgumentNullException.ThrowIfNull(obfuscator);
+            var settings = new JsonSerializerSettings
+            {
+                TypeNameHandling = polymorphic ? TypeNameHandling.All : TypeNameHandling.None,
+                ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
+                ContractResolver = new ObfuscatingContractResolver(obfuscator, useCamelCase),
+                Formatting = formatting,
+                Converters = { new EntityValueJsonConverter(obfuscator), new JsonElementConverter() }
+            };
+            return JsonConvert.SerializeObject(obfuscator.Obfuscate(value, null), settings);
+        }
+
         /// <summary>
         /// Deserializes the JSON to a .NET object.
         /// </summary>

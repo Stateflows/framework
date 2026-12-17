@@ -2,8 +2,10 @@
 using System.Threading.Tasks;
 using Stateflows.Common;
 using Stateflows.Common.Subscription;
+using Stateflows.Common.Engine;
 using Stateflows.StateMachines.Extensions;
 using Stateflows.StateMachines.Context.Interfaces;
+using Stateflows.StateMachines.Context.Classes;
 
 namespace Stateflows.StateMachines.EventHandlers
 {
@@ -18,6 +20,8 @@ namespace Stateflows.StateMachines.EventHandlers
                 var executor = context.Behavior.GetExecutor();
                 if (executor.Initialized)
                 {
+                    await OwnedBehaviorReset.ResetAsync(executor.Context.Context, executor.ServiceProvider, request.Mode,
+                        RootContext.GetHostedBehaviorIds(executor.Context.Context));
                     executor.Reset(request.Mode);
                     if (request.Mode == ResetMode.Full)
                         await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(executor.Context.Context, executor.ServiceProvider);

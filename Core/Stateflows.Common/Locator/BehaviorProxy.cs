@@ -26,14 +26,22 @@ namespace Stateflows.Common.Locator
         {
             Behavior = behavior;
             Interceptor = interceptor;
+            if (behavior is IWatchClientInterceptorHost watchHost)
+                watchHost.SetWatchClientInterceptor(interceptor);
             ServiceProvider = serviceProvider;
             dispatchObserver = serviceProvider.GetService<IBehaviorDispatchObserver>();
             logger = serviceProvider.GetRequiredService<ILogger<BehaviorProxy>>();
         }
 
-        public async Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
+        public Task<SendResult> SendAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
+            => SendCoreAsync(@event, headers, preserveSender: false);
+
+        internal Task<SendResult> SendFromFrameworkAsync(EventHolder envelope, IDictionary<string, object> headers = null)
+            => SendCoreAsync(envelope, headers, preserveSender: true);
+
+        private async Task<SendResult> SendCoreAsync<TEvent>(TEvent @event, IDictionary<string, object> headers, bool preserveSender)
         {
-            var eventHolder = @event.ToTypedEventHolder(headers);
+            var eventHolder = PrepareDelivery(@event, headers, preserveSender);
             return dispatchObserver == null
                 ? await DispatchAsync()
                 : await dispatchObserver.SendAsync(Id, eventHolder, DispatchAsync);
@@ -66,7 +74,7 @@ namespace Stateflows.Common.Locator
 
         public async Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object> headers = null)
         {
-            var eventHolder = @event.ToTypedEventHolder(headers);
+            var eventHolder = PrepareDelivery(@event, headers);
             return dispatchObserver == null
                 ? await DispatchAsync()
                 : await dispatchObserver.SendAsync(Id, eventHolder, DispatchAsync);
@@ -88,7 +96,7 @@ namespace Stateflows.Common.Locator
 
         public async Task<RequestResult<TResponse>> RequestAsync<TResponse>(IRequest<TResponse> request, IDictionary<string, object> headers = null)
         {
-            var eventHolder = request.ToTypedEventHolder(headers);
+            var eventHolder = PrepareDelivery(request, headers);
             return dispatchObserver == null
                 ? await DispatchAsync()
                 : await dispatchObserver.RequestAsync(Id, eventHolder, DispatchAsync);
@@ -120,6 +128,25 @@ namespace Stateflows.Common.Locator
                     ? new RequestResult<TResponse>(eventHolder, EventStatus.Undelivered)
                     : await dispatch;
             }
+        }
+
+        private static EventHolder PrepareDelivery<TEvent>(TEvent payload, IDictionary<string, object> headers, bool preserveSender = false)
+        {
+            // A caller can reuse an envelope. Only the transport copy owns this hop's headers.
+            var envelope = headers == null && payload is EventHolder existing
+                ? existing.CopyForDispatch().ToTypedEventHolder()
+                : payload.ToTypedEventHolder(headers);
+            envelope.Headers[EventHeaderNames.DeliveryId] = payload is EventHolder observed
+                ? BehaviorDispatchAmbient.GetObservedDeliveryId(observed) ?? Guid.NewGuid()
+                : Guid.NewGuid();
+            if (!preserveSender)
+            {
+                if (BehaviorDispatchAmbient.Sender is { } sender && sender.Type != BehaviorType.System)
+                    envelope.Headers[EventHeaderNames.SenderId] = sender;
+                else
+                    envelope.Headers.Remove(EventHeaderNames.SenderId);
+            }
+            return envelope;
         }
 
         private async Task ObserveDispatchCompletionAsync(Task dispatch, IDisposable dispatchScope)

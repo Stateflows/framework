@@ -4,10 +4,11 @@ using System.Reflection;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
+using Stateflows.Common;
 
 namespace Stateflows.Entities;
 
-internal sealed class EntityValueJsonConverter : JsonConverter
+internal sealed class EntityValueJsonConverter(IStateflowsObfuscator obfuscator = null) : JsonConverter
 {
     public override bool CanConvert(Type objectType)
         => typeof(EntityValueProxy).IsAssignableFrom(objectType) || EntityValue.IsFieldInterface(objectType);
@@ -29,7 +30,10 @@ internal sealed class EntityValueJsonConverter : JsonConverter
                 writer.WritePropertyName(PropertyName(property, serializer));
                 var uninitialized = EntityValue.IsFieldInterface(property.PropertyType) &&
                     !proxy.Data.Values.ContainsKey(property.Name);
-                serializer.Serialize(writer, uninitialized ? null : property.GetValue(value), property.PropertyType);
+                var field = uninitialized ? null : property.GetValue(value);
+                if (obfuscator != null)
+                    field = obfuscator.Obfuscate(field, property);
+                serializer.Serialize(writer, field, obfuscator != null ? field?.GetType() : property.PropertyType);
             }
             writer.WriteEndObject();
         }

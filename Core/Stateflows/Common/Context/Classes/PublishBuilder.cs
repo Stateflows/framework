@@ -38,14 +38,14 @@ internal sealed class PublishBuilder : IPublishBuilder
         return this;
     }
 
-    internal static IDictionary<string, object> BuildHeaders(Action<IPublishBuilder> buildAction, IDictionary<string, object>? overrides)
+    internal static IDictionary<string, object> BuildHeaders(Action<IPublishBuilder>? buildAction, IDictionary<string, object>? overrides)
     {
-        ArgumentNullException.ThrowIfNull(buildAction);
         var builder = new PublishBuilder();
-        buildAction(builder);
+        buildAction?.Invoke(builder);
         if (overrides != null)
             foreach (var header in overrides)
                 builder.headers[header.Key] = header.Value;
+        
         return new Dictionary<string, object>(builder.headers);
     }
 }

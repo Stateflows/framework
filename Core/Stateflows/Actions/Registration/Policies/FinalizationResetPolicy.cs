@@ -2,6 +2,7 @@
 using System.Threading.Tasks;
 using Stateflows.Common;
 using Stateflows.Common.Context.Classes;
+using Stateflows.Common.Engine;
 using Stateflows.Actions.Context.Interfaces;
 using Stateflows.Actions.Registration.Interfaces;
 
@@ -26,6 +27,7 @@ namespace Stateflows.Actions
             }
             else
             {
+                await OwnedBehaviorReset.ResetAsync(stateflowsContext, ((BaseContext)context).ServiceProvider, resetMode);
                 stateflowsContext.Deleted = true;
             }
         }

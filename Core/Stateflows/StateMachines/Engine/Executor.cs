@@ -232,6 +232,10 @@ namespace Stateflows.StateMachines.Engine
             if (Initialized)
             {
                 Context.Context.Values.Clear();
+                lock (Context.Context.GlobalValues)
+                    Context.Context.GlobalValues.Clear();
+                Context.StatesTree.Root = null;
+                RebuildVerticesTree();
 
                 if (resetMode != ResetMode.KeepVersionAndSubscriptions) // KeepSubscriptions || Full
                 {

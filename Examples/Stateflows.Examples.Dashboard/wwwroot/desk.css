@@ -1,0 +1,15 @@
+:root { color-scheme: light dark; font: 1rem/1.55 system-ui, sans-serif; }
+body { margin: 0; }
+main { max-width: 48rem; margin: auto; padding: 2rem 1rem; }
+section { border: 1px solid GrayText; border-radius: 0.5rem; margin-top: 1.5rem; padding: 1rem; }
+h1, h2 { margin: 0; line-height: 1.2; }
+.eyebrow { font-size: 0.875rem; margin: 0 0 0.5rem; }
+label { display: block; margin-top: 1rem; font-weight: 600; }
+input, select, button { padding: 0.375rem 0.5rem; font: inherit; }
+input { box-sizing: border-box; width: min(100%, 25rem); }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+.row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+fieldset { margin: 1rem 0 0; }
+#instance-help, #result { margin-bottom: 0; }
+li + li { margin-top: 0.5rem; }

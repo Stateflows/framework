@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using Stateflows.Common.Interfaces;
 using Stateflows.Activities.Engine;
 using Stateflows.Activities.Context.Interfaces;
@@ -53,6 +54,7 @@ namespace Stateflows.Activities.Context.Classes
         public TEvent Event { get; private set; }
         
         public Guid EventId => Context.EventHolder.Id;
+        IDictionary<string, object> IExecutionContext.Headers => Context.EventHolder.Headers;
 
         public object LockHandle => Activity.LockHandle;
         public IReadOnlyTree<INodeContext> ActiveNodes => Activity.ActiveNodes;

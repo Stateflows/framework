@@ -40,6 +40,7 @@ namespace Stateflows
                 stateflowsBuilder.EnsureStateflowServices();
                 stateflowsBuilder
                     .ServiceCollection
+                    .AddSingleton(new StateflowsRuntimeInfo("Legacy"))
                     .AddScoped<IStateflowsTenantExecutor>(services => new TenantExecutor(
                         services.GetRequiredService<IStateflowsTenantProvider>(),
                         services.GetRequiredService<ITenantAccessor>(),

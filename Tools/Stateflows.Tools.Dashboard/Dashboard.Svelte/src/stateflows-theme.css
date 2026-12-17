@@ -1,0 +1,299 @@
+[data-theme="stateflows"] {
+  color-scheme: dark;
+
+  --text-scaling: 1.067;
+  --typo-base--font-family: Avenir, Montserrat, Corbel, "URW Gothic", source-sans-pro, sans-serif;
+  --typo-base--color-dark: var(--color-surface-50);
+  --typo-heading--font-family: Optima, Candara, "Noto Sans", source-sans-pro, sans-serif;
+  --typo-heading--font-weight: bold;
+  --typo-heading--color-dark: white;
+
+  /* Stateflows logo blue and the website's call-to-action gold. */
+  --color-primary-50: #eefaff;
+  --color-primary-100: #d3f0fc;
+  --color-primary-200: #a7e0f7;
+  --color-primary-300: #74ccef;
+  --color-primary-400: #39b3e4;
+  --color-primary-500: #0089bf;
+  --color-primary-600: #0075a4;
+  --color-primary-700: #005e85;
+  --color-primary-800: #004865;
+  --color-primary-900: #07364b;
+  --color-primary-950: #102b38;
+  --color-primary-contrast-500: #101518;
+  --color-primary-contrast-600: #fff;
+  --color-secondary-50: #fffbea;
+  --color-secondary-100: #fff3c4;
+  --color-secondary-200: #ffe98c;
+  --color-secondary-300: #ffdd55;
+  --color-secondary-400: #f9cd27;
+  --color-secondary-500: #edbf00;
+  --color-secondary-600: #ba9400;
+  --color-secondary-700: #8b6d00;
+  --color-secondary-800: #634d06;
+  --color-secondary-900: #49380e;
+  --color-secondary-950: #342b15;
+  --color-secondary-contrast-600: #171406;
+
+  --color-tertiary-50: #f0f7fb;
+  --color-tertiary-100: #deedf5;
+  --color-tertiary-200: #c4dbe8;
+  --color-tertiary-300: #a5c4d5;
+  --color-tertiary-400: #88aaba;
+  --color-tertiary-500: #6f91a2;
+  --color-tertiary-600: #587887;
+  --color-tertiary-700: #45606d;
+  --color-tertiary-800: #344953;
+  --color-tertiary-900: #24353e;
+  --color-tertiary-950: #152229;
+  --color-tertiary-contrast-600: #fff;
+
+  --color-surface-50: #f2f2f2;
+  --color-surface-100: #e4e4e4;
+  --color-surface-200: #d0d0d0;
+  --color-surface-300: #b6b6b6;
+  --color-surface-400: #969696;
+  --color-surface-500: #7d7d7d;
+  --color-surface-600: #666;
+  --color-surface-700: #4d4d4d;
+  --color-surface-800: #3b3b3b;
+  --color-surface-900: #303030;
+  --color-surface-950: #242424;
+
+  --sfv-font: var(--typo-base--font-family);
+  --sfv-node-bg: var(--color-surface-900);
+  --sfv-container-bg: var(--color-surface-950);
+  --sfv-region-bg: var(--color-surface-900);
+  --sfv-label-bg: var(--color-surface-950);
+  --sfv-border: var(--color-surface-600);
+  --sfv-grid: var(--color-surface-800);
+  --sfv-text: var(--color-surface-50);
+  --sfv-muted: var(--color-surface-300);
+  --sfv-edge: var(--sfv-border);
+  --sfv-edge-label: var(--sfv-text);
+  --sfv-marker-ink: var(--sfv-border);
+  --sfv-link-hover: rgba(237, 191, 0, 1);
+  --sfv-selection: #138abd;
+  --sfv-operation-selection: var(--sfv-selection);
+  --sfv-selection-foreground: #080f13;
+  --sfv-focus: var(--color-secondary-500);
+  --sfv-focus-bg: color-mix(in srgb, var(--sfv-focus) 20%, transparent);
+}
+
+[data-theme="stateflows"] :is(a[href], .anchor) {
+  color: white;
+  text-decoration-line: none;
+
+  &:hover {
+    color: var(--sfv-link-hover);
+  }
+}
+
+[data-theme="stateflows"] :is(
+  .input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]),
+  .select, .textarea, [data-scope="combobox"][data-part="input"]
+) {
+  @apply preset-outlined-surface-200-800;
+
+  --field-size: var(--text-sm);
+  --tw-ring-color: transparent;
+
+  &:focus {
+    border-color: var(--color-surface-700);
+    outline: 1px solid var(--color-surface-700);
+    outline-offset: -1px;
+  }
+}
+
+[data-theme="stateflows"] .search-input {
+  padding-inline-start: calc(var(--spacing) * 8);
+}
+
+[data-theme="stateflows"] [data-scope="combobox"][data-part="input"] {
+  padding-inline-end: calc(var(--spacing) * 8);
+}
+
+[data-theme="stateflows"] .search-input-icon {
+  display: block;
+  color: var(--sfv-muted);
+}
+
+[data-theme="stateflows"] .scalar-app {
+  --scalar-font: var(--typo-base--font-family);
+  --scalar-background-1: var(--color-surface-950);
+  --scalar-background-2: var(--color-surface-900);
+  --scalar-background-3: var(--color-surface-800);
+  --scalar-background-accent: var(--sfv-focus-bg);
+  --scalar-color-1: var(--color-surface-50);
+  --scalar-color-2: var(--color-surface-200);
+  --scalar-color-3: var(--color-surface-300);
+  --scalar-color-accent: var(--color-primary-300);
+  --scalar-focus-color: var(--sfv-focus);
+  --scalar-border-color: var(--color-surface-800);
+  --scalar-border-width: 1px;
+  --scalar-sidebar-background-1: var(--scalar-background-2);
+  --scalar-sidebar-item-hover-background: var(--scalar-background-3);
+  --scalar-sidebar-item-hover-color: var(--scalar-color-1);
+  --scalar-sidebar-item-active-background: var(--sfv-selection);
+  --scalar-sidebar-color-active: var(--sfv-selection-foreground);
+  --scalar-button-1: var(--color-primary-500);
+  --scalar-button-1-hover: var(--color-primary-400);
+  --scalar-button-1-color: var(--color-primary-contrast-500);
+
+  & .scalar-sidebar-button[aria-expanded]:not([aria-current="page"]) {
+    color: white;
+  }
+
+  & [data-addressbar-part="bar"] {
+    background-color: var(--scalar-background-2);
+    border-radius: var(--radius-base);
+
+    &:focus-within {
+      outline: 1px solid var(--color-surface-700);
+      outline-offset: -1px;
+    }
+
+    & > .pointer-events-none {
+      border-radius: inherit;
+    }
+  }
+}
+
+[data-theme="stateflows"] [data-scope="radio-group"][data-part="control"]:has(> [data-part="indicator"]) {
+  & > [data-part="indicator"] {
+    background-color: var(--sfv-selection);
+  }
+
+  & [data-part="item-text"] {
+    transition: none;
+
+    &[data-state="checked"] {
+      color: var(--sfv-selection-foreground);
+    }
+  }
+
+  & [data-part="item"] {
+    transition: none;
+
+    &[data-state="unchecked"]:hover {
+      @apply preset-tonal;
+
+      & [data-part="item-text"] {
+        color: white;
+      }
+    }
+  }
+}
+
+[data-theme="stateflows"] [data-scope="tree-view"][data-selected]:is([data-part="item"], [data-part="branch-control"]),
+[data-theme="stateflows"] .visualizer :is(.operation-row.operation-selected, .edge-label.selected) {
+  background-color: var(--sfv-operation-selection);
+  color: var(--sfv-selection-foreground);
+}
+
+[data-theme="stateflows"] [data-scope="tree-view"][data-selected]:is([data-part="item"], [data-part="branch-control"]):not(:focus-visible) {
+  outline: 2px solid var(--sfv-selection);
+  outline-offset: -2px;
+}
+
+[data-theme="stateflows"] .visualizer .edge-label {
+  border-radius: var(--radius-base);
+  font-weight: normal;
+  padding-inline: 6px;
+}
+
+[data-theme="stateflows"] .visualizer .marker[data-kind="FinalState"] {
+  & > svg:first-of-type > circle:first-child {
+    fill: none;
+  }
+
+  & > svg:first-of-type > circle:last-child {
+    fill: var(--sfv-marker-ink);
+  }
+
+  &.selected {
+    --sfv-marker-ink: var(--sfv-selection);
+
+    & > svg:first-of-type {
+      stroke: var(--sfv-selection);
+    }
+
+    & > .selection-contour {
+      display: none;
+    }
+  }
+}
+
+[data-theme="stateflows"] .visualizer .marker:is([data-kind="History"], [data-kind="Fork"], [data-kind="Join"], [data-kind="Junction"], [data-kind="Choice"]).selected {
+  --sfv-marker-ink: var(--sfv-selection);
+
+  &[data-kind="History"] {
+    --sfv-marker-ink: var(--sfv-selection-foreground);
+  }
+
+  & > svg:first-of-type {
+    fill: var(--sfv-selection);
+    stroke: var(--sfv-selection);
+  }
+
+  & > .selection-contour {
+    display: none;
+  }
+}
+
+[data-theme="stateflows"] .visualizer .shape.uml:not(.marker, .region) {
+  --sfv-heading-paint-stop: var(--sfv-state-heading-height);
+  --sfv-heading-paint-origin: padding-box;
+
+  &[data-region-heading] {
+    --sfv-heading-paint-stop: var(--sfv-region-heading-height);
+    --sfv-heading-paint-origin: border-box;
+  }
+}
+
+[data-theme="stateflows"] .visualizer .shape.uml.diagram-container:not(.marker, .region, .selected) {
+  background-image: linear-gradient(var(--sfv-node-bg) var(--sfv-heading-paint-stop), transparent var(--sfv-heading-paint-stop));
+  background-origin: var(--sfv-heading-paint-origin);
+  background-clip: padding-box;
+}
+
+[data-theme="stateflows"] .visualizer .uml.region.region-heading-selected {
+  border-top-color: var(--sfv-selection);
+}
+
+/* Thicken the painted frame without shifting the compartments. */
+[data-theme="stateflows"] .visualizer .svelte-flow__node:has(> .shape.uml.selected:not(.marker, .region))::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2.5px solid var(--sfv-selection);
+  border-radius: var(--sfv-radius, 10px);
+  pointer-events: none;
+}
+
+[data-theme="stateflows"] .visualizer .shape.uml.selected:not(.marker, .region) {
+  border-color: transparent;
+  background-color: var(--sfv-selection);
+
+  & > .heading {
+    color: var(--sfv-selection-foreground);
+
+    & > .collapse-toggle {
+      border-color: currentColor;
+    }
+  }
+
+  &:not(:has(> :is(.operations, .substates)), .focused) {
+    box-shadow: none;
+  }
+
+  &:is(:has(> :is(.operations, .substates)), .diagram-container:has(> .heading > .collapse-toggle[aria-expanded="true"])) {
+    background: linear-gradient(transparent var(--sfv-heading-paint-stop), var(--sfv-shape-fill) var(--sfv-heading-paint-stop))
+        var(--sfv-heading-paint-origin) padding-box,
+      var(--sfv-selection) border-box;
+  }
+
+  & > .heading + :is(.operations, .substates) {
+    border-top-color: var(--sfv-selection);
+  }
+}

@@ -21,6 +21,13 @@ namespace Stateflows.StateMachines.Context.Classes
 
         internal Executor Executor { get; set; }
 
+        internal static IEnumerable<BehaviorId> GetHostedBehaviorIds(StateflowsContext context)
+            => context.Values.TryGetValue(Constants.StateValues, out var value) &&
+               value is Dictionary<string, StateValues> stateValues
+                ? stateValues.Values.Where(state => state.BehaviorId.HasValue)
+                    .Select(state => state.BehaviorId.Value)
+                : [];
+
         public RootContext(StateflowsContext context, Executor executor, EventHolder @event)
         {
             stateflowsContext = context;

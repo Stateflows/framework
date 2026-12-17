@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Stateflows.Common.Locator;
 using Stateflows.Common.Utilities;
 
 namespace Stateflows.Common.Subscription;
@@ -26,7 +27,9 @@ internal static class NotificationDelivery
             }
             using (behavior)
             {
-                var result = await StateflowsJsonConverter.Clone(notification).SendAsync(behavior);
+                var result = behavior is BehaviorProxy proxy
+                    ? await proxy.SendFromFrameworkAsync(notification)
+                    : await StateflowsJsonConverter.Clone(notification).SendAsync(behavior);
                 if (result.Status is not EventStatus.Consumed and not EventStatus.Initialized and not EventStatus.Duplicated)
                     logger.LogWarning("Delivery of notification {NotificationName} to behavior {BehaviorId} returned {Status}.",
                         notification.Name, id, result.Status);

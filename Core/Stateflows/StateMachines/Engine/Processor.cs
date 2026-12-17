@@ -60,6 +60,7 @@ namespace Stateflows.StateMachines.Engine
                 if (forcedReset && !eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion))
                     selectedVersion = 0;
 
+                var originalContext = execution.Context;
                 var stateflowsContext = forcedReset
                     ? new StateflowsContext(id)
                     : execution.Context;
@@ -79,6 +80,8 @@ namespace Stateflows.StateMachines.Engine
 
                 if (forcedReset)
                 {
+                    await OwnedBehaviorReset.ResetAsync(originalContext, serviceProvider, ResetMode.Full,
+                        RootContext.GetHostedBehaviorIds(originalContext));
                     await valueStorage.ClearAsync(id);
                     await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(stateflowsContext, serviceProvider);
                 }

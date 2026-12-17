@@ -13,12 +13,12 @@ public interface IPublishes<TReturn>
     /// <param name="notification">The notification payload to publish.</param>
     /// <param name="buildAction">Configures notification headers.</param>
     /// <param name="headers">Additional headers, which override builder-configured headers.</param>
-    void Publish<TNotification>(TNotification notification, Action<IPublishBuilder> buildAction, IDictionary<string, object>? headers = null)
+    void Publish<TNotification>(TNotification notification, Action<IPublishBuilder>? buildAction = null, IDictionary<string, object>? headers = null)
         => PublishRange([notification], buildAction, headers);
 
     /// <summary>Publishes multiple notifications during the current behavior turn.</summary>
     /// <param name="notifications">The notification payloads to publish.</param>
     /// <param name="buildAction">Configures headers applied to each notification.</param>
     /// <param name="headers">Additional headers, which override builder-configured headers.</param>
-    void PublishRange<TNotification>(IEnumerable<TNotification> notifications, Action<IPublishBuilder> buildAction, IDictionary<string, object>? headers = null);
+    void PublishRange<TNotification>(IEnumerable<TNotification> notifications, Action<IPublishBuilder>? buildAction = null, IDictionary<string, object>? headers = null);
 }

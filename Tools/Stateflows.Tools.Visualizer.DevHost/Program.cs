@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Stateflows;
@@ -7,6 +8,8 @@ using Stateflows.Examples.StreamingTelemetry;
 using Stateflows.Extensions.MinimalAPIs;
 using Stateflows.StateMachines;
 using Stateflows.Tools.Visualizer.DevHost;
+using Stateflows.Tools.Dashboard.Inspection;
+using Stateflows.Tools.Dashboard.Inspection.Definitions;
 
 var builder = WebApplication.CreateBuilder(args);
 if (!builder.Environment.IsDevelopment())
@@ -16,7 +19,28 @@ builder.Services.AddProblemDetails();
 builder.Services.AddSingleton<DefinitionCatalog>();
 builder.Services.AddSingleton<Capture>();
 builder.Services.AddSingleton<DebugSession>();
-builder.Services.AddStateflows(stateflows => stateflows
+var inspectionEnabled = builder.Configuration["Inspection:Token"] is { Length: >= 24 };
+if (inspectionEnabled)
+{
+    builder.Services.AddAuthentication(InspectionAuthentication.SchemeName)
+        .AddScheme<AuthenticationSchemeOptions, InspectionAuthentication>(InspectionAuthentication.SchemeName, _ => { });
+    builder.Services.AddAuthorization(options =>
+    {
+        options.AddPolicy("Stateflows.Inspection.Read", policy => policy.RequireAuthenticatedUser());
+        options.AddPolicy("Stateflows.Inspection.Live", policy => policy.RequireAuthenticatedUser());
+    });
+}
+builder.Services.AddStateflows(stateflows =>
+{
+    if (inspectionEnabled)
+    {
+        stateflows.AddOpenTelemetry().AddDashboardInspection(new InspectionOptions
+        {
+            EnableLiveDebugging = true,
+            CanInspect = (principal, tenant, _) => principal.Identity?.IsAuthenticated == true && tenant == "host"
+        });
+    }
+    stateflows
     .UseFullNamesFor(TypedElements.None)
 #if LIFECARE_MODELS
     .AddResource(Lifecare_Clearing.Api.StateMachines.ProcessBase.ProcessBase.StateMachineResourceName, _ => { })
@@ -42,7 +66,8 @@ builder.Services.AddStateflows(stateflows => stateflows
     .AddActivities(activities => activities
         .AddObserver<NetworkObserver>()
         .AddActivity("NestedCalculation", SampleModels.BuildActivity)
-        .AddActivity<TelemetryActivity>(TelemetryActivity.Name)));
+        .AddActivity<TelemetryActivity>(TelemetryActivity.Name));
+});
 builder.Host.UseOrleans(silo => silo
     .UseLocalhostClustering(builder.Configuration.GetValue("Visualizer:SiloPort", 11127),
         builder.Configuration.GetValue("Visualizer:GatewayPort", 30017),
@@ -53,6 +78,12 @@ builder.Host.UseOrleans(silo => silo
 var app = builder.Build();
 await app.Services.GetRequiredService<DefinitionCatalog>().LoadAsync(app.Services);
 app.UseExceptionHandler();
+if (inspectionEnabled)
+{
+    app.UseAuthentication();
+    app.UseAuthorization();
+    await app.MapDashboardInspectionAsync();
+}
 app.UseDefaultFiles();
 app.UseStaticFiles();
 app.MapGet("/api/definitions", (DefinitionCatalog catalog) => Results.Ok(new { catalog.Machines, catalog.Activities, catalog.Actions }));
@@ -136,6 +167,7 @@ app.MapPost("/api/demo/machine/{instance}/{command}", async (string instance, st
             case "synchronize": result = await machine.SendAsync(new Synchronize()); break;
             case "resume": result = await machine.SendAsync(new Resume()); break;
             case "refresh": result = await machine.SendAsync(new Refresh()); break;
+            case "trace": result = await machine.SendAsync(new TraceSample()); break;
             default: return Results.BadRequest(new { error = "Unknown development command." });
         }
         var snapshot = await machine.GetStatusAsync();

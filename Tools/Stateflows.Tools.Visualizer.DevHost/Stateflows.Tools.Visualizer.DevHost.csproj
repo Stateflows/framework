@@ -17,6 +17,8 @@
     <ProjectReference Include="..\..\Extensions\Stateflows.Extensions.MinimalAPIs\Stateflows.Extensions.MinimalAPIs.csproj" />
     <ProjectReference Include="..\..\Runtimes\Stateflows.Runtimes.Orleans\Stateflows.Runtimes.Orleans.csproj" />
     <ProjectReference Include="..\..\Extensions\Stateflows.Extensions.PlantUml\Stateflows.Extensions.PlantUml.csproj" />
+    <ProjectReference Include="..\..\Extensions\Stateflows.Extensions.OpenTelemetry\Stateflows.Extensions.OpenTelemetry.csproj" />
+    <ProjectReference Include="..\Stateflows.Tools.Dashboard\Stateflows.Tools.Dashboard.csproj" />
     <Compile Include="..\..\Examples\Stateflows.Examples.StreamingTelemetry\Contracts.cs" Link="Examples\Contracts.cs" />
     <Compile Include="..\..\Examples\Stateflows.Examples.StreamingTelemetry\TelemetryActivity.cs" Link="Examples\TelemetryActivity.cs" />
     <Compile Include="..\..\Examples\Stateflows.Examples.StreamingTelemetry\TelemetryActions.cs" Link="Examples\TelemetryActions.cs" />

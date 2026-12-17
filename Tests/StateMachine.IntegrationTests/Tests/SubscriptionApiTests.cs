@@ -26,7 +26,6 @@ public class SubscriptionApiTests
         Assert.AreEqual(7, overridden[EventHeaderNames.TimeToLive]);
         Assert.AreEqual(1, overrides.Count);
         Assert.AreEqual(7, overrides[EventHeaderNames.TimeToLive]);
-        Assert.ThrowsExactly<ArgumentNullException>(() => PublishBuilder.BuildHeaders(null!, null));
     }
 
     [TestMethod]

@@ -2,6 +2,7 @@ using Stateflows;
 using Stateflows.Common;
 using Stateflows.Common.Interfaces;
 using Stateflows.StateMachines;
+using Stateflows.Tools.Dashboard.Inspection.Definitions;
 using System.Collections;
 
 namespace Stateflows.Tools.Visualizer.DevHost;

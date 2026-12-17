@@ -13,9 +13,11 @@ namespace StateMachine.IntegrationTests.Tests
     public class Context : StateflowsTestClass
     {
         public bool EnumGet = false;
+        public bool NullableEnumGet = false;
         public bool IntGet = false;
         public bool GuidGet = false;
         public Foo EnumValue = Foo.First;
+        public Foo? NullableEnumValue = null;
         public int IntValue = 0;
         public Guid GuidValue = Guid.Empty;
 
@@ -46,6 +48,7 @@ namespace StateMachine.IntegrationTests.Tests
                             .AddOnEntry(async c =>
                             {
                                 (EnumGet, EnumValue) = await c.Behavior.Values.TryGetAsync<Foo>(nameof(Foo));
+                                (NullableEnumGet, NullableEnumValue) = await c.Behavior.Values.TryGetAsync<Foo?>(nameof(Foo));
                                 (IntGet, IntValue) = await c.Behavior.Values.TryGetAsync<int>(nameof(Foo));
                                 (GuidGet, GuidValue) = await c.Behavior.Values.TryGetAsync<Guid>(nameof(Guid));
                             })
@@ -64,8 +67,10 @@ namespace StateMachine.IntegrationTests.Tests
             }
 
             Assert.IsTrue(EnumGet);
+            Assert.IsTrue(NullableEnumGet);
             Assert.IsTrue(IntGet);
             Assert.AreEqual(Foo.Last, EnumValue);
+            Assert.AreEqual(Foo.Last, NullableEnumValue);
             Assert.AreEqual((int)Foo.Last, IntValue);
 
             Assert.IsTrue(GuidGet);

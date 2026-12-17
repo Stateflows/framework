@@ -35,7 +35,7 @@ internal class AIAgentContext(IBehaviorContext functionContext, IInput input, IO
     public Task<SendResult> DispatchAsync<TEvent>(TEvent @event, IDictionary<string, object>? headers = null)
         => functionContext.DispatchAsync(@event, headers);
 
-    public void PublishRange<TNotification>(IEnumerable<TNotification> notifications, Action<IPublishBuilder> buildAction, IDictionary<string, object>? headers = null)
+    public void PublishRange<TNotification>(IEnumerable<TNotification> notifications, Action<IPublishBuilder>? buildAction, IDictionary<string, object>? headers = null)
     {
         functionContext.PublishRange(notifications, buildAction, headers);
     }

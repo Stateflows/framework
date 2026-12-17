@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.StaticFiles;
 using Stateflows.Common.Registration.Interfaces;
 using Stateflows.Extensions.MinimalAPIs;
 using Stateflows.Tools.Dashboard;
+using Stateflows.Tools.Dashboard.Inspection;
 
 namespace Stateflows
 {
@@ -25,39 +27,60 @@ namespace Stateflows
             var options = new DashboardOptions();
             configure?.Invoke(options);
             builder.ServiceCollection.AddSingleton(options);
+            builder.ServiceCollection.AddStateflowsMinimalAPIs();
+            DashboardAccess.Register(builder.ServiceCollection);
 
             builder.AddPlantUml();
 
             return builder;
         }
 
-        private static bool _dashboardMapped;
+        private static readonly ConditionalWeakTable<IEndpointRouteBuilder, object> Mapped = new();
 
         /// <summary>
-        /// Mounts the Stateflows Dashboard Angular SPA.
-        /// Must be called after <c>app.UseStaticFiles()</c> and
-        /// <c>app.MapStateflowsMinimalAPIsEndpoints()</c>.
+        /// Mounts the dashboard's generated behavior APIs and UI. If inspection was registered,
+        /// also mounts the inspection dashboard and requires a configured dashboard access token.
         /// </summary>
         [DebuggerHidden]
         public static IEndpointRouteBuilder UseStateflowsDashboard(
             this IEndpointRouteBuilder builder,
             Action<DashboardOptions>? configure = null)
         {
-            if (_dashboardMapped) return builder;
-            _dashboardMapped = true;
-            
-            builder.MapStateflowsMinimalAPIsEndpoints(b => b
-                .SetApiRoutePrefix("stateflows-dashboard")
-                .ConfigureAllEndpoints(c => c.ConfigureHandler(h => h.ExcludeFromDescription()))
-            );
+            if (Mapped.TryGetValue(builder, out _)) return builder;
 
-            // Resolve options — prefer DI-registered instance so that settings from
-            // AddDashboard() are honoured; allow call-site overrides on top of that.
-            var options = builder is IApplicationBuilder app
-                ? app.ApplicationServices.GetService<DashboardOptions>() ?? new DashboardOptions()
-                : new DashboardOptions();
+            var options = builder.ServiceProvider.GetService<DashboardOptions>() ?? new DashboardOptions();
+            var access = builder.ServiceProvider.GetService<DashboardAccess>();
+            var inspection = builder.ServiceProvider.GetService<InspectionOptions>();
+            if (inspection is not null && access?.IsConfigured != true)
+                throw new InvalidOperationException($"Call AddDashboard() and configure {DashboardAccess.TokenKey} to use dashboard inspection.");
 
             configure?.Invoke(options);
+            Mapped.Add(builder, new object());
+
+            var behaviors = builder.MapGroup("");
+            if (access?.IsConfigured == true)
+            {
+                behaviors.WithGroupName(DashboardAccess.Document).WithMetadata(DashboardAccess.Endpoint)
+                    .RequireAuthorization(DashboardAccess.Scheme);
+                var openApi = builder.MapOpenApi($"/stateflows/inspection/api/v1/{{documentName:regex(^{DashboardAccess.Document}$)}}.json")
+                    .WithMetadata(DashboardAccess.Endpoint)
+                    .RequireAuthorization(DashboardAccess.Scheme);
+                if (options.AuthorizationPolicyName is { } policy)
+                {
+                    behaviors.RequireAuthorization(policy);
+                    openApi.RequireAuthorization(policy);
+                }
+            }
+            behaviors.MapStateflowsMinimalAPIsEndpoints(b =>
+            {
+                b.SetApiRoutePrefix("stateflows-dashboard");
+                if (inspection?.EnableTraceHeaders == true)
+                    b.UseDashboardTraceHeaders();
+                if (access?.IsConfigured != true)
+                    b.ConfigureAllEndpoints(c => c.ConfigureHandler(h => h.ExcludeFromDescription()));
+            });
+            if (inspection is not null)
+                InspectionRegistration.MapInspectionEndpoints(builder, useDashboardAccess: true);
 
             var routePrefix = options.RoutePrefix.TrimEnd('/');
 

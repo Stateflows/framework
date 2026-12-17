@@ -444,7 +444,7 @@ namespace Stateflows.Activities.Engine
             return host(async () =>
             {
                 using var inspection = session.Executor.BindInspection();
-                using var observation = BehaviorObservation.Enter(id, session.ServiceScope.ServiceProvider);
+                using var observation = BehaviorObservation.Enter(id, session.ServiceScope.ServiceProvider, session.Context.Context);
                 using var pendingTasks = new PendingTasksScope();
                 using var invocationProvenance = session.Context.BeginInvocationProvenance(streamed: true, callRoot: true);
                 session.Context.IsStreamingExecution = true;
@@ -572,6 +572,7 @@ namespace Stateflows.Activities.Engine
             var forcedReset = EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.ForcedReset);
             if (forcedReset && !eventHolder.Headers.ContainsKey(EventHeaderNames.BehaviorVersion))
                 selectedVersion = 0;
+            var originalContext = execution.Context;
             var stateflowsContext = forcedReset
                 ? new StateflowsContext(id)
                 : execution.Context;
@@ -590,7 +591,10 @@ namespace Stateflows.Activities.Engine
             }
 
             if (forcedReset)
+            {
+                await OwnedBehaviorReset.ResetAsync(originalContext, serviceProvider, ResetMode.Full);
                 await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(stateflowsContext, serviceProvider);
+            }
 
             var embedding = EventHeaderValues.Get<BehaviorEmbedding>(eventHolder.Headers, EventHeaderNames.BehaviorEmbedding);
             if (embedding != null)

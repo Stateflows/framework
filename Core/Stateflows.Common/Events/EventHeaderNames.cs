@@ -14,6 +14,8 @@ public static class EventHeaderNames
     public const string DeferralGuardDelegation = "x-stateflows-deferral-guard-delegation";
     public const string DeferralGuardRequest = "x-stateflows-deferral-guard-request";
     public const string DeferralGuardResponse = "x-stateflows-deferral-guard-response";
+    /// <summary>Identifies one dispatch to one recipient, independently of the event ID.</summary>
+    public const string DeliveryId = "x-stateflows-delivery-id";
     public const string EventId = "x-stateflows-event-id";
     public const string ForcedReset = "x-stateflows-forced-reset";
     /// <summary>Opts a published notification into delivery and retention for open subscriptions.</summary>

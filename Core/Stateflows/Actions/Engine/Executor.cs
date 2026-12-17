@@ -191,6 +191,7 @@ namespace Stateflows.Actions.Engine
             }
             else if (eventHolder is EventHolder<Reset> resetHolder)
             {
+                await OwnedBehaviorReset.ResetAsync(StateflowsContext, ServiceProvider, resetHolder.Payload.Mode);
                 ResetBehavior(resetHolder.Payload.Mode);
                 if (resetHolder.Payload.Mode == ResetMode.Full)
                     await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(StateflowsContext, ServiceProvider);
@@ -328,7 +329,10 @@ namespace Stateflows.Actions.Engine
             foreach (var token in context.OutputTokens)
                 await interceptor.DoTokenOutputAsync(StateflowsContext, context, token);
 
-            await Hub.PublishRangeAsync(context.OutputTokens.ToOutputNotifications(context.Behavior.Id));
+            var notifications = context.OutputTokens.ToOutputNotifications(context.Behavior.Id);
+            foreach (var notification in notifications)
+                await interceptor.DoNotificationPublishedAsync(StateflowsContext, context, notification);
+            await Hub.PublishRangeAsync(notifications);
         }
 
 
@@ -342,6 +346,8 @@ namespace Stateflows.Actions.Engine
         private void ResetBehavior(ResetMode resetMode)
         {
             StateflowsContext.Values.Clear();
+            lock (StateflowsContext.GlobalValues)
+                StateflowsContext.GlobalValues.Clear();
 
             if (resetMode != ResetMode.KeepVersionAndSubscriptions) // KeepSubcscriptions || Full
             {

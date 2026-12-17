@@ -35,7 +35,8 @@ namespace Stateflows.Common.Engine
 
         public async Task<EventStatus> ProcessEventAsync<TEvent>(IEventContext<TEvent> context, Func<Task<EventStatus>> next)
         {
-            using var observation = BehaviorObservation.Enter(context.Behavior.Id, context.Behavior.ServiceProvider);
+            using var observation = BehaviorObservation.Enter(context.Behavior.Id, context.Behavior.ServiceProvider,
+                (context as global::Stateflows.Common.Context.Classes.BaseContext)?.Context);
             if (context.Behavior.Id.Type == BehaviorType.System)
                 return await next();
             return await InterceptorPipeline.RunAsync(interceptors.ToArray(), next,
@@ -121,6 +122,18 @@ namespace Stateflows.Common.Engine
             foreach (var interceptor in GetScopedInterceptors(state))
                 await interceptor.NotificationPublishedAsync(context, notification, headers);
         }
+
+        private static readonly ConcurrentDictionary<Type, Func<CommonInterceptor, StateflowsContext, IBehaviorActionContext, EventHolder, Task>> NotificationDispatchers = new();
+
+        internal Task DoNotificationPublishedAsync(StateflowsContext state, IBehaviorActionContext context, EventHolder notification)
+            => NotificationDispatchers.GetOrAdd(notification.PayloadType, type => typeof(CommonInterceptor)
+                .GetMethod(nameof(DispatchNotificationAsync), BindingFlags.NonPublic | BindingFlags.Static)!
+                .MakeGenericMethod(type)
+                .CreateDelegate<Func<CommonInterceptor, StateflowsContext, IBehaviorActionContext, EventHolder, Task>>())(this, state, context, notification);
+
+        private static Task DispatchNotificationAsync<TNotification>(CommonInterceptor interceptor, StateflowsContext state,
+            IBehaviorActionContext context, EventHolder notification)
+            => interceptor.NotificationPublishedAsync(state, context, ((EventHolder<TNotification>)notification).Payload, notification.Headers);
 
         public async Task RequestRespondedAsync<TRequest, TResponse>(IBehaviorActionContext context, TRequest request, TResponse response)
             where TRequest : IRequest<TResponse>

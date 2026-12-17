@@ -62,6 +62,8 @@ public sealed partial class BehaviorNotificationTests
             Assert.AreEqual(2, blockedPending.Length);
             Assert.AreEqual(blocked.Id, blockedPending[0].Notification.Id);
             Assert.AreEqual(queued.Id, blockedPending[1].Notification.Id);
+            Assert.AreEqual(blockedPending[0].DeliveryId, DeliveryHeader(blockedPending[0].Notification));
+            Assert.AreNotEqual(DeliveryHeader(blockedPending[0].Notification), DeliveryHeader(blockedPending[1].Notification));
             Assert.IsTrue(calls.DispatchStarted.ContainsKey(blocked.Id));
             Assert.IsFalse(calls.DispatchStarted.ContainsKey(queued.Id),
                 "N2 must remain queued while N1 is blocked, even after the other subscriber has confirmed delivery.");
@@ -117,6 +119,8 @@ public sealed partial class BehaviorNotificationTests
             await ReceiveDeliveryReminderAsync(subscriptions);
             var retry = await calls.ReadAttemptAsync(Event<CustomNotification>.Name, failed: false);
             Assert.AreEqual(failed.Id, retry.NotificationId);
+            Assert.AreEqual(pending[0].DeliveryId, retry.DeliveryId);
+            Assert.AreEqual(firstFailure.DeliveryId, retry.DeliveryId);
             await calls.ReadConfirmationAsync(GetBehaviorGrainKey(failedSubscriber));
             Assert.AreEqual(0,
                 (await subscriptions.GetPendingDeliveriesAsync(GetBehaviorGrainKey(failedSubscriber), 10)).Length);
@@ -899,7 +903,12 @@ public sealed partial class BehaviorNotificationTests
         throw new TimeoutException($"Notification '{expectedText}' was not delivered.");
     }
 
-    private sealed record DeliveryAttempt(string NotificationName, Guid NotificationId, EventStatus Status, bool Failed);
+    private static Guid DeliveryHeader(OrleansEventHolder notification)
+        => notification.Headers.TryGetValue(EventHeaderNames.DeliveryId, out var header)
+            ? Guid.Parse(StateflowsJsonConverter.DeserializeObject(header).ToString()!)
+            : Guid.Empty;
+
+    private sealed record DeliveryAttempt(string NotificationName, Guid NotificationId, EventStatus Status, bool Failed, Guid DeliveryId);
 
     private sealed record DeliveryConfirmation(string SubscriberGrainKey, Guid[] DeliveryIds);
 
@@ -930,6 +939,7 @@ public sealed partial class BehaviorNotificationTests
                 context.InterfaceMethod.Name == nameof(IBehaviorGrain.ProcessEventAsync))
             {
                 var notification = (OrleansEventHolder)context.Request.GetArgument(0)!;
+                var deliveryId = DeliveryHeader(notification);
                 DispatchStarted.TryAdd(notification.Id, 0);
                 var shouldBlock = notification.Name == BlockNotificationName &&
                     Interlocked.CompareExchange(ref blocked, 1, 0) == 0;
@@ -941,7 +951,7 @@ public sealed partial class BehaviorNotificationTests
 
                 if (FailBeforeInvokeOnce.TryRemove(notification.Name, out _))
                 {
-                    RecordAttempt(new(notification.Name, notification.Id, EventStatus.Failed, true));
+                    RecordAttempt(new(notification.Name, notification.Id, EventStatus.Failed, true, deliveryId));
                     throw new InvalidOperationException("Injected notification delivery failure.");
                 }
 
@@ -952,7 +962,7 @@ public sealed partial class BehaviorNotificationTests
                         Status = requestedStatus,
                         Validation = new EventValidation(true)
                     };
-                    RecordAttempt(new(notification.Name, notification.Id, requestedStatus, false));
+                    RecordAttempt(new(notification.Name, notification.Id, requestedStatus, false, deliveryId));
                     return;
                 }
 
@@ -964,7 +974,7 @@ public sealed partial class BehaviorNotificationTests
                         Validation = new EventValidation(true)
                     };
                     RecordAttempt(new(
-                        notification.Name, notification.Id, requestedStatus, requestedStatus is EventStatus.Failed or EventStatus.Overloaded));
+                        notification.Name, notification.Id, requestedStatus, requestedStatus is EventStatus.Failed or EventStatus.Overloaded, deliveryId));
                     return;
                 }
 
@@ -977,19 +987,19 @@ public sealed partial class BehaviorNotificationTests
                         : EventStatus.Failed;
                     if (LoseResponseAfterInvokeOnce.TryRemove(notification.Name, out _))
                     {
-                        RecordAttempt(new(notification.Name, notification.Id, status, true));
+                        RecordAttempt(new(notification.Name, notification.Id, status, true, deliveryId));
                         attemptRecorded = true;
                         throw new InvalidOperationException("Injected lost acknowledgement after delivery.");
                     }
 
-                    RecordAttempt(new(notification.Name, notification.Id, status, false));
+                    RecordAttempt(new(notification.Name, notification.Id, status, false, deliveryId));
                     attemptRecorded = true;
                 }
                 catch
                 {
                     if (!attemptRecorded)
                     {
-                        RecordAttempt(new(notification.Name, notification.Id, EventStatus.Failed, true));
+                        RecordAttempt(new(notification.Name, notification.Id, EventStatus.Failed, true, deliveryId));
                     }
                     throw;
                 }

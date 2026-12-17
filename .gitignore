@@ -501,4 +501,3 @@ Examples/SignalR/SignalR.Client/ClientApp/.angular/
 Publish.ps1
 /Transport/@stateflows/common/dist
 /Transport/@stateflows/http-client/dist
-/Tools/Stateflows.Tools.Visualizer/.svelte-kit

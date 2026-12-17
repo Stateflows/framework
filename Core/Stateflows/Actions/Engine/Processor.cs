@@ -78,6 +78,7 @@ namespace Stateflows.Actions.Engine
                     var forcedReset = EventHeaderValues.IsEnabled(eventHolder.Headers, EventHeaderNames.ForcedReset);
                     if (forcedReset)
                     {
+                        await OwnedBehaviorReset.ResetAsync(stateflowsContext, serviceProvider, ResetMode.Full);
                         await valueStorage.ClearAsync(id);
                         await StateflowsSubscriber.ResetPublisherStateAfterCommitAsync(stateflowsContext, serviceProvider);
                     }

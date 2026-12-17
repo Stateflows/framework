@@ -1,5 +1,6 @@
 ﻿using System;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Stateflows.Actions;
 using Stateflows.Activities;
 using Stateflows.StateMachines;
@@ -47,6 +48,7 @@ namespace Stateflows
                 .AddScoped<IEntityLocator, EntityLocator>()
                 .AddSingleton<IBehaviorClassesProvider, BehaviorClassesProvider>()
                 ;
+            services.TryAddSingleton<IStateflowsObfuscator, NoOpStateflowsObfuscator>();
 
             builder.AddValidator<AttributeValidator>();
 

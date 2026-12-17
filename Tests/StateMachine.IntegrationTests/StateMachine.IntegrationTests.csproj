@@ -25,6 +25,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\ResetNestingScenarios.cs" Link="Utils\ResetNestingScenarios.cs" />
     <ProjectReference Include="..\..\Core\Stateflows.Testing\Stateflows.Testing.csproj" />
     <ProjectReference Include="..\..\Core\Stateflows\Stateflows.csproj" />
     <ProjectReference Include="..\..\Extensions\Stateflows.Extensions.FluentValidation\Stateflows.Extensions.FluentValidation.csproj" />

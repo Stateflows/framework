@@ -38,6 +38,7 @@ public static class DependencyInjection
             ServiceDescriptor.Singleton<IConfigurationValidator, RuntimeConfigurationValidator>());
         builder
             .Services
+            .AddSingleton(new StateflowsRuntimeInfo("Orleans"))
             .AddScoped<IStateflowsStorage, GrainStorageBridge>()
             .AddTransient<IBehaviorFactory, GrainBehaviorFactory>()
             .AddTransient<IStateflowsSubscriber, GrainSubscriber>()

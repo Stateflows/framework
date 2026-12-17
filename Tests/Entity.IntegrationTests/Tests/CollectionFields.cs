@@ -289,6 +289,8 @@ public class CollectionFields : StateflowsTestClass
             .TryLocateEntity(new EntityClass("collectionBuilder").ToId("x"), out var entity));
         Assert.IsTrue(await entity.TrySetAsync("Items[0]", 7));
         Assert.AreEqual(7, (await entity.TryGetAsync<int>("Items[0]")).FieldValue);
+        Assert.AreEqual(1, (await entity.TryGetAsync<IList<int>>("Items")).FieldValue?.Count ?? 0);
+        Assert.AreEqual(1, (await entity.TryGetAsync<IList<int>?>("Items")).FieldValue?.Count ?? 0);
         Assert.IsFalse(await entity.TrySetAsync("Items[0]", 8));
         Assert.IsFalse(await entity.TrySetAsync("Items", (IList<int>)new List<int>()));
     }

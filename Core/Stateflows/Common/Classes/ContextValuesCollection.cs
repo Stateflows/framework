@@ -67,13 +67,15 @@ namespace Stateflows.Common.Classes
                 var type = typeof(T);
                 var deserializedData = type.IsPrimitiveOrNullablePrimitive()
                     ? ParseStringToTypedValue<T>(data)
-                    : type.IsEnum
-                        ? ParseStringToEnum<T>(data)
-                        : type == typeof(Guid)
-                            ? Guid.Parse(data)
+                    : Nullable.GetUnderlyingType(type)?.IsEnum == true
+                        ? StateflowsJsonConverter.DeserializeObject<T>(data)
+                        : type.IsEnum
+                            ? ParseStringToEnum<T>(data)
                             : type == typeof(Guid)
                                 ? Guid.Parse(data)
-                                : StateflowsJsonConverter.DeserializeObject(data);
+                                : type == typeof(Guid)
+                                    ? Guid.Parse(data)
+                                    : StateflowsJsonConverter.DeserializeObject(data);
 
                 if (type.IsNullable() && deserializedData is null)
                 {
@@ -102,11 +104,13 @@ namespace Stateflows.Common.Classes
             var type = typeof(T);
             var deserializedData = type.IsPrimitiveOrNullablePrimitive()
                 ? ParseStringToTypedValue<T>(data)
-                : type.IsEnum
-                    ? ParseStringToEnum<T>(data)
-                    : type == typeof(Guid)
-                        ? Guid.Parse(data)
-                        : StateflowsJsonConverter.DeserializeObject(data);
+                : Nullable.GetUnderlyingType(type)?.IsEnum == true
+                    ? StateflowsJsonConverter.DeserializeObject<T>(data)
+                    : type.IsEnum
+                        ? ParseStringToEnum<T>(data)
+                        : type == typeof(Guid)
+                            ? Guid.Parse(data)
+                            : StateflowsJsonConverter.DeserializeObject(data);
 
             if (type.IsNullable() && deserializedData is null)
             {

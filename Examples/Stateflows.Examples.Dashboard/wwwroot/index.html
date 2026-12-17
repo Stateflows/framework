@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review desk | Stateflows dashboard example</title>
+  <link rel="stylesheet" href="desk.css">
+  <script type="module" src="desk.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">Stateflows dashboard example</p>
+      <h1>Review desk</h1>
+      <p>Use this page to send events. Use the inspection dashboard to see what happens inside the behavior.</p>
+      <a href="/stateflows/inspection" target="_blank" rel="noopener">Open inspection dashboard in a new tab</a>
+    </header>
+    <section aria-labelledby="controls">
+      <h2 id="controls">Review controls</h2>
+      <form>
+        <label for="token">Local access token</label>
+        <input id="token" type="password" autocomplete="off" required>
+        <label for="channel">Review definition</label>
+        <select id="channel">
+          <option value="retail">RetailReview</option>
+          <option value="wholesale">WholesaleReview</option>
+        </select>
+        <label for="instance">Instance ID</label>
+        <div class="row">
+          <input id="instance" readonly aria-describedby="instance-help">
+          <button type="button" id="new-instance">New ID</button>
+        </div>
+        <p id="instance-help">Copy this ID into the dashboard. Use a fresh ID to try the other path.</p>
+        <fieldset>
+          <legend>Send a review event</legend>
+          <button value="initialize">Initialize</button>
+          <button value="approve">Approve $125</button>
+          <button value="manual-review">Approve $1,250</button>
+        </fieldset>
+      </form>
+      <p id="result" role="status">No events sent yet.</p>
+    </section>
+    <section aria-labelledby="walkthrough">
+      <h2 id="walkthrough">Browse a definition and debug an instance</h2>
+      <ol>
+        <li>Connect to the dashboard with the same token. Select the matching definition, and version 2 if using WholesaleReview.</li>
+        <li>Explore the state diagram and open the checklist activity from the tree. Click <strong>Initialize</strong> here, then find the ID under <strong>Instances</strong>.</li>
+        <li>Set a breakpoint on the approval transition in the dashboard diagram, or use <strong>Before event processing</strong>. Click <strong>Approve $125</strong> here, then go back to the dashboard and use <strong>Step</strong> and <strong>Continue</strong> in its header before each pause expires.</li>
+        <li>Try the $1,250 path on a fresh ID to see the guard reject and the review move to <strong>Manual review</strong>.</li>
+      </ol>
+    </section>
+  </main>
+</body>
+</html>

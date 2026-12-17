@@ -94,6 +94,12 @@ namespace Stateflows.Common.Context
         /// <summary>Indicates that this record contains receipts but no live behavior instance.</summary>
         public bool ReceiptOnly { get; set; }
 
+        /// <summary>Gets the embedded behavior instances created by this behavior.</summary>
+        public List<BehaviorId> OwnedBehaviors { get; set; } = [];
+
+        /// <summary>Determines whether owned behavior identities should be serialized.</summary>
+        public bool ShouldSerializeOwnedBehaviors() => OwnedBehaviors.Count != 0;
+
         private DateTime? triggerTime;
 
         /// <summary>Gets or sets the earliest pending time-event trigger in UTC.</summary>

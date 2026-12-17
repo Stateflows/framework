@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -14,6 +15,7 @@ using Stateflows.Common.Interfaces;
 using Stateflows.Payloads;
 using Stateflows.Extensions.MinimalAPIs;
 using Stateflows.StateMachines;
+using Stateflows.Tools.Dashboard.Inspection;
 
 namespace Orleans.IntegrationTests;
 
@@ -26,6 +28,111 @@ public sealed record PublishRetainedTopic(string Topic, int Index);
 [TestClass]
 public sealed class NotificationWatchDeliveryTests
 {
+    [TestMethod]
+    public async Task DashboardHttpHeadersApplyOnlyToOptedInRequests()
+    {
+        var received = new System.Collections.Concurrent.ConcurrentQueue<(string Trace, string? Actor)>();
+        await using var app = CreateApp(false, headers => received.Enqueue((
+            (string)headers[TraceHeaders.TraceId], headers.GetValueOrDefault(TraceHeaders.ExternalActorId) as string)));
+        await app.StartAsync();
+        try
+        {
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            async Task<HttpStatusCode> SendAsync(string prefix, string? trace, string? actor)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post,
+                    $"/{prefix}/stateMachines/watch-delivery/http-trace/publishWatchedNotifications")
+                {
+                    Content = JsonContent.Create(new { @event = new { count = 0 } })
+                };
+                if (trace != null) request.Headers.Add(TraceHeaders.TraceId, trace);
+                if (actor != null) request.Headers.Add(TraceHeaders.ExternalActorId, actor);
+                using var response = await http.SendAsync(request);
+                return response.StatusCode;
+            }
+
+            var trace = Guid.NewGuid().ToString("D");
+            Assert.AreEqual(HttpStatusCode.OK, await SendAsync("traced", trace, "mobile-app"));
+            Assert.AreEqual(HttpStatusCode.BadRequest, await SendAsync("traced", "invalid", null));
+            Assert.AreEqual(HttpStatusCode.BadRequest, await SendAsync("traced", trace, "bad actor"));
+            Assert.AreEqual(HttpStatusCode.OK, await SendAsync("traced", null, "web-ui"));
+            Assert.AreEqual(HttpStatusCode.OK, await SendAsync("stateflows", trace, "mobile-app"));
+            var observations = received.ToArray();
+            Assert.HasCount(3, observations);
+            Assert.AreEqual((trace, "mobile-app"), observations[0]);
+            Assert.AreEqual("web-ui", observations[1].Actor);
+            Assert.IsTrue(Guid.TryParse(observations[1].Trace, out _));
+            Assert.AreNotEqual(trace, observations[1].Trace);
+            Assert.AreNotEqual(trace, observations[2].Trace);
+            Assert.IsNull(observations[2].Actor);
+        }
+        finally { await app.StopAsync(); }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(60_000)]
+    public async Task DashboardWatchRelayUsesNotificationTraceAndRegistrationActor(bool orleans)
+    {
+        var received = new System.Collections.Concurrent.ConcurrentQueue<Dictionary<string, object>>();
+        IWatcher? watcher = null;
+        IBehavior? publisher = null;
+        IBehavior? relay = null;
+        await using var app = CreateApp(orleans, received.Enqueue, onTracedWatch: async () =>
+        {
+            watcher = await publisher!.WatchAsync<WatchedNotification>(async _ =>
+            {
+                var result = await relay!.SendAsync(new PublishWatchedNotifications(0));
+                Assert.AreEqual(EventStatus.Consumed, result.Status);
+            });
+        });
+        await app.StartAsync();
+        try
+        {
+            using var scope = app.Services.CreateScope();
+            var locator = scope.ServiceProvider.GetRequiredService<IBehaviorLocator>();
+            publisher = await LocateAsync(locator, new StateMachineId("watch-delivery", "publisher"));
+            relay = await LocateAsync(locator, new StateMachineId("watch-delivery", "relay"));
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+            using var registration = new HttpRequestMessage(HttpMethod.Post,
+                "/traced/stateMachines/watch-delivery/registration/publishWatchedNotifications")
+            {
+                Content = JsonContent.Create(new { @event = new { count = 0 } })
+            };
+            var registrationTrace = Guid.NewGuid().ToString("D");
+            registration.Headers.Add(TraceHeaders.TraceId, registrationTrace);
+            registration.Headers.Add(TraceHeaders.ExternalActorId, "relay-system");
+            using var response = await http.SendAsync(registration);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.IsNotNull(watcher);
+
+            var publishTrace = Guid.NewGuid().ToString("D");
+            Assert.AreEqual(EventStatus.Consumed, (await publisher.SendAsync(new PublishWatchedNotifications(1),
+                new Dictionary<string, object>
+                {
+                    [TraceHeaders.TraceId] = publishTrace,
+                    [TraceHeaders.ExternalActorId] = "mobile-app"
+                })).Status);
+            await watcher.WaitForDeliveryAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+            var observations = received.ToArray();
+            Assert.HasCount(3, observations);
+            Assert.AreEqual(registrationTrace, observations[0][TraceHeaders.TraceId]);
+            Assert.AreEqual("mobile-app", observations[1][TraceHeaders.ExternalActorId]);
+            Assert.AreEqual(publishTrace, observations[2][TraceHeaders.TraceId]);
+            Assert.AreEqual("relay-system", observations[2][TraceHeaders.ExternalActorId]);
+            Assert.IsFalse(observations[2].ContainsKey(EventHeaderNames.SenderId));
+        }
+        finally
+        {
+            if (watcher is not null) await watcher.DisposeAsync();
+            relay?.Dispose();
+            publisher?.Dispose();
+            await app.StopAsync();
+        }
+    }
+
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
@@ -63,26 +170,56 @@ public sealed class NotificationWatchDeliveryTests
     [Timeout(60_000)]
     public async Task TopicWatchesFilterLiveAndReplayLatestMatchingRetained(bool orleans)
     {
-        await using var app = CreateApp(orleans);
+        var probe = new WatchInterceptorProbe();
+        await using var app = CreateApp(orleans, watchInterceptor: probe);
         await app.StartAsync();
         try
         {
-            using var behavior = app.Services.GetRequiredService<IBehaviorFactory>()
-                .CreateBehavior(new StateMachineId("watch-delivery", "topics"));
+            using var scope = app.Services.CreateScope();
+            using var behavior = await LocateAsync(scope.ServiceProvider.GetRequiredService<IBehaviorLocator>(),
+                new StateMachineId("watch-delivery", "topics"));
             await behavior.SendAsync(new PublishRetainedTopic("alpha:one", 10));
             await behavior.SendAsync(new PublishRetainedTopic("beta:one", 11));
             await behavior.SendAsync(new PublishRetainedTopic("", 12));
             var received = new List<int>();
+            var delivered = new List<(Guid EventId, Guid DeliveryId)>();
             var name = Event<WatchedNotification>.Name;
+            probe.Actor.Value = "first";
             await using var watcher = await behavior.WatchAsync(
                 new[] { new NotificationWatch(name, "alpha:*"), new NotificationWatch(name, "alpha:+") },
-                holder => received.Add(((EventHolder<WatchedNotification>)holder).Payload.Index));
+                holder =>
+                {
+                    received.Add(((EventHolder<WatchedNotification>)holder).Payload.Index);
+                    delivered.Add((holder.Id, (Guid)holder.Headers[EventHeaderNames.DeliveryId]));
+                });
             await watcher.WaitForDeliveryAsync().WaitAsync(TimeSpan.FromSeconds(10));
             CollectionAssert.AreEqual(new[] { 10 }, received);
+            var replay = new TaskCompletionSource<(Guid EventId, Guid DeliveryId)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            probe.Actor.Value = "second";
+            await using (var replayWatcher = await behavior.WatchAsync(
+                new[] { new NotificationWatch(name, "alpha:*") },
+                holder => { replay.TrySetResult((holder.Id, (Guid)holder.Headers[EventHeaderNames.DeliveryId])); }))
+            {
+                var delivery = await replay.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.AreEqual(delivered[0].EventId, delivery.EventId);
+                Assert.AreNotEqual(delivered[0].DeliveryId, delivery.DeliveryId);
+            }
+            probe.Actor.Value = null;
 
             await behavior.SendAsync(new PublishWatchedNotifications(4));
             await watcher.WaitForDeliveryAsync().WaitAsync(TimeSpan.FromSeconds(10));
             CollectionAssert.AreEqual(new[] { 10, 0, 2 }, received);
+            Assert.AreEqual(3, delivered.Select(delivery => delivery.DeliveryId).Distinct().Count());
+            var observed = probe.Deliveries.ToArray();
+            Assert.HasCount(4, observed);
+            var first = observed.Where(delivery => delivery.Actor == "first").ToArray();
+            var second = observed.Single(delivery => delivery.Actor == "second");
+            CollectionAssert.AreEqual(received.ToArray(), first.Select(delivery => delivery.Index).ToArray());
+            Assert.AreEqual(10, second.Index);
+            CollectionAssert.AreEqual(delivered.Select(delivery => delivery.DeliveryId).ToArray(),
+                first.Select(delivery => delivery.DeliveryId).ToArray());
+            Assert.AreEqual(1, first.Select(delivery => delivery.WatchId).Distinct().Count());
+            Assert.AreNotEqual(first[0].WatchId, second.WatchId);
             Assert.AreEqual(10, (await behavior.NextAsync<WatchedNotification>("alpha:*").WaitAsync(TimeSpan.FromSeconds(10))).Index);
             Assert.AreEqual(12, (await behavior.NextAsync<WatchedNotification>("*").WaitAsync(TimeSpan.FromSeconds(10))).Index);
             await using var stream = behavior.StreamAsync<WatchedNotification>("alpha:*").GetAsyncEnumerator();
@@ -403,7 +540,8 @@ public sealed class NotificationWatchDeliveryTests
         }
     }
 
-    private static WebApplication CreateApp(bool orleans)
+    private static WebApplication CreateApp(bool orleans, Action<Dictionary<string, object>>? observeTrace = null,
+        IStateflowsClientInterceptor? watchInterceptor = null, Func<Task>? onTracedWatch = null)
     {
         var listeners = Enumerable.Range(0, 3).Select(_ => new TcpListener(IPAddress.Loopback, 0)).ToArray();
         int[] ports;
@@ -423,6 +561,10 @@ public sealed class NotificationWatchDeliveryTests
         {
             if (!orleans)
                 sf.AddLegacyRuntime();
+            if (observeTrace != null)
+                sf.AddDashboardInspection(new InspectionOptions { EnableTraceHeaders = true });
+            if (watchInterceptor != null)
+                sf.AddClientInterceptor(_ => watchInterceptor);
             sf.UseFullNamesFor(TypedElements.None)
             .AddPayloads(events => events
                 .AddPayload("watchedEvent", ev => ev.AddField("count", FieldType.Int32))
@@ -442,6 +584,7 @@ public sealed class NotificationWatchDeliveryTests
                     }))
                     .AddInternalTransition<PublishWatchedNotifications>(transition => transition.AddEffect(context =>
                     {
+                        observeTrace?.Invoke(new Dictionary<string, object>(context.Headers!));
                         for (var index = 0; index < context.Event.Count; index++)
                             context.Behavior.Publish(new WatchedNotification(index), builder => builder.WithTopic(Topic(index)));
                     }))
@@ -463,11 +606,58 @@ public sealed class NotificationWatchDeliveryTests
         }
         var app = builder.Build();
         app.MapStateflowsMinimalAPIsEndpoints();
+        if (observeTrace != null)
+            app.MapStateflowsMinimalAPIsEndpoints(api =>
+            {
+                api.SetApiRoutePrefix("traced").UseDashboardTraceHeaders();
+                if (onTracedWatch != null)
+                    api.ConfigureAllEndpoints(endpoint => endpoint.ConfigureHandler(handler =>
+                        handler.AddEndpointFilter(async (context, next) =>
+                        {
+                            await onTracedWatch();
+                            return await next(context);
+                        })));
+            });
         return app;
     }
 
     private static string Topic(int index)
         => index % 2 == 0 ? "alpha:one" : "beta:one";
+
+    private static async Task<IBehavior> LocateAsync(IBehaviorLocator locator, BehaviorId id)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        IBehavior behavior;
+        while (!locator.TryLocateBehavior(id, out behavior))
+            await Task.Delay(50, timeout.Token);
+        return behavior;
+    }
+
+    private sealed class WatchInterceptorProbe : IStateflowsClientInterceptor
+    {
+        private readonly ConditionalWeakTable<WatchRegistrationContext, string> watchActors = new();
+        internal readonly AsyncLocal<string?> Actor = new();
+        internal readonly System.Collections.Concurrent.ConcurrentQueue<(string? Actor, Guid WatchId, Guid DeliveryId, int Index)> Deliveries = new();
+
+        public void OnWatchRegistered(WatchRegistrationContext context)
+        {
+            if (Actor.Value is { } actor)
+                watchActors.Add(context, actor);
+        }
+
+        public Task DeliverNotificationAsync<TNotification>(WatchRegistrationContext context, TNotification notification,
+            IDictionary<string, object> headers, Func<Task> next)
+        {
+            Assert.AreEqual(typeof(WatchedNotification), typeof(TNotification));
+            var payload = (WatchedNotification)(object)notification!;
+            watchActors.TryGetValue(context, out var actor);
+            Deliveries.Enqueue((actor, context.WatchId, (Guid)headers[EventHeaderNames.DeliveryId], payload.Index));
+            return next();
+        }
+
+        public Task DispatchEventAsync<TEvent>(BehaviorId targetBehaviorId, TEvent @event,
+            IDictionary<string, object> headers, Func<Task> next) => next();
+    }
 
     private sealed class LegacyWatches : IWatches
     {

@@ -9,6 +9,7 @@ public sealed record Approve(bool Allowed);
 public sealed record Finish;
 public sealed record Cancel;
 public sealed record Refresh;
+public sealed record TraceSample;
 public sealed record Synchronize;
 public sealed record Resume;
 
@@ -74,6 +75,16 @@ public static class SampleModels
                 .AddDoActivity<ReviewPreparation>()
                 .AddOnEntry<ReviewAudit>()
                 .AddInternalTransition<Refresh>(transition => transition.AddEffect<ReviewAudit>())
+                .AddInternalTransition<TraceSample>(transition => transition.AddEffect(async context =>
+                {
+                    if (!context.TryLocateActivity(new ActivityId("NestedCalculation", context.Behavior.Id.Instance), out var activity))
+                        throw new InvalidOperationException("The trace sample activity is not registered.");
+                    using (activity)
+                    {
+                        await activity.SendAsync(new Initialize());
+                        await activity.GetStatusAsync();
+                    }
+                }))
                 .AddTransition<Approve>("Rejected junction", transition => transition.AddNegatedGuard<ApprovalAllowed>())
                 .AddTransition<Approve>("Dispatch", transition => transition.AddGuard<ApprovalAllowed>().AddEffect<ReviewAudit>())
                 .AddDeferredEvent<Finish>(b => b.AddGuard<Deny>())
